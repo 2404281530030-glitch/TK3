@@ -1,0 +1,49 @@
+# Techकृति 3.0 (Techkriti 3.0)
+
+Official web portal, participant registration, team management, Razorpay payment verification, and organiser console for **Techकृति 3.0**, the annual technical festival of **Kashi Institute of Technology (KIT), Varanasi**.
+
+## Tech Stack
+
+- **Framework:** TanStack Start + TanStack Router (React 19, SSR, Server Functions)
+- **Build & Styling:** Vite 8, Nitro (`cloudflare` default build target), Tailwind CSS v4, shadcn/ui (Radix UI), Framer Motion
+- **Backend & Auth:** Supabase (PostgreSQL, Auth, Row Level Security, PL/pgSQL RPCs)
+- **Payments:** Razorpay Checkout with server-side HMAC and gateway verification
+- **Validation & Data:** Zod, react-hook-form, TanStack Query
+
+## Quick Start
+
+1. Copy `.env.example` to `.env.local` and fill in your **DEV** Supabase and Razorpay test credentials.
+2. Install dependencies:
+   ```sh
+   bun install
+   # or: npm install --legacy-peer-deps
+   ```
+3. Run the development server:
+   ```sh
+   bun run dev
+   ```
+4. Run all verification checks:
+   ```sh
+   bun run check
+   ```
+
+## Scripts
+
+- `dev` — Start the Vite + TanStack Start development server
+- `build` — Build the production SSR/client bundle via Vite + Nitro
+- `preview` — Preview the production build locally
+- `lint` — Run ESLint across the repository
+- `typecheck` — Run TypeScript type checking (`tsc --noEmit`)
+- `test` — Run unit and security regression tests (`bun test`)
+- `check` — Run `lint`, `typecheck`, `test`, and `build`
+- `format` — Format files with Prettier
+
+## Documentation
+
+- [Setup & Database Migrations](docs/SETUP.md)
+- [Architecture Overview](docs/ARCHITECTURE.md)
+- [Technical Decisions & Hosting Verdict](docs/DECISIONS.md)
+- [Security Baseline & Findings Register](docs/SECURITY_BASELINE.md)
+- [Supabase Auth & Project Checklist](docs/SUPABASE_CHECKLIST.md)
+- [CSP Observation Notes](docs/CSP_NOTES.md)
+- [Contributing & Branch Workflow](docs/CONTRIBUTING.md)
