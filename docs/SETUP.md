@@ -1,0 +1,120 @@
+# Local Setup, Environments & Database Migrations
+
+## Prerequisites
+
+- **Bun** (recommended / CI standard, matches `bun.lock`) and/or **Node.js `>= 22`** (`v24.21.0` verified locally) with `npm`
+- **Git**
+- **Supabase CLI** (recommended for applying migrations and regenerating `src/integrations/supabase/types.ts`)
+
+## 1. Environment Configuration (`.env.local`)
+
+1. Copy the template:
+   ```sh
+   cp .env.example .env.local
+   ```
+2. Fill in your **DEV** Supabase credentials in `.env.local` (never commit `.env` or `.env.local`).
+   - Client-safe (`VITE_*`): `VITE_SUPABASE_PROJECT_ID`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`
+   - Server-side: `SUPABASE_PROJECT_ID`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`
+   - Server-only secrets: `SUPABASE_SERVICE_ROLE_KEY`, `LOVABLE_DB_MIGRATION_URL`, `RAZORPAY_KEY_ID` (test key), `RAZORPAY_KEY_SECRET` (test secret)
+
+> **Security Rule:** Never expose `SUPABASE_SERVICE_ROLE_KEY`, `RAZORPAY_KEY_SECRET`, or `LOVABLE_DB_MIGRATION_URL` with a `VITE_` prefix or in client code.
+
+## 2. Install & Run Locally
+
+```sh
+# Preferred (Bun)
+bun install --frozen-lockfile
+bun run dev
+
+# Alternative (Node / npm)
+npm install --legacy-peer-deps
+npm run dev
+```
+
+Run the full Day 1 verification suite (`lint`, `typecheck`, `build`, `test`):
+
+```sh
+bun run check
+```
+
+## 3. Dev & Staging Supabase Separation
+
+Maintain **two completely separate Supabase projects**:
+- **Dev:** used locally (`.env.local`) and for feature testing.
+- **Staging:** used for pre-release integration tests with Razorpay **test** keys.
+- Never share `SUPABASE_SERVICE_ROLE_KEY`, DB passwords, or user data between dev, staging, and future production (Day 20).
+
+## 4. Database Migration Workflow (`drizzle/migrations/`)
+
+All schema changes are numbered SQL files in `drizzle/migrations/`:
+- `0000_techkriti_core.sql` — Core tables, RLS policies, sequence, and RPCs
+- `0001_settings_extra_fees.sql` — Adds `team_fee` and `gaming_fee` to `public.settings`
+- `0002_remove_auto_admin.sql` — Day 1 F1 fix removing hardcoded auto-admin email from `handle_new_user()`
+
+### Applying Migrations with Recorded History
+
+Keep a tracking table in each database (`public._schema_migrations`) or use Supabase CLI linked per environment (`supabase link --project-ref <ref>`). If applying `drizzle/migrations/*.sql` directly via `psql` against `LOVABLE_DB_MIGRATION_URL` (separate URL per dev / staging):
+
+```sh
+# 1. Create migration tracking table once per environment
+psql "$LOVABLE_DB_MIGRATION_URL" -c "CREATE TABLE IF NOT EXISTS public._schema_migrations (filename text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());"
+
+# 2. Apply migrations in order (example: 0002_remove_auto_admin.sql)
+psql "$LOVABLE_DB_MIGRATION_URL" -v ON_ERROR_STOP=1 -f drizzle/migrations/0002_remove_auto_admin.sql
+psql "$LOVABLE_DB_MIGRATION_URL" -c "INSERT INTO public._schema_migrations (filename) VALUES ('0002_remove_auto_admin.sql') ON CONFLICT DO NOTHING;"
+```
+
+*(Note: If you use `supabase db push` with `supabase/migrations/`, mirror the numbered SQL files in order so Lovable's `drizzle/migrations/` history stays intact.)*
+
+### Verifying Schema, RLS, Functions & Policies
+
+Run against dev (and staging) after applying migrations:
+
+```sql
+-- 1. Applied migrations
+SELECT filename, applied_at FROM public._schema_migrations ORDER BY filename;
+
+-- 2. Tables & RLS status (every public table must show relrowsecurity = true)
+SELECT c.relname AS table_name, c.relrowsecurity AS rls_enabled
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public' AND c.relkind = 'r'
+ORDER BY c.relname;
+
+-- 3. Policies
+SELECT tablename, policyname, cmd, roles
+FROM pg_policies
+WHERE schemaname = 'public'
+ORDER BY tablename, policyname;
+
+-- 4. Functions & SECURITY DEFINER flags
+SELECT p.proname, p.prosecdef AS security_definer, p.proconfig
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public'
+ORDER BY p.proname;
+```
+
+### Regenerating `src/integrations/supabase/types.ts`
+
+Never hand-edit `src/integrations/supabase/types.ts`. After schema changes, regenerate it via Supabase CLI:
+
+```sh
+npx supabase gen types typescript --project-id "$SUPABASE_PROJECT_ID" --schema public > src/integrations/supabase/types.ts
+```
+
+## 5. Admin Bootstrap & Audit Scripts
+
+Both scripts require `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` and run strictly from the CLI (never from the browser):
+
+```sh
+# List current admin count and masked emails
+bun run scripts/list-admins.ts
+# or with Node 24+:
+node scripts/list-admins.ts
+
+# Grant admin to an existing, email-confirmed user (refuses production unless --force)
+bun run scripts/grant-admin.ts owner@example.com
+# or with Node 24+:
+node scripts/grant-admin.ts owner@example.com
+```

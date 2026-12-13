@@ -5,7 +5,10 @@ export const Route = createFileRoute("/register")({
   head: () => ({
     meta: [
       { title: "Register | Techकृति 3.0" },
-      { name: "description", content: "Register for Techकृति 3.0 events at Kashi Institute of Technology, Varanasi." },
+      {
+        name: "description",
+        content: "Register for Techकृति 3.0 events at Kashi Institute of Technology, Varanasi.",
+      },
       { property: "og:title", content: "Register | Techकृति 3.0" },
       { property: "og:description", content: "Secure your spot at Techकृति 3.0." },
       { property: "og:type", content: "website" },

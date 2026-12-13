@@ -2,12 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { createHmac, timingSafeEqual } from "crypto";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { isConfirmedPayment, type GatewayOrder, type GatewayPayment } from './payment-validation';
+import { isConfirmedPayment, type GatewayOrder, type GatewayPayment } from "./payment-validation";
 
 function keys() {
   const id = process.env["RAZORPAY_KEY_ID"];
   const secret = process.env["RAZORPAY_KEY_SECRET"];
-  if (!id || !secret) throw new Error("Online payment is not configured yet. Please contact the organisers.");
+  if (!id || !secret)
+    throw new Error("Online payment is not configured yet. Please contact the organisers.");
   return { id, secret };
 }
 
@@ -17,23 +18,40 @@ export const createFeeOrder = createServerFn({ method: "POST" })
     const { supabase, userId } = context;
     const { data: me, error } = await supabase
       .from("participants")
-      .select("participant_code, full_name, email, phone, college, payment_status, razorpay_order_id")
+      .select(
+        "participant_code, full_name, email, phone, college, payment_status, razorpay_order_id",
+      )
       .eq("user_id", userId)
       .single();
     if (error || !me) throw new Error("Participant profile not found");
     if (me.payment_status === "paid") throw new Error("Fee already paid");
     if (!me.full_name || !me.phone || !me.college) throw new Error("Complete your profile first");
 
-    const { data: settings } = await supabase.from("settings").select("fee_amount, registrations_open").eq("id", 1).single();
+    const { data: settings } = await supabase
+      .from("settings")
+      .select("fee_amount, registrations_open")
+      .eq("id", 1)
+      .single();
     if (!settings?.registrations_open) throw new Error("Registrations are closed");
     const amount = settings.fee_amount;
-    if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('Registration fee is not configured correctly. Contact the organisers.');
+    if (!Number.isSafeInteger(amount) || amount < 1)
+      throw new Error("Registration fee is not configured correctly. Contact the organisers.");
 
     if (me.razorpay_order_id) {
-      const existing = await rzGet<GatewayOrder>(`/orders/${encodeURIComponent(me.razorpay_order_id)}`);
-      if (existing.status === 'paid') throw new Error('Payment received. Use Refresh status to confirm it.');
+      const existing = await rzGet<GatewayOrder>(
+        `/orders/${encodeURIComponent(me.razorpay_order_id)}`,
+      );
+      if (existing.status === "paid")
+        throw new Error("Payment received. Use Refresh status to confirm it.");
       // Reuse the original order: closing checkout must not lose payment recovery.
-      return { orderId: existing.id, amount: existing.amount, keyId: keys().id, name: me.full_name, email: me.email, phone: me.phone };
+      return {
+        orderId: existing.id,
+        amount: existing.amount,
+        keyId: keys().id,
+        name: me.full_name,
+        email: me.email,
+        phone: me.phone,
+      };
     }
 
     const { id, secret } = keys();
@@ -43,7 +61,12 @@ export const createFeeOrder = createServerFn({ method: "POST" })
         "Content-Type": "application/json",
         Authorization: "Basic " + Buffer.from(`${id}:${secret}`).toString("base64"),
       },
-      body: JSON.stringify({ amount: amount * 100, currency: "INR", receipt: me.participant_code, notes: { user_id: userId } }),
+      body: JSON.stringify({
+        amount: amount * 100,
+        currency: "INR",
+        receipt: me.participant_code,
+        notes: { user_id: userId },
+      }),
     });
     if (!res.ok) {
       const body = await res.text();
@@ -53,10 +76,20 @@ export const createFeeOrder = createServerFn({ method: "POST" })
     const order = (await res.json()) as { id: string; amount: number };
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const saved = await supabaseAdmin.from("participants").update({ razorpay_order_id: order.id }).eq("user_id", userId);
-    if (saved.error) throw new Error('Could not save the payment order. Please try again.');
+    const saved = await supabaseAdmin
+      .from("participants")
+      .update({ razorpay_order_id: order.id })
+      .eq("user_id", userId);
+    if (saved.error) throw new Error("Could not save the payment order. Please try again.");
 
-    return { orderId: order.id, amount: order.amount, keyId: id, name: me.full_name, email: me.email, phone: me.phone };
+    return {
+      orderId: order.id,
+      amount: order.amount,
+      keyId: id,
+      name: me.full_name,
+      email: me.email,
+      phone: me.phone,
+    };
   });
 
 type RzPayment = GatewayPayment;
@@ -75,39 +108,55 @@ async function rzGet<T>(path: string): Promise<T> {
 
 async function markPaid(userId: string, p: RzPayment) {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { error } = await supabaseAdmin.from("participants").update({
-    payment_status: "paid",
-    razorpay_payment_id: p.id,
-    amount_paid: Math.round(p.amount / 100),
-    paid_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  }).eq("user_id", userId).eq('razorpay_order_id', p.order_id).neq('payment_status', 'paid');
+  const { error } = await supabaseAdmin
+    .from("participants")
+    .update({
+      payment_status: "paid",
+      razorpay_payment_id: p.id,
+      amount_paid: Math.round(p.amount / 100),
+      paid_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("user_id", userId)
+    .eq("razorpay_order_id", p.order_id)
+    .neq("payment_status", "paid");
   if (error) throw new Error("Could not record payment");
 }
 
 export const verifyFeePayment = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) =>
-    z.object({
-      razorpay_order_id: z.string().min(5).max(100),
-      razorpay_payment_id: z.string().min(5).max(100),
-      razorpay_signature: z.string().min(10).max(200),
-    }).parse(d),
+    z
+      .object({
+        razorpay_order_id: z.string().min(5).max(100),
+        razorpay_payment_id: z.string().min(5).max(100),
+        razorpay_signature: z.string().min(10).max(200),
+      })
+      .parse(d),
   )
   .handler(async ({ data, context }) => {
     const { secret } = keys();
-    const expected = createHmac("sha256", secret).update(`${data.razorpay_order_id}|${data.razorpay_payment_id}`).digest("hex");
+    const expected = createHmac("sha256", secret)
+      .update(`${data.razorpay_order_id}|${data.razorpay_payment_id}`)
+      .digest("hex");
     const a = Buffer.from(expected);
     const b = Buffer.from(data.razorpay_signature);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) throw new Error("Payment verification failed");
+    if (a.length !== b.length || !timingSafeEqual(a, b))
+      throw new Error("Payment verification failed");
 
     const { data: me } = await context.supabase
-      .from("participants").select("razorpay_order_id").eq("user_id", context.userId).single();
+      .from("participants")
+      .select("razorpay_order_id")
+      .eq("user_id", context.userId)
+      .single();
     if (me?.razorpay_order_id !== data.razorpay_order_id) throw new Error("Order mismatch");
 
     const p = await rzGet<RzPayment>(`/payments/${encodeURIComponent(data.razorpay_payment_id)}`);
-    const order = await rzGet<GatewayOrder>(`/orders/${encodeURIComponent(data.razorpay_order_id)}`);
-    if (!isConfirmedPayment(p, order)) throw new Error('Payment is not captured yet. Refresh status shortly.');
+    const order = await rzGet<GatewayOrder>(
+      `/orders/${encodeURIComponent(data.razorpay_order_id)}`,
+    );
+    if (!isConfirmedPayment(p, order))
+      throw new Error("Payment is not captured yet. Refresh status shortly.");
     await markPaid(context.userId, p);
     return { ok: true };
   });
@@ -117,10 +166,15 @@ export const syncFeePayment = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { data: me } = await context.supabase
-      .from("participants").select("razorpay_order_id, payment_status").eq("user_id", context.userId).single();
+      .from("participants")
+      .select("razorpay_order_id, payment_status")
+      .eq("user_id", context.userId)
+      .single();
     if (me?.payment_status === "paid") return { paid: true };
     if (!me?.razorpay_order_id) return { paid: false };
-    const list = await rzGet<{ items: RzPayment[] }>(`/orders/${encodeURIComponent(me.razorpay_order_id)}/payments`);
+    const list = await rzGet<{ items: RzPayment[] }>(
+      `/orders/${encodeURIComponent(me.razorpay_order_id)}/payments`,
+    );
     const order = await rzGet<GatewayOrder>(`/orders/${encodeURIComponent(me.razorpay_order_id)}`);
     const ok = list.items.find((p) => isConfirmedPayment(p, order));
     if (!ok) return { paid: false };

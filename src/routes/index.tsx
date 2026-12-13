@@ -13,7 +13,8 @@ export const Route = createFileRoute("/")({
       { property: "og:title", content: "Techकृति 3.0 | Tech Fest of KIT Varanasi" },
       {
         property: "og:description",
-        content: "Two days of innovation, competitions and creativity at Kashi Institute of Technology.",
+        content:
+          "Two days of innovation, competitions and creativity at Kashi Institute of Technology.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

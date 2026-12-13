@@ -1,7 +1,34 @@
 import { createStart, createCsrfMiddleware, createMiddleware } from "@tanstack/react-start";
 
 import { renderErrorPage } from "./lib/error-page";
+import { applySecurityHeaders, generateCspNonce } from "./lib/security-headers";
 import { attachSupabaseAuth } from "@/integrations/supabase/auth-attacher";
+
+function isLocalhostUrl(rawUrl: string): boolean {
+  try {
+    const { hostname } = new URL(rawUrl);
+    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+  } catch {
+    return false;
+  }
+}
+
+const securityHeadersMiddleware = createMiddleware().server(async ({ request, next }) => {
+  const cspNonce = generateCspNonce();
+  const result = await next({ context: { cspNonce } });
+  const isProduction = process.env["NODE_ENV"] === "production" && !isLocalhostUrl(request.url);
+  const supabaseUrl = process.env["SUPABASE_URL"] ?? process.env["VITE_SUPABASE_URL"];
+  const hardened = applySecurityHeaders(result.response, {
+    isProduction,
+    supabaseUrl,
+    nonce: cspNonce,
+  });
+
+  if (hardened !== result.response) {
+    return { ...result, response: hardened };
+  }
+  return result;
+});
 
 const errorMiddleware = createMiddleware().server(async ({ next }) => {
   try {
@@ -27,5 +54,5 @@ const csrfMiddleware = createCsrfMiddleware({
 
 export const startInstance = createStart(() => ({
   functionMiddleware: [attachSupabaseAuth],
-  requestMiddleware: [errorMiddleware, csrfMiddleware],
+  requestMiddleware: [securityHeadersMiddleware, errorMiddleware, csrfMiddleware],
 }));

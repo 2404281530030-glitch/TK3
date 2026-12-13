@@ -17,6 +17,7 @@ export const Route = createFileRoute("/auth")({
       { property: "og:description", content: "Access your Techकृति 3.0 participant dashboard." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
+      { name: "robots", content: "noindex, nofollow" },
     ],
   }),
   component: AuthPage,
@@ -24,7 +25,7 @@ export const Route = createFileRoute("/auth")({
 
 const schema = z.object({
   email: z.string().trim().email("Enter a valid email").max(255),
-  password: z.string().min(6, "Password must be at least 6 characters").max(72),
+  password: z.string().min(12, "Password must be at least 12 characters").max(72),
   name: z.string().trim().max(100).optional(),
 });
 
@@ -52,7 +53,10 @@ function AuthPage() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = schema.safeParse({ email, password, name });
-    if (!parsed.success) { toast.error(parsed.error.issues[0]?.message ?? "Invalid input"); return; }
+    if (!parsed.success) {
+      toast.error(parsed.error.issues[0]?.message ?? "Invalid input");
+      return;
+    }
     setBusy(true);
     try {
       if (mode === "signup") {
@@ -60,12 +64,18 @@ function AuthPage() {
         const { error } = await supabase.auth.signUp({
           email: parsed.data.email,
           password: parsed.data.password,
-          options: { emailRedirectTo: window.location.origin + "/dashboard", data: { full_name: name.trim() } },
+          options: {
+            emailRedirectTo: window.location.origin + "/dashboard",
+            data: { full_name: name.trim() },
+          },
         });
         if (error) throw error;
         setSent(true);
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email: parsed.data.email, password: parsed.data.password });
+        const { error } = await supabase.auth.signInWithPassword({
+          email: parsed.data.email,
+          password: parsed.data.password,
+        });
         if (error) throw error;
       }
     } catch (err) {
@@ -76,7 +86,9 @@ function AuthPage() {
   };
 
   const google = async () => {
-    const res = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin + "/auth" });
+    const res = await lovable.auth.signInWithOAuth("google", {
+      redirect_uri: window.location.origin + "/auth",
+    });
     if (res.error) toast.error("Google sign-in failed");
   };
 
@@ -89,8 +101,12 @@ function AuthPage() {
         </h1>
         {sent ? (
           <div className="mt-6 space-y-3 text-muted-foreground">
-            <p>We've sent a confirmation link to <span className="text-foreground">{email}</span>.</p>
-            <p>Open it to activate your account, then complete your registration from the dashboard.</p>
+            <p>
+              We've sent a confirmation link to <span className="text-foreground">{email}</span>.
+            </p>
+            <p>
+              Open it to activate your account, then complete your registration from the dashboard.
+            </p>
           </div>
         ) : (
           <>
@@ -98,22 +114,42 @@ function AuthPage() {
               Continue with Google
             </Button>
             <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
-              <span className="h-px flex-1 bg-border" /> or <span className="h-px flex-1 bg-border" />
+              <span className="h-px flex-1 bg-border" /> or{" "}
+              <span className="h-px flex-1 bg-border" />
             </div>
             <form onSubmit={submit} className="space-y-4">
               {mode === "signup" && (
                 <div className="space-y-1.5">
                   <Label htmlFor="name">Full name</Label>
-                  <Input id="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
+                  <Input
+                    id="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    maxLength={100}
+                  />
                 </div>
               )}
               <div className="space-y-1.5">
                 <Label htmlFor="email">Email</Label>
-                <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={255} />
+                <Input
+                  id="email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  maxLength={255}
+                />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="password">Password</Label>
-                <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={72} />
+                <Input
+                  id="password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  minLength={12}
+                  maxLength={72}
+                />
+                <p className="text-xs text-muted-foreground">Must be at least 12 characters.</p>
               </div>
               <Button type="submit" variant="hero" className="w-full" disabled={busy}>
                 {busy ? "Please wait…" : mode === "signup" ? "Sign up" : "Sign in"}
@@ -121,7 +157,10 @@ function AuthPage() {
             </form>
             <p className="mt-5 text-center text-sm text-muted-foreground">
               {mode === "signup" ? "Already registered?" : "New to Techkriti 3.0?"}{" "}
-              <button className="text-primary hover:underline" onClick={() => setMode(mode === "signup" ? "signin" : "signup")}>
+              <button
+                className="text-primary hover:underline"
+                onClick={() => setMode(mode === "signup" ? "signin" : "signup")}
+              >
                 {mode === "signup" ? "Sign in" : "Create an account"}
               </button>
             </p>

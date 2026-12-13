@@ -1,0 +1,48 @@
+# Technical & Architectural Decisions (Day 1)
+
+## 1. Keep TanStack Start + Supabase Stack
+- **Decision:** Keep the existing TanStack Start + TanStack Router + Supabase + Razorpay architecture; do not rewrite to Express/MongoDB.
+- **Rationale:** SSR, CSRF protection, typed Supabase RLS + `SECURITY DEFINER` RPCs, and Razorpay server-function verification are already implemented cleanly. Rewriting would discard working auth isolation and payment validation and risk breaking Lovable sync.
+
+## 2. Student Sign-In: Temporary 12-Char Minimum -> Google-Only on Day 3
+- **Decision:** Raise client-side password minimum in `src/routes/auth.tsx` from 6 to 12 characters today (Day 1), and migrate student sign-in to Google OAuth only on Day 3 while preserving email+password for `/admin` (with MFA planned on Day 9).
+- **Rationale:** Mitigates weak passwords and brute-force/credential-stuffing risk immediately without locking out student onboarding before Day 3.
+
+## 3. Fee Model Proposal (Resolve Before Day 6/7)
+- **Current State:** `settings` contains `fee_amount` (99), `team_fee` (49), and `gaming_fee` (199). `/register` displays all three tiers, but `payments.functions.ts` only charges `fee_amount` once and `check_can_join()` unlocks all events on `payment_status = 'paid'`.
+- **Proposed Hybrid Model:**
+  1. Keep one-time `fee_amount` as the base fest pass (unlocking up to `max_events` solo/standard events).
+  2. Charge `team_fee` (per person or per team lead) / `gaming_fee` (per squad) explicitly as an add-on order (or unified cart/pass) tracked in a dedicated `payments` / `event_payments` table rather than overloading a single `participants.razorpay_order_id` column.
+- **Owner Confirmation Needed:** Confirm whether `team_fee` / `gaming_fee` replaces or adds onto the general pass before Day 6/7 implementation.
+
+## 4. Media & Repository Size: Commit Normally Now, Optimize on Day 2 (Skip Git LFS for Now)
+- **Decision:** Commit existing `public/` JPG/MP4 assets normally in Git on Day 1 without introducing Git LFS, and optimize/compress/prune them on Day 2.
+- **Rationale:** Total `public/` media is ~20 MB (4 images at 3.2–3.7 MB + 2 MP4s at 2.1 MB and 3.6 MB). Converting images to WebP/AVIF, compressing `hero-video.mp4`, and removing unused `hero-vdo2.mp4` on Day 2 eliminates the bloat without forcing every CI runner, Lovable sync environment, and contributor to configure Git LFS filters.
+
+## 5. Lockfile & CI Audit Strategy
+- **Decision:** Keep `bun.lock` as the single committed lockfile (`package-lock.json` is git-ignored in `.gitignore`). In CI, `dependency-audit` generates `package-lock.json` ephemerally (`npm install --package-lock-only --ignore-scripts --legacy-peer-deps`) to run `npm audit --omit=dev`.
+- **Rationale:** Prevents `bun.lock` vs `package-lock.json` drift when contributors use `npm` locally on Windows while preserving `bun install --frozen-lockfile` in CI and reliable high/critical vulnerability gating via `npm audit`.
+
+## 6. Hosting Target Verdict: Cloudflare Workers vs. Node Server
+
+### Empirical Findings Verified Today (Day 1)
+1. **Production Build (`npm run build`):**
+   - `@lovable.dev/vite-tanstack-config` builds via Nitro using `preset: "cloudflare-module"` with `nodeCompat: true`.
+   - Output lands in `.output/server/index.mjs`, `.output/server/wrangler.json`, and `.output/public/`.
+   - Generated `.output/server/wrangler.json` sets `"compatibility_date": "2026-12-13"` and `"compatibility_flags": ["nodejs_compat"]`.
+2. **`node:crypto` in `src/lib/payments.functions.ts`:**
+   - Verified in `.output/server/_ssr/payments.functions-*.mjs` that Nitro emits `import { createHmac, timingSafeEqual } from "node:crypto";`.
+   - With `nodejs_compat` enabled in `wrangler.json`, `node:crypto` (`createHmac`, `timingSafeEqual`) is supported by Cloudflare Workers.
+3. **Preview Caveat Observed:**
+   - Running `npx vite preview` fails with `ERR_MODULE_NOT_FOUND: Cannot find module '.../dist/server/server.js'` because TanStack Start's preview plugin looks for `dist/server/server.js`, whereas Nitro writes `.output/server/index.mjs`. Local production preview for the Cloudflare target requires `npx wrangler --cwd ./ dev` (as recorded in `.output/nitro.json`), not `vite preview`.
+4. **Local Env Loading Note:**
+   - During `vite dev`, `@lovable.dev/vite-tanstack-config` only injects `VITE_*` variables from `.env.local` via `loadEnv(..., "VITE_")`. Added a dev-only Vite plugin in `vite.config.ts` (`apply: "serve"`) so Node-based `vite dev` also loads server env vars (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RAZORPAY_*`) from `.env.local`.
+
+### Verdict for Planned Features (Days 8 & 13)
+- **QR Code Generation (Day 8):** **Works on Cloudflare Workers** if using pure-JS/SVG/Web-Crypto libraries (e.g. `uqr` or pure-JS SVG/PNG generators without native `canvas`/`sharp`).
+- **Email SDK (Day 13):** **Works on Cloudflare Workers** if using an HTTP REST email provider (e.g., Resend `fetch` API / Postmark REST). **Will fail on Workers** if using raw TCP SMTP (`nodemailer`) without `cloudflare:sockets` workarounds.
+- **PDF Generation (Day 8):** **Primary Risk on Cloudflare Workers.**
+  - Headless browser PDF (`puppeteer`/`playwright`) and native bindings (`canvas`) **cannot run** on Cloudflare Workers.
+  - `pdfkit` relies on `node:fs`/font loading/streams that frequently break or hit bundle/CPU limits on Workers.
+  - Even `pdf-lib` (in-memory pure JS) risks hitting Cloudflare Workers **free-tier 10 ms CPU time limit** or **128 MB memory cap** when embedding custom fonts/QR images.
+- **Day 1 Decision:** Keep the Cloudflare target (`cloudflare-module` + `nodejs_compat`) unchanged today. For Day 8/13: use HTTP-based email (Resend), pure-JS SVG QR codes, and either client-side/browser print-PDF (`pdf-lib` in browser or `@media print`) **or** switch Nitro to `preset: "node-server"` on a Node host (Render/Railway/Fly.io) if server-side PDF rendering is mandatory.
