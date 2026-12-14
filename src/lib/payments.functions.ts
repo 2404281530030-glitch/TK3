@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { createHmac, timingSafeEqual } from "crypto";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { asExtendedParticipantsQuery } from "@/lib/supabase-extended";
 import { isConfirmedPayment, type GatewayOrder, type GatewayPayment } from "./payment-validation";
 
 function keys() {
@@ -16,16 +17,25 @@ export const createFeeOrder = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { supabase, userId } = context;
-    const { data: me, error } = await supabase
+    const { data: me, error } = await asExtendedParticipantsQuery(supabase)
       .from("participants")
       .select(
-        "participant_code, full_name, email, phone, college, payment_status, razorpay_order_id",
+        "participant_code, full_name, email, phone, college, profile_completed, payment_status, razorpay_order_id",
       )
       .eq("user_id", userId)
-      .single();
+      .single<{
+        participant_code: string;
+        full_name: string;
+        email: string;
+        phone: string;
+        college: string;
+        profile_completed: boolean;
+        payment_status: string;
+        razorpay_order_id: string | null;
+      }>();
     if (error || !me) throw new Error("Participant profile not found");
     if (me.payment_status === "paid") throw new Error("Fee already paid");
-    if (!me.full_name || !me.phone || !me.college) throw new Error("Complete your profile first");
+    if (!me.profile_completed) throw new Error("Complete your profile first");
 
     const { data: settings } = await supabase
       .from("settings")

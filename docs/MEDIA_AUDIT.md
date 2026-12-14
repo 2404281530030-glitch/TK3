@@ -2,14 +2,14 @@
 
 ## 1. Summary of Gains
 
-| Metric | Before (Day 1) | After (Day 2) | Change |
-| --- | --- | --- | --- |
-| Original source media quarantined out of `public/` | 49 raw files (`22,894,363` B / `21.83 MB`) | Moved to git-ignored `assets-src/` (back up externally) | **-100% raw bloat in `public/`** |
-| Total `public/` footprint | ~`25+ MB` unoptimized mixed media | `282` files totaling `8,870,556` B (`8.46 MB`, 3 widths × 2 formats + videos + icons) | **Responsive delivery** |
-| Largest event/gallery image served at 1280px | `Gallery31.JPG` (`3,831,509` B / `3.65 MB`) | `gallery-06-1280.webp` (`146,700` B / `143.3 KB`), `gallery-08-1280.avif` (`129,300` B / `126.3 KB`) | **`-96.2%` max image size (every `1280w` file `< 150 KB`)** |
-| Hero background video (`hero-video`) | `hero-video.mp4` (`2,151,986` B / `2.05 MB`, with audio/heavy bitrate) | `hero-video.mp4` (`552,581` B / `539.6 KB`), `hero-video.webm` (`566,171` B / `552.9 KB`), audio stripped, 720p | **`-74.3%` video payload; zero download on mobile/Save-Data/reduced-motion** |
-| Unused dead video (`hero-vdo2.mp4`) | `3,738,622` B (`3.57 MB`) | **Removed permanently** (confirmed zero references in `src/`) | **`-3.57 MB` removed** |
-| Mobile Home page transferred bytes (Lighthouse) | `5,715,921` B | `1,417,823` B | **`-75.2%` first-load transfer** |
+| Metric                                             | Before (Day 1)                                                         | After (Day 2)                                                                                                   | Change                                                                       |
+| -------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Original source media quarantined out of `public/` | 49 raw files (`22,894,363` B / `21.83 MB`)                             | Moved to git-ignored `assets-src/` (back up externally)                                                         | **-100% raw bloat in `public/`**                                             |
+| Total `public/` footprint                          | ~`25+ MB` unoptimized mixed media                                      | `282` files totaling `8,870,556` B (`8.46 MB`, 3 widths × 2 formats + videos + icons)                           | **Responsive delivery**                                                      |
+| Largest event/gallery image served at 1280px       | `Gallery31.JPG` (`3,831,509` B / `3.65 MB`)                            | `gallery-06-1280.webp` (`146,700` B / `143.3 KB`), `gallery-08-1280.avif` (`129,300` B / `126.3 KB`)            | **`-96.2%` max image size (every `1280w` file `< 150 KB`)**                  |
+| Hero background video (`hero-video`)               | `hero-video.mp4` (`2,151,986` B / `2.05 MB`, with audio/heavy bitrate) | `hero-video.mp4` (`552,581` B / `539.6 KB`), `hero-video.webm` (`566,171` B / `552.9 KB`), audio stripped, 720p | **`-74.3%` video payload; zero download on mobile/Save-Data/reduced-motion** |
+| Unused dead video (`hero-vdo2.mp4`)                | `3,738,622` B (`3.57 MB`)                                              | **Removed permanently** (confirmed zero references in `src/`)                                                   | **`-3.57 MB` removed**                                                       |
+| Mobile Home page transferred bytes (Lighthouse)    | `5,715,921` B                                                          | `1,417,823` B                                                                                                   | **`-75.2%` first-load transfer**                                             |
 
 ## 2. File Action Inventory
 

@@ -12,12 +12,15 @@ import {
 import { eventBySlug, eventDayDate } from "@/data/events3";
 import { Button } from "@/components/ui/button";
 import { ResponsiveImage } from "@/components/ResponsiveImage";
+import { useProfileCompletedGate } from "@/hooks/useProfileCompletedGate";
+import { uiMessages } from "@/config/messages";
 import { formatKolkataDateTime, isDeadlinePassed } from "@/lib/date-utils";
 import { safeMailtoHref, safeTelHref } from "@/lib/media";
 
 function EventDetailPage() {
   const { eventSlug } = useParams({ strict: false });
   const event = eventSlug ? eventBySlug(eventSlug) : undefined;
+  const { signedIn, profileCompleted } = useProfileCompletedGate();
 
   if (!event) {
     return (
@@ -170,10 +173,20 @@ function EventDetailPage() {
               <Button type="button" disabled size="lg" className="min-h-12">
                 {closedReason}
               </Button>
+            ) : signedIn && !profileCompleted ? (
+              <Button
+                asChild
+                variant="outline"
+                size="lg"
+                className="min-h-12 border-amber/50 text-amber hover:text-amber"
+              >
+                <Link to="/profile" search={{ returnTo: `/events/${event.slug}` }}>
+                  {uiMessages.profile.completeFirstGate}
+                </Link>
+              </Button>
             ) : (
-              /* TODO(Day 3-5): redirect through /auth?returnTo=/register when user not signed in */
               <Button asChild variant="hero" size="lg" className="min-h-12">
-                <Link to="/register">Register for this event</Link>
+                <Link to={signedIn ? "/dashboard" : "/register"}>Register for this event</Link>
               </Button>
             )}
           </div>

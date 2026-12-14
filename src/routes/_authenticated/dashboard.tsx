@@ -1,17 +1,31 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { z } from "zod";
-import { Calendar, Clock, LogOut, MapPin, Plus, Trash2, UserPlus, Users } from "lucide-react";
+import {
+  Calendar,
+  Clock,
+  LogOut,
+  MapPin,
+  Plus,
+  Trash2,
+  UserCog,
+  UserPlus,
+  Users,
+} from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { performSignOut } from "@/lib/auth-actions";
+import { getMyProfile } from "@/lib/profile";
+import type { ParticipantProfile } from "@/lib/supabase-extended";
 import { createFeeOrder, verifyFeePayment, syncFeePayment } from "@/lib/payments.functions";
 import { loadRazorpay } from "@/lib/csv";
 import { events3, eventBySlug } from "@/data/events3";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { uiMessages } from "@/config/messages";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({
@@ -31,19 +45,7 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
   component: Dashboard,
 });
 
-type Participant = {
-  user_id: string;
-  participant_code: string;
-  full_name: string;
-  email: string;
-  phone: string;
-  college: string;
-  branch: string;
-  year: string;
-  payment_status: string;
-  amount_paid: number;
-  razorpay_order_id: string | null;
-};
+type Participant = ParticipantProfile;
 type Reg = { id: string; event_slug: string; team_id: string | null };
 type Team = { id: string; name: string; event_slug: string; leader_id: string };
 type Invite = {
@@ -55,19 +57,9 @@ type Invite = {
 };
 type Roster = { participant_code: string; full_name: string; status: string };
 
-const profileSchema = z.object({
-  full_name: z.string().trim().min(2, "Enter your full name").max(100),
-  phone: z
-    .string()
-    .trim()
-    .regex(/^[0-9+\-\s]{10,15}$/, "Enter a valid phone number"),
-  college: z.string().trim().min(2, "Enter your college").max(150),
-  branch: z.string().trim().min(1, "Enter your branch").max(80),
-  year: z.string().trim().min(1, "Enter your year").max(20),
-});
-
 function Dashboard() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [me, setMe] = useState<Participant | null>(null);
   const [regs, setRegs] = useState<Reg[]>([]);
   const [teams, setTeams] = useState<Record<string, Team>>({});
@@ -85,22 +77,29 @@ function Dashboard() {
     const { data: u } = await supabase.auth.getUser();
     if (!u.user) return;
     const [p, r, s, inv] = await Promise.all([
-      supabase.from("participants").select("*").eq("user_id", u.user.id).single(),
+      getMyProfile(u.user.id),
       supabase
         .from("event_registrations")
         .select("id, event_slug, team_id")
         .eq("user_id", u.user.id),
-      supabase.from("settings").select("*").eq("id", 1).single(),
+      supabase
+        .from("settings")
+        .select("fee_amount, max_events, registrations_open, announcement")
+        .eq("id", 1)
+        .single(),
       supabase.rpc("my_invites"),
     ]);
-    if (p.data) setMe(p.data as Participant);
+    if (p) setMe(p);
     const regList = (r.data ?? []) as Reg[];
     setRegs(regList);
     if (s.data) setSettings(s.data as typeof settings);
     setInvites((inv.data ?? []) as Invite[]);
     const teamIds = regList.map((x) => x.team_id).filter(Boolean) as string[];
     if (teamIds.length) {
-      const { data: t } = await supabase.from("teams").select("*").in("id", teamIds);
+      const { data: t } = await supabase
+        .from("teams")
+        .select("id, name, event_slug, leader_id")
+        .in("id", teamIds);
       const map: Record<string, Team> = {};
       (t ?? []).forEach((x) => (map[x.id] = x as Team));
       setTeams(map);
@@ -124,14 +123,14 @@ function Dashboard() {
   }, [load]);
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    await performSignOut(qc, "local");
     navigate({ to: "/auth", replace: true });
   };
 
   if (loading || !me)
     return <div className="pt-40 text-center text-muted-foreground">Loading your dashboard…</div>;
 
-  const profileDone = !!(me.full_name && me.phone && me.college && me.branch && me.year);
+  const profileDone = Boolean(me.profile_completed);
   const paid = me.payment_status === "paid";
 
   return (
@@ -157,7 +156,7 @@ function Dashboard() {
           {!profileDone || !paid ? (
             <ProfileAndPay me={me} settings={settings} profileDone={profileDone} onDone={load} />
           ) : (
-            <ProfileEditor me={me} onDone={load} compact />
+            <ProfileSummaryCard me={me} compact />
           )}
         </div>
       </div>
@@ -252,20 +251,38 @@ function Dashboard() {
 }
 
 function IdCard({ me, paid }: { me: Participant; paid: boolean }) {
+  const initials = (me.full_name || "TK")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0] ?? "")
+    .join("")
+    .toUpperCase();
+
   return (
     <div className="glass glow relative overflow-hidden rounded-2xl p-6">
       <div className="bg-gradient-brand absolute -right-10 -top-10 h-32 w-32 rounded-full opacity-30 blur-2xl" />
-      <img
-        src="/techkriti-logo.png"
-        alt="Techkriti 3.0"
-        className="h-10 w-10 rounded-full object-contain"
-      />
+      <div className="flex items-center justify-between gap-3">
+        <img
+          src="/techkriti-logo.png"
+          alt="Techkriti 3.0"
+          className="h-10 w-10 rounded-full object-contain"
+        />
+        <Avatar className="h-12 w-12 border border-primary/40">
+          {me.avatarUrl && <AvatarImage src={me.avatarUrl} alt={me.full_name || "Participant"} />}
+          <AvatarFallback className="bg-primary/15 font-display text-xs font-bold text-primary">
+            {initials}
+          </AvatarFallback>
+        </Avatar>
+      </div>
       <p className="mt-6 text-xs uppercase tracking-widest text-muted-foreground">Participant ID</p>
       <p className="font-display text-gradient text-3xl font-black">{me.participant_code}</p>
       <p className="mt-4 font-semibold">{me.full_name || "—"}</p>
       <p className="text-sm text-muted-foreground">{me.college || "College not set"}</p>
       <p className="text-sm text-muted-foreground">
-        {[me.branch, me.year].filter(Boolean).join(" · ")}
+        {[me.course === "Other" ? me.course_other : me.course, me.branch, me.year]
+          .filter(Boolean)
+          .join(" · ")}
       </p>
       <Badge className="mt-4" variant={paid ? "default" : "outline"}>
         {paid ? `Fee paid · ₹${me.amount_paid}` : "Fee pending"}
@@ -277,69 +294,64 @@ function IdCard({ me, paid }: { me: Participant; paid: boolean }) {
   );
 }
 
-function ProfileEditor({
-  me,
-  onDone,
-  compact,
-}: {
-  me: Participant;
-  onDone: () => void;
-  compact?: boolean;
-}) {
-  const [f, setF] = useState({
-    full_name: me.full_name,
-    phone: me.phone,
-    college: me.college,
-    branch: me.branch,
-    year: me.year,
-  });
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    const p = profileSchema.safeParse(f);
-    if (!p.success) {
-      toast.error(p.error.issues[0]?.message ?? "Invalid input");
-      return;
-    }
-    setBusy(true);
-    const { error } = await supabase.rpc("update_my_profile", {
-      _full_name: p.data.full_name,
-      _phone: p.data.phone,
-      _college: p.data.college,
-      _branch: p.data.branch,
-      _year: p.data.year,
-    });
-    setBusy(false);
-    if (error) toast.error(error.message);
-    else {
-      toast.success("Profile saved");
-      onDone();
-    }
-  };
-  const field = (k: keyof typeof f, label: string, ph = "") => (
-    <div className="space-y-1.5">
-      <Label>{label}</Label>
-      <Input value={f[k]} placeholder={ph} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
-    </div>
-  );
+function ProfileSummaryCard({ me, compact }: { me: Participant; compact?: boolean }) {
+  const courseText = me.course === "Other" ? me.course_other : me.course;
   return (
-    <div className="glass rounded-2xl p-6">
-      <h2 className="font-display text-lg font-bold">
-        {compact ? "My details" : "1. Your details"}
-      </h2>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        {field("full_name", "Full name")}
-        {field("phone", "Phone", "10-digit mobile")}
-        {field("college", "College")}
-        {field("branch", "Branch / Course", "e.g. CSE, BCA")}
-        {field("year", "Year", "e.g. 2nd")}
-        <div className="space-y-1.5">
-          <Label>Email</Label>
-          <Input value={me.email} disabled />
+    <div className="glass rounded-2xl border border-primary/20 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg font-bold">
+            {compact ? "My profile" : "1. Your participant profile"}
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            {me.profile_completed
+              ? "Verified profile ready for fee payment & team events."
+              : uiMessages.profile.completeFirstGate}
+          </p>
         </div>
+        <Button
+          asChild
+          variant={me.profile_completed ? "outline" : "hero"}
+          size="sm"
+          className="min-h-11 rounded-xl"
+        >
+          <Link to="/profile">
+            <UserCog className="h-4 w-4" aria-hidden="true" />
+            {me.profile_completed ? "Edit profile" : uiMessages.profile.completeFirstButton}
+          </Link>
+        </Button>
       </div>
-      <Button className="mt-5" onClick={save} disabled={busy}>
-        {busy ? "Saving…" : "Save details"}
-      </Button>
+
+      <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+        <div>
+          <dt className="text-xs text-muted-foreground">Full name</dt>
+          <dd className="font-medium">{me.full_name || "Not added yet"}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">Mobile</dt>
+          <dd className="font-medium">{me.phone ? `+91 ${me.phone}` : "Not added yet"}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">College</dt>
+          <dd className="font-medium">{me.college || "Not added yet"}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">Academic</dt>
+          <dd className="font-medium">
+            {[courseText, me.branch, me.year].filter(Boolean).join(" · ") || "Not added yet"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">Location</dt>
+          <dd className="font-medium">
+            {[me.city, me.state].filter(Boolean).join(", ") || "Not added yet"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">Verified email</dt>
+          <dd className="truncate font-medium">{me.email}</dd>
+        </div>
+      </dl>
     </div>
   );
 }
@@ -435,8 +447,8 @@ function ProfileAndPay({
 
   return (
     <div className="space-y-6">
-      <ProfileEditor me={me} onDone={onDone} />
-      <div className={`glass rounded-2xl p-6 ${profileDone ? "" : "opacity-60"}`}>
+      <ProfileSummaryCard me={me} />
+      <div className={`glass rounded-2xl p-6 ${profileDone ? "" : "opacity-75"}`}>
         <h2 className="font-display text-lg font-bold">2. Pay registration fee</h2>
         <p className="mt-2 text-muted-foreground">
           ₹{settings.fee_amount} — one-time fee, covers up to {settings.max_events} events. Pay via
@@ -467,7 +479,12 @@ function ProfileAndPay({
           </p>
         )}
         {!profileDone && (
-          <p className="mt-2 text-xs text-muted-foreground">Save your details first.</p>
+          <p className="mt-2 text-xs font-medium text-amber">
+            {uiMessages.profile.completeFirstGate}{" "}
+            <Link to="/profile" className="underline text-primary">
+              Go to profile →
+            </Link>
+          </p>
         )}
         {!settings.registrations_open && (
           <p className="mt-2 text-xs text-warning">Registrations are closed.</p>
@@ -572,7 +589,7 @@ function MyEvent({
               {isLeader && roster.length < ev.maxTeam && (
                 <div className="mt-3 flex gap-2">
                   <Input
-                    placeholder="Member ID e.g. TK3-1002"
+                    placeholder="Member ID e.g. TK3-7K9P2M4"
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
                     maxLength={20}

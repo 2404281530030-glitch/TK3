@@ -1,18 +1,27 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { z } from "zod";
+import { AlertCircle, Check, Copy, ExternalLink, Lock, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { lovable } from "@/integrations/lovable/index";
+import { uiMessages } from "@/config/messages";
+import { parseOAuthErrorMessage } from "@/lib/auth-errors";
+import { detectInAppBrowser } from "@/lib/in-app-browser";
+import { getMyProfileGateState } from "@/lib/profile";
+import { consumeReturnTo, sanitizeReturnPath, saveReturnTo } from "@/lib/return-to";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 
 export const Route = createFileRoute("/auth")({
+  validateSearch: (search: Record<string, unknown>): { returnTo?: string } =>
+    typeof search["returnTo"] === "string"
+      ? { returnTo: sanitizeReturnPath(search["returnTo"], "/dashboard") }
+      : {},
   head: () => ({
     meta: [
       { title: "Sign in | Techकृति 3.0" },
-      { name: "description", content: "Sign in or create your Techकृति 3.0 participant account." },
+      {
+        name: "description",
+        content: "Sign in with Google to access your Techकृति 3.0 participant portal.",
+      },
       { property: "og:title", content: "Sign in | Techकृति 3.0" },
       { property: "og:description", content: "Access your Techकृति 3.0 participant dashboard." },
       { property: "og:type", content: "website" },
@@ -23,149 +32,223 @@ export const Route = createFileRoute("/auth")({
   component: AuthPage,
 });
 
-const schema = z.object({
-  email: z.string().trim().email("Enter a valid email").max(255),
-  password: z.string().min(12, "Password must be at least 12 characters").max(72),
-  name: z.string().trim().max(100).optional(),
-});
+function clearAuthUrlArtifacts() {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  let mutated = false;
+
+  for (const key of ["error", "error_code", "error_description"]) {
+    if (url.searchParams.has(key)) {
+      url.searchParams.delete(key);
+      mutated = true;
+    }
+  }
+
+  if (
+    url.hash.includes("access_token=") ||
+    url.hash.includes("error=") ||
+    url.hash.includes("error_description=")
+  ) {
+    url.hash = "";
+    mutated = true;
+  }
+
+  if (mutated) {
+    window.history.replaceState({}, document.title, `${url.pathname}${url.search}`);
+  }
+}
 
 function AuthPage() {
   const navigate = useNavigate();
-  const [mode, setMode] = useState<"signin" | "signup">("signup");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
+  const search = Route.useSearch();
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [inAppName, setInAppName] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
+  // Reset button state when user returns via browser back-forward cache (bfcache)
   useEffect(() => {
-    const go = async () => {
-      const { data } = await supabase.auth.getSession();
-      if (data.session) navigate({ to: "/dashboard" });
-    };
-    go();
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
-      if (s) navigate({ to: "/dashboard" });
-    });
-    return () => sub.subscription.unsubscribe();
-  }, [navigate]);
+    const onPageShow = () => setBusy(false);
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsed = schema.safeParse({ email, password, name });
-    if (!parsed.success) {
-      toast.error(parsed.error.issues[0]?.message ?? "Invalid input");
-      return;
+  // Detect embedded social WebViews client-side and extract safe OAuth URL errors
+  useEffect(() => {
+    const detected = detectInAppBrowser(window.navigator.userAgent);
+    setInAppName(detected.isInApp ? (detected.appName ?? "this app") : null);
+
+    const mappedError = parseOAuthErrorMessage(window.location.search, window.location.hash);
+    if (mappedError) {
+      setErrorMsg(mappedError);
     }
-    setBusy(true);
-    try {
-      if (mode === "signup") {
-        if (!name.trim()) throw new Error("Please enter your full name");
-        const { error } = await supabase.auth.signUp({
-          email: parsed.data.email,
-          password: parsed.data.password,
-          options: {
-            emailRedirectTo: window.location.origin + "/dashboard",
-            data: { full_name: name.trim() },
-          },
+    clearAuthUrlArtifacts();
+  }, []);
+
+  // Redirect signed-in users cleanly through safe returnTo or onboarding
+  useEffect(() => {
+    let active = true;
+
+    const finishLogin = async (userId: string) => {
+      if (!active) return;
+      const requested = search.returnTo ?? consumeReturnTo("/dashboard");
+      const safeTarget = sanitizeReturnPath(requested, "/dashboard");
+
+      const gate = await getMyProfileGateState(userId);
+      if (!active) return;
+
+      clearAuthUrlArtifacts();
+
+      if (gate && !gate.profileCompleted) {
+        const postProfileTarget = safeTarget === "/profile" ? undefined : safeTarget;
+        await navigate({
+          to: "/profile",
+          search: postProfileTarget ? { returnTo: postProfileTarget } : {},
+          replace: true,
         });
-        if (error) throw error;
-        setSent(true);
-      } else {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: parsed.data.email,
-          password: parsed.data.password,
-        });
-        if (error) throw error;
+        return;
       }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Something went wrong");
-    } finally {
+
+      window.location.assign(safeTarget);
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session?.user) {
+        void finishLogin(data.session.user.id);
+      }
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        void finishLogin(session.user.id);
+      }
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, [navigate, search.returnTo]);
+
+  const signInWithGoogle = async () => {
+    if (busy) return;
+    setErrorMsg(null);
+    setBusy(true);
+
+    try {
+      const target = sanitizeReturnPath(search.returnTo, "/dashboard");
+      saveReturnTo(target);
+
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/auth`,
+        },
+      });
+      if (error) {
+        setErrorMsg(uiMessages.auth.errors.server_error);
+        setBusy(false);
+      }
+    } catch {
+      setErrorMsg(uiMessages.auth.errors.default);
       setBusy(false);
     }
   };
 
-  const google = async () => {
-    const res = await lovable.auth.signInWithOAuth("google", {
-      redirect_uri: window.location.origin + "/auth",
-    });
-    if (res.error) toast.error("Google sign-in failed");
+  const copyPageLink = async () => {
+    try {
+      await window.navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      toast.success(uiMessages.auth.linkCopied);
+      window.setTimeout(() => setCopied(false), 3000);
+    } catch {
+      toast.error(uiMessages.auth.copyFailed);
+    }
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center px-4 pb-16 pt-32">
-      <div className="glass glow w-full max-w-md rounded-2xl p-8">
-        <p className="section-eyebrow">Participant portal</p>
-        <h1 className="font-display mt-2 text-3xl font-bold">
-          {mode === "signup" ? "Create account" : "Welcome back"}
-        </h1>
-        {sent ? (
-          <div className="mt-6 space-y-3 text-muted-foreground">
-            <p>
-              We've sent a confirmation link to <span className="text-foreground">{email}</span>.
+    <div className="relative flex min-h-screen items-center justify-center px-4 pb-16 pt-28">
+      <div className="glass glow-sky w-full max-w-md rounded-2xl border border-primary/25 p-7 sm:p-8">
+        <p className="section-eyebrow">{uiMessages.auth.eyebrow}</p>
+        <h1 className="font-display mt-2 text-3xl font-bold">{uiMessages.auth.heading}</h1>
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+          {uiMessages.auth.subtitle}
+        </p>
+
+        {inAppName && (
+          <div
+            role="status"
+            className="mt-5 rounded-xl border border-amber/40 bg-amber/10 p-4 text-left text-sm"
+          >
+            <p className="flex items-center gap-2 font-semibold text-amber">
+              <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {uiMessages.auth.inAppBannerTitle} ({inAppName})
             </p>
-            <p>
-              Open it to activate your account, then complete your registration from the dashboard.
+            <p className="mt-1.5 text-xs leading-relaxed text-foreground/85">
+              {uiMessages.auth.inAppBannerBody}
             </p>
-          </div>
-        ) : (
-          <>
-            <Button type="button" variant="outline" className="mt-6 w-full" onClick={google}>
-              Continue with Google
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={copyPageLink}
+              className="mt-3 min-h-11 rounded-lg"
+            >
+              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              {copied ? "Copied" : uiMessages.auth.copyLink}
             </Button>
-            <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
-              <span className="h-px flex-1 bg-border" /> or{" "}
-              <span className="h-px flex-1 bg-border" />
-            </div>
-            <form onSubmit={submit} className="space-y-4">
-              {mode === "signup" && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="name">Full name</Label>
-                  <Input
-                    id="name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    maxLength={100}
-                  />
-                </div>
-              )}
-              <div className="space-y-1.5">
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  maxLength={255}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="password">Password</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  minLength={12}
-                  maxLength={72}
-                />
-                <p className="text-xs text-muted-foreground">Must be at least 12 characters.</p>
-              </div>
-              <Button type="submit" variant="hero" className="w-full" disabled={busy}>
-                {busy ? "Please wait…" : mode === "signup" ? "Sign up" : "Sign in"}
-              </Button>
-            </form>
-            <p className="mt-5 text-center text-sm text-muted-foreground">
-              {mode === "signup" ? "Already registered?" : "New to Techkriti 3.0?"}{" "}
-              <button
-                className="text-primary hover:underline"
-                onClick={() => setMode(mode === "signup" ? "signin" : "signup")}
-              >
-                {mode === "signup" ? "Sign in" : "Create an account"}
-              </button>
-            </p>
-          </>
+          </div>
         )}
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="mt-5 flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 text-sm text-destructive-foreground"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        <Button
+          type="button"
+          variant="hero"
+          size="lg"
+          disabled={busy}
+          onClick={signInWithGoogle}
+          className="mt-6 min-h-12 w-full rounded-xl text-base font-semibold"
+        >
+          <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81"
+            />
+          </svg>
+          {busy ? uiMessages.auth.redirectingButton : uiMessages.auth.googleButton}
+        </Button>
+
+        <div className="mt-5 flex items-start gap-2 rounded-xl border border-border/70 bg-secondary/40 p-3 text-xs text-muted-foreground">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+          <span>
+            No separate student password is required. Existing password users can sign in with the
+            same verified Gmail address.
+          </span>
+        </div>
+
+        <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+          <ShieldCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+          <span>
+            {uiMessages.auth.termsPrefix}{" "}
+            <Link to="/privacy" className="text-primary underline underline-offset-2">
+              {uiMessages.auth.privacyLink}
+            </Link>{" "}
+            &amp;{" "}
+            <Link to="/terms" className="text-primary underline underline-offset-2">
+              {uiMessages.auth.termsLink}
+            </Link>
+            .
+          </span>
+        </p>
       </div>
     </div>
   );

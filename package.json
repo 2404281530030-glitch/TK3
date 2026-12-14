@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
+    "test:db": "bun scripts/db-test.ts",
     "optimize:media": "node scripts/optimize-media.ts",
     "check:media": "node scripts/check-public-size.ts",
     "sitemap": "bun scripts/generate-sitemap.ts",

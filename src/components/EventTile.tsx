@@ -5,11 +5,14 @@ import type { TKEvent } from "@/data/events3";
 import { ResponsiveImage } from "@/components/ResponsiveImage";
 import { FlipCard, type FlipCardFaceControls } from "@/components/motion/FlipCard";
 import { TiltCard } from "@/components/motion/Reveal3D";
+import { useProfileCompletedGate } from "@/hooks/useProfileCompletedGate";
 import { Button } from "@/components/ui/button";
+import { uiMessages } from "@/config/messages";
 import { formatKolkataDateTime, isDeadlinePassed } from "@/lib/date-utils";
 import { safeMailtoHref, safeTelHref } from "@/lib/media";
 
 function EventTileBack({ event, controls }: { event: TKEvent; controls: FlipCardFaceControls }) {
+  const { signedIn, profileCompleted } = useProfileCompletedGate();
   const soldOut = event.seatsLeft === 0;
   const deadlinePassed = isDeadlinePassed(event.registrationDeadline);
   const closedReason = soldOut
@@ -110,10 +113,20 @@ function EventTileBack({ event, controls }: { event: TKEvent; controls: FlipCard
           <Button type="button" disabled className="min-h-11 w-full rounded-xl text-xs">
             {closedReason}
           </Button>
+        ) : signedIn && !profileCompleted ? (
+          <Button
+            asChild
+            variant="outline"
+            className="min-h-11 w-full rounded-xl text-xs border-amber/50 text-amber hover:text-amber"
+          >
+            <Link to="/profile" search={{ returnTo: `/events/${event.slug}` }}>
+              {uiMessages.profile.completeFirstGate} <ArrowRight className="h-4 w-4" />
+            </Link>
+          </Button>
         ) : (
-          /* TODO(Day 3-5): direct to /auth?returnTo=/register?event=<slug> before registration */
+          /* TODO(Day 4-5): direct to /auth?returnTo=/register?event=<slug> when signed out */
           <Button asChild variant="hero" className="min-h-11 w-full rounded-xl">
-            <Link to="/register">
+            <Link to={signedIn ? "/dashboard" : "/register"}>
               Register <ArrowRight className="h-4 w-4" />
             </Link>
           </Button>

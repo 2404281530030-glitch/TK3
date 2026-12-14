@@ -6,6 +6,7 @@ import ScheduleTimeline from "@/components/ScheduleTimeline";
 import GallerySection from "@/components/GallerySection.jsx";
 import { Reveal3D } from "@/components/motion/Reveal3D";
 import { FlipGroupProvider } from "@/components/motion/FlipCard";
+import { IncompleteProfileBanner } from "@/components/IncompleteProfileBanner";
 import { events3 } from "@/data/events3";
 import { Button } from "@/components/ui/button";
 
@@ -23,6 +24,7 @@ function HomePage() {
   return (
     <div>
       <Hero3 />
+      <IncompleteProfileBanner />
 
       <section
         aria-label="Festival highlights"

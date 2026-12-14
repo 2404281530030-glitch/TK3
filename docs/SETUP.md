@@ -40,6 +40,7 @@ bun run check
 ## 3. Dev & Staging Supabase Separation
 
 Maintain **two completely separate Supabase projects**:
+
 - **Dev:** used locally (`.env.local`) and for feature testing.
 - **Staging:** used for pre-release integration tests with Razorpay **test** keys.
 - Never share `SUPABASE_SERVICE_ROLE_KEY`, DB passwords, or user data between dev, staging, and future production (Day 20).
@@ -47,9 +48,13 @@ Maintain **two completely separate Supabase projects**:
 ## 4. Database Migration Workflow (`drizzle/migrations/`)
 
 All schema changes are numbered SQL files in `drizzle/migrations/`:
+
 - `0000_techkriti_core.sql` — Core tables, RLS policies, sequence, and RPCs
 - `0001_settings_extra_fees.sql` — Adds `team_fee` and `gaming_fee` to `public.settings`
 - `0002_remove_auto_admin.sql` — Day 1 F1 fix removing hardcoded auto-admin email from `handle_new_user()`
+- `0003_block_password_signup.sql` — Day 3 password-signup block trigger & `signup_allowlist` table
+- `0004_profile_and_security.sql` — Day 3 profile model, `indian_states`, random codes, rate limiting, `save_profile`, anti-enumeration fixes, and join gate
+- `0005_avatars_storage.sql` — Day 3 private `avatars` storage bucket & folder RLS policies
 
 ### Applying Migrations with Recorded History
 
@@ -64,7 +69,7 @@ psql "$LOVABLE_DB_MIGRATION_URL" -v ON_ERROR_STOP=1 -f drizzle/migrations/0002_r
 psql "$LOVABLE_DB_MIGRATION_URL" -c "INSERT INTO public._schema_migrations (filename) VALUES ('0002_remove_auto_admin.sql') ON CONFLICT DO NOTHING;"
 ```
 
-*(Note: If you use `supabase db push` with `supabase/migrations/`, mirror the numbered SQL files in order so Lovable's `drizzle/migrations/` history stays intact.)*
+_(Note: If you use `supabase db push` with `supabase/migrations/`, mirror the numbered SQL files in order so Lovable's `drizzle/migrations/` history stays intact.)_
 
 ### Verifying Schema, RLS, Functions & Policies
 
@@ -117,4 +122,20 @@ node scripts/list-admins.ts
 bun run scripts/grant-admin.ts owner@example.com
 # or with Node 24+:
 node scripts/grant-admin.ts owner@example.com
+
+# Manage email+password signup allowlist for organiser accounts only
+bun run scripts/allow-signup.ts add owner@example.com "Organiser account"
+bun run scripts/allow-signup.ts list
 ```
+
+## 6. Day 3 Provider & DB Security Test Setup
+
+- **Google OAuth (`Authentication → Providers → Google`):**
+  1. Create a Web OAuth 2.0 Client ID in Google Cloud Console with Authorized Redirect URI `https://<project-ref>.supabase.co/auth/v1/callback`.
+  2. Enable Google provider in Supabase Dashboard with the Client ID and Secret, and add `http://localhost:8080/auth` (plus staging/prod `/auth` origins) to **Redirect URLs**.
+- **Cloudflare Turnstile (Admin Login):**
+  1. Create a Turnstile widget in Cloudflare Dashboard for `localhost` (dev) and staging/production hostnames.
+  2. Set `VITE_TURNSTILE_SITE_KEY` in `.env.local` (and Cloudflare/host env) and enable CAPTCHA protection in Supabase Auth with your Turnstile secret key.
+- **Database Security Tests (`bun run test:db`):**
+  1. Set `DATABASE_URL` in `.env.local` pointing strictly to your **DEV** database.
+  2. Apply migrations `0000`–`0005`, then run `bun run test:db` (executes `tests/db/01_rls_storage_functions.sql` inside a rolled-back transaction).

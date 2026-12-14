@@ -35,6 +35,7 @@ Official web portal, participant registration, team management, Razorpay payment
 - `lint` — Run ESLint across the repository
 - `typecheck` — Run TypeScript type checking (`tsc --noEmit`)
 - `test` — Run unit and security regression tests (`bun test`)
+- `test:db` — Run transactional RLS, trigger, RPC, and storage tests against DEV `DATABASE_URL`
 - `check` — Run media size checks, `lint`, `typecheck`, `build`, and `test`
 - `optimize:media` — Regenerate AVIF/WebP responsive images, logos, favicons, and OG banner from `assets-src/`
 - `check:media` — Verify all assets in `public/` stay within size caps (`400 KB` general, `1.5 MB` video)
@@ -44,6 +45,8 @@ Official web portal, participant registration, team management, Razorpay payment
 ## Documentation
 
 - [Setup & Database Migrations](docs/SETUP.md)
+- [Database Schema, RPCs & Storage](docs/DATABASE.md)
+- [Testing & DB RLS Suite](docs/TESTING.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Frontend Design System, Motion & Media](docs/FRONTEND.md)
 - [Media Audit & Optimization Report](docs/MEDIA_AUDIT.md)

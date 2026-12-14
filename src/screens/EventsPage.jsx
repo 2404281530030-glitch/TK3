@@ -3,6 +3,7 @@ import { events3, DEPARTMENTS } from "@/data/events3";
 import { EventTile } from "@/components/EventTile";
 import { FlipGroupProvider } from "@/components/motion/FlipCard";
 import { Reveal3D } from "@/components/motion/Reveal3D";
+import { IncompleteProfileBanner } from "@/components/IncompleteProfileBanner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +18,9 @@ function EventsPage() {
       <p className="mt-3 max-w-2xl text-muted-foreground">
         Events are open across departments — join any event you like, up to four per participant.
       </p>
+      <div className="-mx-5">
+        <IncompleteProfileBanner />
+      </div>
 
       <div
         role="group"

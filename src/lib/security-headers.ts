@@ -40,7 +40,7 @@ export function buildCspReportOnly(
   if (options.nonce) {
     scriptSrc.push(`'nonce-${options.nonce}'`);
   }
-  scriptSrc.push("https://checkout.razorpay.com");
+  scriptSrc.push("https://checkout.razorpay.com", "https://challenges.cloudflare.com");
 
   const isCoveredByWildcard =
     customSupabase !== null &&
@@ -67,6 +67,7 @@ export function buildCspReportOnly(
     "https://accounts.google.com",
     "https://oauth.lovable.app",
     "https://lovable.dev",
+    "https://challenges.cloudflare.com",
   ];
 
   const frameSrc = [
@@ -77,6 +78,7 @@ export function buildCspReportOnly(
     "https://accounts.google.com",
     "https://oauth.lovable.app",
     "https://lovable.dev",
+    "https://challenges.cloudflare.com",
   ];
 
   const directives = [
