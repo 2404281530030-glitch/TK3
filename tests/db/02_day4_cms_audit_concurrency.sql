@@ -16,7 +16,11 @@ DECLARE
   v_secret_col_count int;
   v_denied boolean;
 BEGIN
-  -- Seed minimal isolated users
+  -- Seed minimal isolated users (allowlist email admin first so 0003 password-signup trigger passes)
+  INSERT INTO public.signup_allowlist (email, note)
+  VALUES ('d4admin@example.org', 'day4-db-test')
+  ON CONFLICT DO NOTHING;
+
   INSERT INTO auth.users (id, instance_id, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, aud, role, created_at, updated_at)
   VALUES
     (v_admin_uid, '00000000-0000-0000-0000-000000000000', 'd4admin@example.org', 'x', now(), '{"provider":"email","providers":["email"]}'::jsonb, '{"full_name":"Admin Organizer"}'::jsonb, 'authenticated', 'authenticated', now(), now()),
@@ -65,7 +69,7 @@ BEGIN
     starts_at, ends_at, venue, image_url, flagship, fee_amount, seats_total,
     coordinator_name, coordinator_phone, coordinator_email, show_coordinator_contact, admin_notes, status
   ) VALUES
-    (v_pub_slug, 'Published Robotics', 'Flagship', 'Hardware', 'Build bots', 'Line 1\nLine 2', ARRAY['No pre-built kits'], true, 2, 4,
+    (v_pub_slug, 'Published Robotics', 'Flagship', 'Hardware', 'Build bots', E'Line 1\nLine 2', ARRAY['No pre-built kits'], true, 2, 4,
      now() + interval '10 days', now() + interval '10 days 4 hours', 'Arena A', '/img/event-hackathon-800.webp', true, 100, 1,
      'Coord Hidden', '9810293847', 'coord@example.org', false, 'SECRET INTERNAL NOTE', 'published'),
     (v_draft_slug, 'Draft Secret Event', 'Flagship', 'Solo', 'Hidden draft', 'Hidden', ARRAY[]::text[], false, 1, 1,
@@ -113,8 +117,6 @@ BEGIN
   END IF;
 
   -- Test CHECK constraints on events
-  FOREACH v_denied IN ARRAY ARRAY[false] LOOP NULL; END LOOP;
-
   -- Bad XSS markup
   v_denied := false;
   BEGIN

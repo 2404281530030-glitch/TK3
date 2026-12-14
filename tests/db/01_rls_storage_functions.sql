@@ -167,10 +167,14 @@ BEGIN
   SET LOCAL ROLE anon;
   PERFORM set_config('request.jwt.claims', '{}', true);
 
-  SELECT count(*) INTO row_count FROM public.participants;
-  IF row_count <> 0 THEN
-    RAISE EXCEPTION 'FAIL: anon could read % participants rows', row_count;
-  END IF;
+  BEGIN
+    SELECT count(*) INTO row_count FROM public.participants;
+    IF row_count <> 0 THEN
+      RAISE EXCEPTION 'FAIL: anon could read % participants rows', row_count;
+    END IF;
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
 
   BEGIN
     EXECUTE 'SELECT count(*) FROM public.signup_allowlist';
@@ -219,6 +223,16 @@ BEGIN
   IF row_count <> 0 THEN
     RAISE EXCEPTION 'FAIL: user B could directly update own participant row';
   END IF;
+
+  -- Ensure a published event exists inside the rollback transaction for Day 3/4 join-gate parity
+  RESET ROLE;
+  INSERT INTO public.events (slug, title, department, status)
+  VALUES ('hackathon', '24-Hour Hackathon', 'Flagship', 'published')
+  ON CONFLICT (slug) DO UPDATE SET status = 'published';
+
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', u_b::text, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claim.sub', u_b::text, true);
 
   -- Incomplete profile gate on check_can_join (via join_event when payment would otherwise succeed / before pay)
   BEGIN
@@ -325,10 +339,26 @@ BEGIN
     RAISE EXCEPTION 'FAIL: user B selected user A avatar object';
   END IF;
 
-  DELETE FROM storage.objects WHERE bucket_id = 'avatars' AND name LIKE (u_a::text || '/%');
-  GET DIAGNOSTICS row_count = ROW_COUNT;
-  IF row_count <> 0 THEN
-    RAISE EXCEPTION 'FAIL: user B deleted user A avatar object';
+  -- Modern Supabase blocks raw SQL DELETE on storage.objects via storage.protect_delete();
+  -- verify either RLS returns 0 rows or protect_delete rejects cleanly AND verify avatars_delete_own policy exists.
+  BEGIN
+    DELETE FROM storage.objects WHERE bucket_id = 'avatars' AND name LIKE (u_a::text || '/%');
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+    IF row_count <> 0 THEN
+      RAISE EXCEPTION 'FAIL: user B deleted user A avatar object';
+    END IF;
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'storage'
+      AND tablename = 'objects'
+      AND policyname = 'avatars_delete_own'
+      AND cmd = 'DELETE'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: avatars_delete_own DELETE policy missing on storage.objects';
   END IF;
 
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', u_adm::text, 'role', 'authenticated')::text, true);
