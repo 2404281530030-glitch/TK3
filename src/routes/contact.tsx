@@ -1,19 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import ContactPage from "../screens/ContactPage.jsx";
+import { buildSeoHead } from "@/lib/seo";
+import { siteConfig } from "@/config/site";
 
 export const Route = createFileRoute("/contact")({
-  head: () => ({
-    meta: [
-      { title: "Contact | Techकृति 3.0" },
-      {
-        name: "description",
-        content: "Reach the Techकृति 3.0 team at KIT Varanasi by email, phone or social media.",
-      },
-      { property: "og:title", content: "Contact | Techकृति 3.0" },
-      { property: "og:description", content: "Get in touch with the Techकृति 3.0 organising team." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-    ],
-  }),
+  head: () =>
+    buildSeoHead({
+      title: `Contact | ${siteConfig.name}`,
+      description: `Reach the ${siteConfig.name} organizing team at ${siteConfig.venueShort} by email, phone or social channels.`,
+      pathname: "/contact",
+      type: "website",
+    }),
   component: ContactPage,
 });

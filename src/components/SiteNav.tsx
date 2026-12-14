@@ -6,6 +6,7 @@ import { LogOut, Menu, X } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { siteConfig } from "@/config/site";
 
 const links = [
   { to: "/", label: "Home" },
@@ -21,6 +22,7 @@ export function SiteNav() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const qc = useQueryClient();
+
   const signOut = async () => {
     setOpen(false);
     await qc.cancelQueries();
@@ -32,7 +34,7 @@ export function SiteNav() {
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 30);
     on();
-    window.addEventListener("scroll", on);
+    window.addEventListener("scroll", on, { passive: true });
     return () => window.removeEventListener("scroll", on);
   }, []);
 
@@ -43,13 +45,26 @@ export function SiteNav() {
         scrolled || open ? "glass border-x-0 border-t-0" : "bg-transparent",
       )}
     >
-      <nav className="mx-auto flex h-20 max-w-7xl items-center gap-6 px-5">
-        <Link to="/" className="flex items-center gap-2" onClick={() => setOpen(false)}>
-          <img
-            src="/techkriti-logo.png"
-            alt="Techkriti 3.0"
-            className="h-12 w-12 rounded-full object-contain ring-1 ring-primary/40"
-          />
+      <nav
+        aria-label="Main navigation"
+        className="mx-auto flex h-20 max-w-7xl items-center gap-6 px-5"
+      >
+        <Link
+          to="/"
+          className="flex items-center gap-2 rounded-full"
+          aria-label={`${siteConfig.asciiName} Home`}
+          onClick={() => setOpen(false)}
+        >
+          <picture>
+            <source type="image/webp" srcSet="/img/techkriti-logo-256.webp" />
+            <img
+              src="/img/techkriti-logo-256.png"
+              alt="Techkriti 3.0"
+              width={48}
+              height={48}
+              className="h-12 w-12 rounded-full object-contain ring-1 ring-primary/40"
+            />
+          </picture>
           <span className="font-display hidden rounded border border-primary/40 px-1.5 py-0.5 text-xs text-primary sm:inline">
             3.0
           </span>
@@ -60,12 +75,12 @@ export function SiteNav() {
               key={l.to}
               to={l.to}
               activeOptions={{ exact: l.to === "/" }}
-              className="text-sm text-muted-foreground transition-colors hover:text-foreground data-[status=active]:text-primary"
+              className="rounded px-1 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground data-[status=active]:text-primary"
             >
               {l.label}
             </Link>
           ))}
-          <Button asChild variant="hero" size="sm" className="rounded-full px-5">
+          <Button asChild variant="hero" size="sm" className="min-h-10 rounded-full px-5">
             <Link to={user ? "/dashboard" : "/register"}>{user ? "My Dashboard" : "Register"}</Link>
           </Button>
           {user && (
@@ -74,7 +89,13 @@ export function SiteNav() {
             </Button>
           )}
         </div>
-        <button className="ml-auto md:hidden" aria-label="Menu" onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          className="ml-auto inline-flex h-11 w-11 items-center justify-center rounded-lg md:hidden"
+          aria-label={open ? "Close menu" : "Open menu"}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
           {open ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
         </button>
       </nav>

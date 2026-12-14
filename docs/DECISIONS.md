@@ -46,3 +46,18 @@
   - `pdfkit` relies on `node:fs`/font loading/streams that frequently break or hit bundle/CPU limits on Workers.
   - Even `pdf-lib` (in-memory pure JS) risks hitting Cloudflare Workers **free-tier 10 ms CPU time limit** or **128 MB memory cap** when embedding custom fonts/QR images.
 - **Day 1 Decision:** Keep the Cloudflare target (`cloudflare-module` + `nodejs_compat`) unchanged today. For Day 8/13: use HTTP-based email (Resend), pure-JS SVG QR codes, and either client-side/browser print-PDF (`pdf-lib` in browser or `@media print`) **or** switch Nitro to `preset: "node-server"` on a Node host (Render/Railway/Fly.io) if server-side PDF rendering is mandatory.
+
+---
+
+## Day 2 Architectural & UI Decisions
+
+### 7. Centralized Temporary Facts (`src/config/site.ts`) & `TEMPORARY SAMPLE` Card Data (`src/data/events3.ts`)
+- **Decision:** Consolidated fest dates (`19–20 February 2027`), Asia/Kolkata ISO timestamps, venue names, tagline, and social/contact details into `src/config/site.ts`, delegating `FEST_START`, `FEST_DATES`, and `CountdownTimer` to that single config.
+- **Temporary Sample Data Marked for Day 4 Removal:** To test all optional `EventTileBack` UI states on Day 2 (`rules`, `coordinator`, `registrationDeadline`, `seatsLeft`), `hackathon` and `pseudo-code-war` in `src/data/events3.ts` carry fields marked `// TEMPORARY SAMPLE`. **Action (Day 4):** Remove these hardcoded sample blocks when migrating events, rules, coordinators, deadlines, and seat counters into Supabase PostgreSQL tables.
+
+### 8. Motion Layer Isolation & Lazy Canvas Loading
+- **Decision:** Keep all Framer Motion / 3D / FPS guard logic inside `src/lib/motion/*` and `src/components/motion/*` exclusively for public/student pages, enforcing zero imports from `/admin` and `/dashboard` via ESLint `no-restricted-imports` and `bun test`.
+- **Deferral:** `ParticleBackground` is dynamically loaded via `requestIdleCallback` + `React.lazy` after first paint into a separate async chunk (`4.03 kB` raw / `1.85 kB` gzip) so hero LCP stays unaffected.
+
+### 9. Hero 4-Program Highlight Grid & Unchanged Vite Plugin Warnings
+- **Decision:** Kept flagship tiles in `Hero3.tsx` backed directly by `events3` (`hackathon`, `tech-exhibition`, `startup-expo`, `web-sprint`) styled with `--sky`, `--azure`, `--crimson`, and `--amber` accent borders/glows. Left existing `@lovable.dev/vite-tanstack-config` (`vite-tsconfig-paths` deprecation info notice) unchanged so Lovable tooling compatibility stays intact.

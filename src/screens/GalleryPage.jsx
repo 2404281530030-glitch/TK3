@@ -1,72 +1,33 @@
-// src/pages/GalleryPage.jsx
-import React from 'react';
-import { galleryImages } from '../data/gallery.js';
-import { motion } from 'framer-motion';
+import { galleryImages } from "@/data/gallery.js";
+import { ResponsiveImage } from "@/components/ResponsiveImage";
+import { Reveal3D } from "@/components/motion/Reveal3D";
 
 function GalleryPage() {
-  const pageStyle = {
-    padding: '8rem 2rem 4rem 2rem', // Padding for fixed navbar
-    minHeight: '100vh',
-  };
-
-  const titleStyle = {
-    textAlign: 'center',
-    fontSize: '3rem',
-    color: '#00c1ff',
-    marginBottom: '1rem',
-  };
-
-  const gridStyle = {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))',
-    gap: '1.5rem',
-    maxWidth: '1600px',
-    margin: '2rem auto 0 auto',
-  };
-
-  const imgContainerStyle = {
-    overflow: 'hidden',
-    borderRadius: '8px',
-  };
-
-  const imgStyle = {
-    width: '100%',
-    height: '300px',
-    objectFit: 'cover',
-    borderRadius: '8px',
-  };
-
   return (
-    <div style={pageStyle}>
-      <h1 style={titleStyle}>Gallery</h1>
-      <p style={{ textAlign: 'center', fontSize: '1.2rem', color: '#ccc' }}>
-        Memories from past editions of Techकृति.
-      </p>
-      
-      <motion.div 
-        style={gridStyle}
-        initial="hidden"
-        animate="visible"
-        variants={{
-          visible: { transition: { staggerChildren: 0.05 } }
-        }}
-      >
-        {/* We map over ALL images here, no slice */}
-        {galleryImages.map((image) => (
-          <motion.div
-            key={image.id}
-            style={imgContainerStyle}
-            variants={{
-              hidden: { opacity: 0, y: 20 },
-              visible: { opacity: 1, y: 0 }
-            }}
-            whileHover={{ scale: 1.05, zIndex: 10 }}
-            transition={{ type: 'spring', stiffness: 300 }}
-          >
-            <img src={image.src} alt={`Gallery ${image.id}`} style={imgStyle} />
-          </motion.div>
+    <div className="mx-auto min-h-screen max-w-7xl px-5 pb-16 pt-32">
+      <div className="text-center">
+        <p className="section-eyebrow">Techकृति Archives</p>
+        <h1 className="font-display mt-2 text-4xl font-bold text-primary md:text-5xl">Gallery</h1>
+        <p className="mx-auto mt-3 max-w-2xl text-base text-muted-foreground sm:text-lg">
+          Memories from past editions of Techकृति at Kashi Institute of Technology.
+        </p>
+      </div>
+
+      <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        {galleryImages.map((image, idx) => (
+          <Reveal3D key={image.id} preset="rise" index={idx % 6}>
+            <div className="group glass overflow-hidden rounded-2xl border border-primary/20 transition-colors hover:border-primary/60">
+              <ResponsiveImage
+                mediaKey={image.mediaKey}
+                alt={`Techkriti edition memory ${image.id}`}
+                sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                priority={idx < 3}
+                className="h-64 w-full object-cover transition-transform duration-300 group-hover:scale-105"
+              />
+            </div>
+          </Reveal3D>
         ))}
-      </motion.div>
+      </div>
     </div>
   );
 }

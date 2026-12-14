@@ -1,0 +1,58 @@
+# Frontend Design System, Motion & Media Architecture (Day 2)
+
+This document describes the visual tokens, self-hosted typography, responsive media pipeline, and hardware-aware 3D motion system introduced on **Day 2** for student-facing routes (`/` through `/register`). Organiser routes (`/admin`) and authenticated participant dashboard routes (`/dashboard`) remain isolated and untouched.
+
+## 1. Design Tokens & Typography (`src/styles.css`)
+
+- **Palette (`oklch` CSS variables + Tailwind v4 `@theme inline`):**
+  - Night-blue canvas & surfaces: `--background` (`oklch(0.11 0.032 252)`), `--card` (`oklch(0.15 0.035 250)`), `--secondary` / `--muted`.
+  - Neon accents:
+    - `--primary` / `--sky`: `#00A3FF` (`oklch(0.69 0.19 240)`)
+    - `--azure`: `#0284C7` (`oklch(0.58 0.16 240)`)
+    - `--crimson`: `#E11D48` (`oklch(0.59 0.23 14)`)
+    - `--amber`: `#F59E0B` (`oklch(0.78 0.17 75)`)
+  - Glow utility classes: `.glow`, `.glow-sky`, `.glow-crimson`, `.glow-amber`.
+  - 3D transform utilities: `.perspective-1000`, `.preserve-3d`, `.backface-hidden`.
+- **Self-Hosted Fonts (Zero Third-Party Font Requests):**
+  - Headings (`.font-display`): `@fontsource/plus-jakarta-sans` weights `600`, `700`, `800` (Latin).
+  - Body: `@fontsource/inter` weights `400`, `500`, `600` (Latin).
+  - Devanagari fallback (`"Techकृति"`): `@fontsource/noto-sans-devanagari` weights `600`, `700` (loaded via `unicode-range` only when Devanagari glyphs render).
+  - Critical `.woff2` files (`plus-jakarta-sans-latin-700-normal.woff2` and `inter-latin-400-normal.woff2`) are preloaded in `src/routes/__root.tsx`.
+- **Accessibility & Contrast Baseline:**
+  - Single `<h1>` per route (`Hero3` on `/`), sequential heading levels (`<h2>` -> `<h3>`), `<main id="main-content">` landmark, and keyboard `"Skip to content"` link in `__root.tsx`.
+  - `@media (prefers-reduced-motion: reduce)` disables `.glitch` animations and transitions globally.
+
+## 2. Central Configuration (`src/config/site.ts`)
+
+Temporary fest metadata (`startDate`, `endDate`, `datesLabel`, `festDates`, `shortDates`, `venueShort`, `venueFull`, `eventCountLabel`, `tagline`, `contact`, `ogImagePath`, `locale`) lives in `src/config/site.ts` and feeds `Hero3`, `CountdownTimer`, `ScheduleTimeline`, `SiteFooter`, `ContactPage`, SEO `head()`, and JSON-LD. This file is explicitly flagged to migrate to database-backed `settings` on **Day 4**.
+
+- Date/time helpers in `src/lib/date-utils.ts` always normalize and display deadlines in `Asia/Kolkata` (`IST`) and expose upcoming/live/ended states with zero `NaN` output.
+- External/contact URLs pass through `safeExternalHref`, `safeMailtoHref`, and `safeTelHref` in `src/lib/media.ts`.
+
+## 3. Motion Foundation (`src/lib/motion/` & `src/components/motion/`)
+
+- **Hard Isolation from Admin & Dashboard:** ESLint (`no-restricted-imports` in `eslint.config.js`) and `tests/day2-frontend.test.js` guarantee `src/routes/admin.tsx`, `src/components/AdminLogin.tsx`, and `src/routes/_authenticated/**` never import `src/lib/motion/*` or `src/components/motion/*`.
+- **Motion Tiers (`resolveMotionMode` in `src/lib/motion/motionMode.ts`):**
+  - `"none"`: `prefers-reduced-motion: reduce`. Disables canvas background, hero video, 3D flips, and scroll reveals.
+  - `"lite"`: `navigator.hardwareConcurrency <= 4`, `navigator.deviceMemory <= 4`, `Save-Data`, `2g`/`slow-2g`, or measured `< 40 FPS` sustained for `2000 ms`. Degrades reveals to simple `rise` fades and swaps 3D card flip for opacity crossfade.
+  - `"full"`: enables 3D scroll reveals, 3D flip cards, optional desktop hover tilt (`TiltCard`, max `8°`, rAF-throttled, disabled when flipped/touch), sweeping neon laser canvas (`ParticleBackground`), and desktop hero video.
+  - **SSR Safety:** Content renders fully visible before client hydration (`hydrated = false`), preventing hidden DOM on SSR/no-JS and browser back/forward scroll restoration.
+  - **Dev Override:** `?motion=full|lite|none` is gated inside `if (import.meta.env.DEV)` and stripped from `.output/public/assets/*.js` in production builds.
+- **`Reveal3D` (`src/components/motion/Reveal3D.tsx`):** Presets `foldDown` (`-70°` top-hinged flap), `slideLeft`, `slideRight`, `rise`; animates `transform` and `opacity` only with `IntersectionObserver` (`once: true`), stagger capped at `0.8s`, temporary `will-change` cleared `onAnimationComplete`, and immediate reveal on keyboard `onFocusCapture`.
+- **`FlipCard` & `FlipGroupProvider` (`src/components/motion/FlipCard.tsx`):**
+  - Stacked in one CSS grid cell (`grid-cols-1 grid-rows-1`) so card height never jumps.
+  - Flip triggered strictly via `<button>` controls (`Details` -> `Back`, `min-h-11` `44px` touch target) without nesting inside `<Link>`.
+  - Enforces one open card per group (`FlipGroupProvider`), closes on `Escape`, outside pointer clicks, or `resetKey` filter changes, manages focus (`Details` -> `Back` -> `Details`), announces state via `aria-live="polite"`, and keeps hidden faces unfocusable via both native `inert` and fallback `tabIndex="-1"`.
+- **Neon Background (`src/components/ParticleBackground.tsx`):** Idle-loaded (`requestIdleCallback` + `React.lazy`) into its own async chunk (`4.03 kB` / `1.85 kB` gzip). Capped at `25` particles on mobile (`<768px`), `60` on desktop, `DPR <= 2`, pauses when tab is hidden or `#hero-section` leaves viewport.
+
+## 4. Responsive Media Pipeline
+
+- `scripts/optimize-media.ts` uses `sharp` to strip EXIF/GPS metadata and emit `480w`, `800w`, and `1280w` AVIF + WebP variants in `public/img/` plus `src/data/media-manifest.json`.
+- `<ResponsiveImage>` (`src/components/ResponsiveImage.tsx`) outputs `<picture>` with AVIF + WebP `srcset`, explicit `width`/`height` attributes, `loading="lazy"` (except `priority` LCP targets with `fetchPriority="high"`).
+- `scripts/check-public-size.ts` runs in `bun run check` / CI to block any file in `public/` exceeding `400 KB` (`1.5 MB` cap for `hero-video.{mp4,webm}`).
+
+## 5. SEO, Structured Data & Sitemap
+
+- `src/lib/seo.ts` generates per-route canonical URLs (`VITE_SITE_URL`), Open Graph (`og:image` `1200x630`, `og:locale: en_IN`), and Twitter cards while `/admin`, `/dashboard`, and `/auth` retain `noindex, nofollow`.
+- `src/components/JsonLd.tsx` and `src/lib/jsonld.ts` serialize `Organization` and `Event` schema via `JSON.stringify` (`<` escaped cleanly as `\u003c`) without HTML injection.
+- `scripts/generate-sitemap.ts` outputs `public/sitemap.xml` across all public routes and all 20 event detail slugs and updates `public/robots.txt`.

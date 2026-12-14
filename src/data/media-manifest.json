@@ -1,0 +1,222 @@
+{
+  "gallery-01": {
+    "width": 1044,
+    "height": 586,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-02": {
+    "width": 1044,
+    "height": 586,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-03": {
+    "width": 1044,
+    "height": 586,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-04": {
+    "width": 1044,
+    "height": 586,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-05": {
+    "width": 1044,
+    "height": 586,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-06": {
+    "width": 2560,
+    "height": 1436,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-07": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-08": {
+    "width": 1438,
+    "height": 2560,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-09": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-10": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-11": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-12": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-13": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-14": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-15": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-16": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-17": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-18": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-19": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-20": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-21": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-22": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-23": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-24": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-25": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-26": {
+    "width": 1600,
+    "height": 898,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-27": {
+    "width": 1044,
+    "height": 586,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-28": {
+    "width": 4176,
+    "height": 2344,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-29": {
+    "width": 4176,
+    "height": 2344,
+    "widths": [480, 800, 1280]
+  },
+  "gallery-30": {
+    "width": 4176,
+    "height": 2344,
+    "widths": [480, 800, 1280]
+  },
+  "event-hackathon": {
+    "width": 310,
+    "height": 163,
+    "widths": [480, 800, 1280]
+  },
+  "event-tech-exhibition": {
+    "width": 275,
+    "height": 183,
+    "widths": [480, 800, 1280]
+  },
+  "event-startup-expo": {
+    "width": 341,
+    "height": 148,
+    "widths": [480, 800, 1280]
+  },
+  "event-pseudo-code-war": {
+    "width": 300,
+    "height": 168,
+    "widths": [480, 800, 1280]
+  },
+  "event-web-sprint": {
+    "width": 258,
+    "height": 195,
+    "widths": [480, 800, 1280]
+  },
+  "event-debugging-contest": {
+    "width": 283,
+    "height": 178,
+    "widths": [480, 800, 1280]
+  },
+  "event-fastest-typing": {
+    "width": 259,
+    "height": 194,
+    "widths": [480, 800, 1280]
+  },
+  "event-memory-master": {
+    "width": 262,
+    "height": 192,
+    "widths": [480, 800, 1280]
+  },
+  "event-mobile-gaming": {
+    "width": 299,
+    "height": 168,
+    "widths": [480, 800, 1280]
+  },
+  "event-virtual-escape-room": {
+    "width": 311,
+    "height": 162,
+    "widths": [480, 800, 1280]
+  },
+  "event-battle-of-minds": {
+    "width": 247,
+    "height": 204,
+    "widths": [480, 800, 1280]
+  },
+  "event-project-showcase": {
+    "width": 438,
+    "height": 115,
+    "widths": [480, 800, 1280]
+  },
+  "event-quiz": {
+    "width": 305,
+    "height": 165,
+    "widths": [480, 800, 1280]
+  },
+  "hero-poster": {
+    "width": 1280,
+    "height": 720,
+    "widths": [480, 800, 1280]
+  }
+}

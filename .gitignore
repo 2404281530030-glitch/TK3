@@ -32,6 +32,9 @@ coverage
 playwright-report
 test-results
 
+# Original unoptimized media backups (kept out of git)
+assets-src/
+
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars

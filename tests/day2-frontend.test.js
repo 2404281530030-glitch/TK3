@@ -1,0 +1,227 @@
+import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { computeStaggerDelay, MOTION_CONFIG } from "../src/lib/motion/motionConfig";
+import { resolveMotionMode } from "../src/lib/motion/motionMode";
+import { formatKolkataDateTime, getCountdownState, isDeadlinePassed } from "../src/lib/date-utils";
+import {
+  buildSrcSet,
+  getMediaSources,
+  safeExternalHref,
+  safeMailtoHref,
+  safeTelHref,
+} from "../src/lib/media";
+import {
+  buildFestEventJsonLd,
+  buildOrganizationJsonLd,
+  buildSingleEventJsonLd,
+  serializeJsonLd,
+} from "../src/lib/jsonld";
+import { generateSitemapXml } from "../scripts/generate-sitemap";
+import { checkPublicSizes } from "../scripts/check-public-size";
+import { events3 } from "../src/data/events3";
+
+const ROOT = path.resolve(import.meta.dir, "..");
+
+describe("motion mode & stagger policy", () => {
+  test("prefers-reduced-motion always resolves to 'none'", () => {
+    expect(
+      resolveMotionMode({
+        prefersReducedMotion: true,
+        hardwareConcurrency: 16,
+        deviceMemory: 32,
+        saveData: false,
+      }),
+    ).toBe("none");
+  });
+
+  test("constrained CPU, memory, Save-Data, 2G, or sustained low FPS resolves to 'lite'", () => {
+    expect(resolveMotionMode({ prefersReducedMotion: false, saveData: true })).toBe("lite");
+    expect(resolveMotionMode({ prefersReducedMotion: false, effectiveType: "2g" })).toBe("lite");
+    expect(resolveMotionMode({ prefersReducedMotion: false, effectiveType: "slow-2g" })).toBe(
+      "lite",
+    );
+    expect(resolveMotionMode({ prefersReducedMotion: false, hardwareConcurrency: 4 })).toBe("lite");
+    expect(resolveMotionMode({ prefersReducedMotion: false, deviceMemory: 4 })).toBe("lite");
+    expect(
+      resolveMotionMode({
+        prefersReducedMotion: false,
+        hardwareConcurrency: 8,
+        deviceMemory: 8,
+        lowFpsDetected: true,
+      }),
+    ).toBe("lite");
+  });
+
+  test("capable desktop/mobile device resolves to 'full'", () => {
+    expect(
+      resolveMotionMode({
+        prefersReducedMotion: false,
+        hardwareConcurrency: 8,
+        deviceMemory: 8,
+        saveData: false,
+        effectiveType: "4g",
+        lowFpsDetected: false,
+      }),
+    ).toBe("full");
+  });
+
+  test("stagger delay increments linearly and caps cleanly", () => {
+    expect(computeStaggerDelay(0)).toBe(0);
+    expect(computeStaggerDelay(-2)).toBe(0);
+    expect(computeStaggerDelay(2)).toBeCloseTo(0.24, 4);
+    expect(computeStaggerDelay(10)).toBe(MOTION_CONFIG.reveal.staggerCap);
+    expect(computeStaggerDelay(40)).toBe(MOTION_CONFIG.reveal.staggerCap);
+  });
+});
+
+describe("date helpers & countdown (Asia/Kolkata)", () => {
+  test("countdown returns upcoming, live, ended phases and never produces NaN", () => {
+    const start = "2027-02-19T09:00:00+05:30";
+    const end = "2027-02-20T18:00:00+05:30";
+
+    const before = getCountdownState(start, end, Date.parse("2027-02-18T08:59:59+05:30"));
+    expect(before.phase).toBe("upcoming");
+    expect(before.days).toBe(1);
+
+    const during = getCountdownState(start, end, Date.parse("2027-02-19T12:00:00+05:30"));
+    expect(during.phase).toBe("live");
+
+    const after = getCountdownState(start, end, Date.parse("2027-02-20T18:00:01+05:30"));
+    expect(after.phase).toBe("ended");
+
+    const invalid = getCountdownState("not-a-date", "also-invalid", 1000);
+    expect(Number.isNaN(invalid.days)).toBe(false);
+    expect(Number.isNaN(invalid.seconds)).toBe(false);
+  });
+
+  test("deadlines and formatting operate cleanly in Asia/Kolkata", () => {
+    const deadline = "2027-02-17T23:59:59+05:30";
+    expect(isDeadlinePassed(deadline, Date.parse("2027-02-17T18:00:00Z"))).toBe(false);
+    expect(isDeadlinePassed(deadline, Date.parse("2027-02-17T18:30:01Z"))).toBe(true);
+    expect(isDeadlinePassed(undefined)).toBe(false);
+
+    const formatted = formatKolkataDateTime(deadline);
+    expect(formatted).toContain("IST");
+    expect(formatted).toContain("Feb");
+  });
+});
+
+describe("media helpers & safe link sanitization", () => {
+  test("srcset builder formats responsive widths cleanly", () => {
+    expect(buildSrcSet("gallery-01", [480, 800, 1280], "webp")).toBe(
+      "/img/gallery-01-480.webp 480w, /img/gallery-01-800.webp 800w, /img/gallery-01-1280.webp 1280w",
+    );
+    const sources = getMediaSources("event-hackathon");
+    expect(sources.width).toBeGreaterThan(0);
+    expect(sources.height).toBeGreaterThan(0);
+    expect(sources.avifSrcSet).toContain(".avif 1280w");
+  });
+
+  test("URL sanitizers block unsafe schemes", () => {
+    expect(safeExternalHref("https://techkriti-kit.example.com/events")).toBe(
+      "https://techkriti-kit.example.com/events",
+    );
+    expect(safeExternalHref("javascript:alert(1)")).toBe("#");
+    expect(safeExternalHref("data:text/html,<script>1</script>")).toBe("#");
+    expect(safeMailtoHref("techkriti2025@gmail.com")).toBe("mailto:techkriti2025@gmail.com");
+    expect(safeMailtoHref("bad email")).toBe("#");
+    expect(safeTelHref("+91 98395 70621")).toBe("tel:+919839570621");
+    expect(safeTelHref("123")).toBe("#");
+  });
+});
+
+describe("JSON-LD & sitemap generation", () => {
+  test("Organization, Fest Event, and Single Event schemas contain valid dates and no undefined fields", () => {
+    const org = buildOrganizationJsonLd("https://techkriti-kit.example.com");
+    const fest = buildFestEventJsonLd("https://techkriti-kit.example.com");
+    const ev = buildSingleEventJsonLd(events3[0], "https://techkriti-kit.example.com");
+
+    for (const schema of [org, fest, ev]) {
+      const json = serializeJsonLd(schema);
+      expect(json).not.toContain("undefined");
+      expect(() => JSON.parse(json)).not.toThrow();
+    }
+    expect(fest["@type"]).toBe("Event");
+    expect(org["@type"]).toBe("Organization");
+    expect(serializeJsonLd({ text: "</script><script>" })).not.toContain("</script>");
+  });
+
+  test("sitemap generator includes public pages and all event slugs without private routes", () => {
+    const xml = generateSitemapXml("https://techkriti-kit.example.com");
+    expect(xml).toContain("<loc>https://techkriti-kit.example.com/</loc>");
+    expect(xml).toContain("<loc>https://techkriti-kit.example.com/events</loc>");
+    for (const ev of events3) {
+      expect(xml).toContain(`/events/${ev.slug}</loc>`);
+    }
+    expect(xml).not.toContain("/admin");
+    expect(xml).not.toContain("/dashboard");
+    expect(xml).not.toContain("/auth");
+  });
+});
+
+describe("architecture, media policy & bundle security", () => {
+  test("admin and dashboard routes never import motion modules", () => {
+    const restrictedFiles = [
+      path.join(ROOT, "src/routes/admin.tsx"),
+      path.join(ROOT, "src/components/AdminLogin.tsx"),
+      path.join(ROOT, "src/routes/_authenticated/route.tsx"),
+      path.join(ROOT, "src/routes/_authenticated/dashboard.tsx"),
+    ];
+
+    for (const file of restrictedFiles) {
+      const content = fs.readFileSync(file, "utf8");
+      expect(content).not.toMatch(/lib\/motion|components\/motion/);
+    }
+  });
+
+  test("zero dangerouslySetInnerHTML or external Google Fonts CDN references in src/", () => {
+    const srcDir = path.join(ROOT, "src");
+    const stack = [srcDir];
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (!current) continue;
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          stack.push(full);
+        } else if (/\.(ts|tsx|js|jsx|css)$/.test(entry.name)) {
+          const text = fs.readFileSync(full, "utf8");
+          expect(text).not.toMatch(/\bdangerouslySetInnerHTML\b/);
+          expect(text).not.toContain("fonts.googleapis.com");
+          expect(text).not.toContain("fonts.gstatic.com");
+        }
+      }
+    }
+  });
+
+  test("public/ contains zero files exceeding policy limits and optimized 1280w images stay <= 150 KB", () => {
+    const sizeCheck = checkPublicSizes({ strictVideo: true });
+    expect(sizeCheck.violations).toEqual([]);
+    expect(sizeCheck.pendingVideoWarnings).toEqual([]);
+
+    const imgDir = path.join(ROOT, "public/img");
+    for (const file of fs.readdirSync(imgDir)) {
+      if (file.endsWith("-1280.webp") || file.endsWith("-1280.avif")) {
+        const bytes = fs.statSync(path.join(imgDir, file)).size;
+        expect(bytes).toBeLessThanOrEqual(150 * 1024);
+      }
+    }
+  });
+
+  test("production client bundle compiles out dev-only motion URL override and Google Fonts", () => {
+    const assetsDir = path.join(ROOT, ".output/public/assets");
+    if (!fs.existsSync(assetsDir)) return;
+
+    const jsFiles = fs.readdirSync(assetsDir).filter((f) => f.endsWith(".js"));
+    expect(jsFiles.length).toBeGreaterThan(0);
+
+    for (const file of jsFiles) {
+      const code = fs.readFileSync(path.join(assetsDir, file), "utf8");
+      expect(code).not.toContain('searchParams.get("motion")');
+      expect(code).not.toContain("?motion=");
+      expect(code).not.toContain("fonts.googleapis.com");
+      expect(code).not.toContain("fonts.gstatic.com");
+    }
+  });
+});

@@ -1,24 +1,24 @@
 import { createFileRoute } from "@tanstack/react-router";
 import HomePage from "../screens/HomePage.jsx";
+import { JsonLd } from "@/components/JsonLd";
+import { buildFestEventJsonLd } from "@/lib/jsonld";
+import { buildSeoHead } from "@/lib/seo";
+import { siteConfig } from "@/config/site";
 
 export const Route = createFileRoute("/")({
-  head: () => ({
-    meta: [
-      { title: "Techकृति 3.0 | Annual Tech Fest of Kashi Institute of Technology" },
-      {
-        name: "description",
-        content:
-          "Techकृति 3.0 — the annual technical festival of Kashi Institute of Technology, Varanasi. Events, hackathons, workshops, schedule and registration.",
-      },
-      { property: "og:title", content: "Techकृति 3.0 | Tech Fest of KIT Varanasi" },
-      {
-        property: "og:description",
-        content:
-          "Two days of innovation, competitions and creativity at Kashi Institute of Technology.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-    ],
-  }),
-  component: HomePage,
+  head: () =>
+    buildSeoHead({
+      title: `${siteConfig.name} | Annual Tech Fest of Kashi Institute of Technology`,
+      description: `${siteConfig.name} — the annual technical festival of ${siteConfig.venueFull} (${siteConfig.datesLabel}). Events, hackathon, workshops, schedule and registration.`,
+      pathname: "/",
+      type: "website",
+    }),
+  component: function HomeRoute() {
+    return (
+      <>
+        <JsonLd data={buildFestEventJsonLd()} />
+        <HomePage />
+      </>
+    );
+  },
 });

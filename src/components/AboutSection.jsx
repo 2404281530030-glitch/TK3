@@ -1,56 +1,46 @@
-// src/components/AboutSection.jsx
-import React from 'react';
-import { Slide } from './Reveal.jsx';
+import { siteConfig } from "@/config/site";
+import { ResponsiveImage } from "@/components/ResponsiveImage";
+import { Reveal3D } from "@/components/motion/Reveal3D";
 
 function AboutSection() {
-  const sectionStyle = {
-    padding: '3rem 2rem',
-    textAlign: 'center',
-    // backgroundColor: '#1a1a1a', // A slightly different background
-    position: 'relative',
-    zIndex: 1,
-  };
-
-  const futuristicBoxStyle = {
-    maxWidth: '800px',
-    margin: '0 auto',
-    padding: '2rem',
-    background: 'rgba(30, 30, 30, 0.7)', // Glassmorphism
-    backdropFilter: 'blur(10px)',
-    border: '1px solid #444',
-    borderRadius: '12px',
-    // The "futuristic" glow
-    boxShadow: '0px 0px 20px 5px rgba(0, 193, 255, 0.2)',
-  };
-
-  const pStyle = {
-    fontSize: '1.1rem',
-    lineHeight: 1.7,
-    color: '#ccc',
-  };
-
   return (
-    <div style={sectionStyle}>
-      <Slide direction="up" triggerOnce>
-        <div style={futuristicBoxStyle}>
-          <h1 style={{ color: '#00c1ff' }}>About Techकृति 3.0</h1>
-          <p style={pStyle}>
-            Techकृति is not just a fest—it's a movement, where brilliant minds collide, ideas ignite, and the impossible becomes reality.
+    <section aria-labelledby="about-heading" className="relative z-10 mx-auto max-w-6xl px-5 py-16">
+      <div className="glass glow-sky grid items-center gap-8 rounded-3xl border border-primary/25 p-6 sm:p-10 lg:grid-cols-5">
+        <Reveal3D preset="slideLeft" className="lg:col-span-3 space-y-4 text-left">
+          <p className="section-eyebrow">The legacy continues</p>
+          <h2
+            id="about-heading"
+            className="font-display text-3xl font-bold text-foreground md:text-4xl"
+          >
+            About <span className="text-gradient">Techकृति 3.0</span>
+          </h2>
+          <p className="text-base leading-relaxed text-foreground/85">
+            Techकृति is not just a fest — it is a movement where curious builders collide, ideas
+            ignite, and ambitious engineering prototypes come alive at {siteConfig.venueShort}.
           </p>
-          <p style={pStyle}>
-            The name "Techkriti" is a fusion of "Tech" (Technology) and "Kriti" (a Sanskrit word meaning creation or
-            masterpiece). It symbolizes the art of technological creation, where innovation, intelligence, and creativity
-            come together to shape the future.
+          <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+            The name blends <strong className="text-foreground">Tech</strong> (Technology) and{" "}
+            <strong className="text-foreground">Kriti</strong> (creation or masterpiece),
+            celebrating interdisciplinary innovation across AI, robotics, hardware, biotech, and
+            software design.
           </p>
-          <p style={pStyle}>
-            Techkriti represents a platform for thinkers, creators, and tech enthusiasts to showcase their brilliance,
-            push the limits of technology, and bring groundbreaking ideas to life. It's more than a fest—it's a
-            celebration of technological excellence and visionary innovation!
+          <p className="text-sm font-medium text-primary">
+            {siteConfig.datesLabel} · Where Ideas Evolve, and the Future Begins.
           </p>
-          <p style={pStyle}>💡 Techkriti – Where Ideas Evolve, and the Future Begins! 🚀</p>
-        </div>
-      </Slide>
-    </div>
+        </Reveal3D>
+
+        <Reveal3D preset="slideRight" className="lg:col-span-2">
+          <div className="overflow-hidden rounded-2xl border border-primary/30 bg-secondary/40">
+            <ResponsiveImage
+              mediaKey="gallery-06"
+              alt="Participants collaborating during Techkriti technical showcase at KIT Varanasi"
+              sizes="(max-width: 1024px) 100vw, 40vw"
+              className="aspect-video w-full object-cover"
+            />
+          </div>
+        </Reveal3D>
+      </div>
+    </section>
   );
 }
 

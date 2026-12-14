@@ -38,6 +38,34 @@ export default tseslint.config(
   },
   eslintPluginPrettier,
   {
+    files: [
+      "src/routes/admin.tsx",
+      "src/components/AdminLogin.tsx",
+      "src/routes/_authenticated/**/*.{ts,tsx}",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/lib/motion",
+                "@/lib/motion/*",
+                "@/components/motion",
+                "@/components/motion/*",
+                "**/lib/motion*",
+                "**/components/motion*",
+              ],
+              message:
+                "Admin and participant dashboard routes must stay lightweight and must not import student-facing 3D/motion modules.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ["src/integrations/supabase/**"],
     rules: {
       "prettier/prettier": "off",

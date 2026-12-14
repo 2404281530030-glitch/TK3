@@ -35,13 +35,18 @@ Official web portal, participant registration, team management, Razorpay payment
 - `lint` — Run ESLint across the repository
 - `typecheck` — Run TypeScript type checking (`tsc --noEmit`)
 - `test` — Run unit and security regression tests (`bun test`)
-- `check` — Run `lint`, `typecheck`, `test`, and `build`
+- `check` — Run media size checks, `lint`, `typecheck`, `build`, and `test`
+- `optimize:media` — Regenerate AVIF/WebP responsive images, logos, favicons, and OG banner from `assets-src/`
+- `check:media` — Verify all assets in `public/` stay within size caps (`400 KB` general, `1.5 MB` video)
+- `sitemap` — Regenerate `public/sitemap.xml` and `public/robots.txt`
 - `format` — Format files with Prettier
 
 ## Documentation
 
 - [Setup & Database Migrations](docs/SETUP.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
+- [Frontend Design System, Motion & Media](docs/FRONTEND.md)
+- [Media Audit & Optimization Report](docs/MEDIA_AUDIT.md)
 - [Technical Decisions & Hosting Verdict](docs/DECISIONS.md)
 - [Security Baseline & Findings Register](docs/SECURITY_BASELINE.md)
 - [Supabase Auth & Project Checklist](docs/SUPABASE_CHECKLIST.md)

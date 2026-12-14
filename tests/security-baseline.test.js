@@ -120,6 +120,7 @@ describe("repository hygiene and env coverage", () => {
     ].filter((f) => /\.(ts|tsx|js|jsx)$/.test(f));
 
     const foundVars = new Set();
+    const viteBuiltins = new Set(["NODE_ENV", "DEV", "PROD", "SSR", "BASE_URL", "MODE"]);
     const envRegex =
       /(?:process\.env|import\.meta\.env)(?:\.([A-Z0-9_]+)|\[\s*["']([A-Z0-9_]+)["']\s*\])/g;
 
@@ -127,7 +128,7 @@ describe("repository hygiene and env coverage", () => {
       const content = fs.readFileSync(filePath, "utf8");
       for (const match of content.matchAll(envRegex)) {
         const varName = match[1] ?? match[2];
-        if (varName && varName !== "NODE_ENV") {
+        if (varName && !viteBuiltins.has(varName)) {
           foundVars.add(varName);
         }
       }

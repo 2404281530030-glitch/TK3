@@ -1,23 +1,22 @@
 import { createFileRoute } from "@tanstack/react-router";
 import ScheduleTimeline from "../components/ScheduleTimeline";
+import { buildSeoHead } from "@/lib/seo";
+import { siteConfig } from "@/config/site";
 
 export const Route = createFileRoute("/schedule")({
-  head: () => ({
-    meta: [
-      { title: "Schedule | Techकृति 3.0" },
-      { name: "description", content: "Day-wise timings and venues for every Techकृति 3.0 event." },
-      { property: "og:title", content: "Schedule | Techकृति 3.0" },
-      {
-        property: "og:description",
-        content: "Day-wise timings and venues for every Techकृति 3.0 event.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-    ],
-  }),
-  component: () => (
-    <div className="pt-20">
-      <ScheduleTimeline />
-    </div>
-  ),
+  head: () =>
+    buildSeoHead({
+      title: `Schedule | ${siteConfig.name}`,
+      description: `Day-wise timings and campus venues for every ${siteConfig.name} event (${siteConfig.datesLabel}).`,
+      pathname: "/schedule",
+      type: "website",
+    }),
+  component: function ScheduleRoute() {
+    return (
+      <div className="pt-20">
+        <h1 className="sr-only">{siteConfig.name} Two-Day Schedule</h1>
+        <ScheduleTimeline />
+      </div>
+    );
+  },
 });

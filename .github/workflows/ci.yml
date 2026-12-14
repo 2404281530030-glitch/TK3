@@ -34,6 +34,9 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
 
+      - name: Check public/ media file size policy
+        run: bun run check:media
+
       - name: Lint
         run: bun run lint
 
@@ -42,6 +45,7 @@ jobs:
 
       - name: Production Build (dummy client/SSR env)
         env:
+          VITE_SITE_URL: https://ci-placeholder.example.com
           VITE_SUPABASE_PROJECT_ID: ci-placeholder-project
           VITE_SUPABASE_URL: https://ci-placeholder.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder_key_not_real

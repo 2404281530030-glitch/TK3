@@ -1,0 +1,21 @@
+{
+  "name": "Techकृति 3.0 | KIT Varanasi",
+  "short_name": "Techkriti 3.0",
+  "description": "Annual technical festival of Kashi Institute of Technology, Varanasi.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#050816",
+  "theme_color": "#00A3FF",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

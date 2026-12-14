@@ -4,18 +4,25 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
+import inter400Url from "@fontsource/inter/files/inter-latin-400-normal.woff2?url";
+import plusJakarta700Url from "@fontsource/plus-jakarta-sans/files/plus-jakarta-sans-latin-700-normal.woff2?url";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { SiteNav } from "@/components/SiteNav";
 import { SiteFooter } from "@/components/SiteFooter";
 import { Toaster } from "@/components/ui/sonner";
-import { useRouterState } from "@tanstack/react-router";
-import ParticleBackground from "../components/ParticleBackground.jsx";
+import { MotionProvider } from "@/lib/motion/MotionProvider";
+import { JsonLd } from "@/components/JsonLd";
+import { buildOrganizationJsonLd } from "@/lib/jsonld";
+import { siteConfig } from "@/config/site";
+
+const LazyParticleBackground = lazy(() => import("@/components/ParticleBackground"));
 
 function NotFoundComponent() {
   return (
@@ -29,7 +36,7 @@ function NotFoundComponent() {
         <div className="mt-6">
           <Link
             to="/"
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
             Go home
           </Link>
@@ -57,17 +64,18 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
+            type="button"
             onClick={() => {
               router.invalidate();
               reset();
             }}
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
             Try again
           </button>
           <a
             href="/"
-            className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+            className="inline-flex min-h-11 items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
             Go home
           </a>
@@ -82,33 +90,42 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Techकृति 3.0 | Kashi Institute of Technology" },
+      { title: `${siteConfig.name} | ${siteConfig.venueShort}` },
       {
         name: "description",
-        content: "The annual technical festival of Kashi Institute of Technology, Varanasi.",
+        content: `The annual technical festival of ${siteConfig.venueShort}.`,
       },
       { name: "author", content: "Techkriti, KIT Varanasi" },
-      { property: "og:title", content: "Techकृति 3.0" },
+      { name: "theme-color", content: "#050914" },
+      { property: "og:title", content: siteConfig.name },
       {
         property: "og:description",
-        content: "The annual technical festival of Kashi Institute of Technology, Varanasi.",
+        content: `The annual technical festival of ${siteConfig.venueShort}.`,
       },
       { property: "og:type", content: "website" },
+      { property: "og:locale", content: siteConfig.locale },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
+      { rel: "stylesheet", href: appCss },
       {
-        rel: "stylesheet",
-        href: appCss,
+        rel: "preload",
+        as: "font",
+        type: "font/woff2",
+        href: plusJakarta700Url,
+        crossOrigin: "anonymous",
       },
-      { rel: "icon", type: "image/png", href: "/favicon.png" },
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Sora:wght@300;400;500;600;700&display=swap",
+        rel: "preload",
+        as: "font",
+        type: "font/woff2",
+        href: inter400Url,
+        crossOrigin: "anonymous",
       },
+      { rel: "icon", href: "/favicon.ico", sizes: "any" },
+      { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32x32.png" },
+      { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
+      { rel: "manifest", href: "/site.webmanifest" },
     ],
   }),
   shellComponent: RootShell,
@@ -131,19 +148,75 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
+function DeferredNeonBackground() {
+  const [mountBackground, setMountBackground] = useState(false);
+
+  useEffect(() => {
+    let idleId = 0;
+    let timerId = 0;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    if (typeof win.requestIdleCallback === "function") {
+      idleId = win.requestIdleCallback(() => setMountBackground(true), { timeout: 600 });
+    } else {
+      timerId = window.setTimeout(() => setMountBackground(true), 120);
+    }
+
+    return () => {
+      if (idleId && typeof win.cancelIdleCallback === "function") {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, []);
+
+  if (!mountBackground) return null;
+
+  return (
+    <Suspense fallback={null}>
+      <LazyParticleBackground />
+    </Suspense>
+  );
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const isAdmin = useRouterState({ select: (s) => s.location.pathname.startsWith("/admin") });
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isAdmin = pathname.startsWith("/admin");
+  const isDashboard = pathname.startsWith("/dashboard");
+  const isPrivateWorkspace = isAdmin || isDashboard;
 
   return (
     <QueryClientProvider client={queryClient}>
-      {!isAdmin && <ParticleBackground />}
-      <div style={{ position: "relative", zIndex: 1 }}>
-        {!isAdmin && <SiteNav />}
-        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-        <Outlet />
-      </div>
-      {!isAdmin && <SiteFooter />}
+      {!isAdmin && (
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-primary-foreground focus:shadow-lg"
+        >
+          Skip to content
+        </a>
+      )}
+
+      <JsonLd data={buildOrganizationJsonLd()} />
+
+      <MotionProvider>
+        {!isPrivateWorkspace && <DeferredNeonBackground />}
+        <div style={{ position: "relative", zIndex: 1 }}>
+          {!isAdmin && <SiteNav />}
+          {isAdmin ? (
+            <Outlet />
+          ) : (
+            <main id="main-content" tabIndex={-1} className="min-h-screen outline-none">
+              <Outlet />
+            </main>
+          )}
+        </div>
+        {!isAdmin && <SiteFooter />}
+      </MotionProvider>
+
       <Toaster richColors position="top-center" />
     </QueryClientProvider>
   );

@@ -1,73 +1,50 @@
-// src/components/GallerySection.jsx
-import React from 'react';
-import { galleryImages } from '../data/gallery.js';
-import { motion } from 'framer-motion';
-import { Slide } from './Reveal.jsx';
-import { Link } from '@tanstack/react-router'; // 1. Import Link
+import { Link } from "@tanstack/react-router";
+import { galleryImages } from "../data/gallery.js";
+import { ResponsiveImage } from "@/components/ResponsiveImage";
+import { Reveal3D } from "@/components/motion/Reveal3D";
+import { Button } from "@/components/ui/button";
 
 function GallerySection() {
-  const sectionStyle = {
-    padding: '6rem 2rem',
-    textAlign: 'center',
-    position: 'relative',
-    zIndex: 1,
-  };
-
-  const gridStyle = {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-    gap: '1rem',
-    marginTop: '2rem',
-  };
-
-  const imgContainerStyle = {
-    overflow: 'hidden',
-    borderRadius: '8px',
-  };
-
-  const imgStyle = {
-    width: '100%',
-    height: '250px',
-    objectFit: 'cover',
-    borderRadius: '8px',
-  };
-
   return (
-    <div style={sectionStyle}>
-      <Slide direction="up" triggerOnce>
-        <h1>Glimpses of the Past</h1>
-        <p>Memories from the previous edition of Techकृति.</p>
-        
-        <div style={gridStyle}>
-          {/* 2. Use .slice(0, 6) to show only the first 6 images */}
-          {galleryImages.slice(0, 6).map((image) => (
-            <motion.div
-              key={image.id}
-              style={imgContainerStyle}
-              whileHover={{ scale: 1.05 }}
-              transition={{ type: 'spring', stiffness: 300 }}
-            >
-              <img src={image.src} alt={`Gallery ${image.id}`} style={imgStyle} />
-            </motion.div>
-          ))}
-        </div>
-        
-        {/* 3. Add a "View All" button */}
-        <Link to="/gallery" style={{
-          display: 'inline-block',
-          marginTop: '3rem',
-          padding: '1rem 2rem',
-          border: '1px solid #00c1ff',
-          color: '#00c1ff',
-          borderRadius: '50px',
-          textDecoration: 'none',
-          fontSize: '1.1rem',
-          fontWeight: 'bold'
-        }}>
-          View Full Gallery
-        </Link>
-      </Slide>
-    </div>
+    <section
+      aria-labelledby="gallery-preview-heading"
+      className="relative z-10 mx-auto max-w-7xl px-5 py-16 text-center"
+    >
+      <Reveal3D preset="rise">
+        <p className="section-eyebrow">Past highlights</p>
+        <h2
+          id="gallery-preview-heading"
+          className="font-display mt-2 text-3xl font-bold md:text-4xl"
+        >
+          Glimpses of the Past
+        </h2>
+        <p className="mx-auto mt-3 max-w-xl text-sm text-muted-foreground sm:text-base">
+          Captured moments of teamwork, showcases, and neon stages from previous editions of
+          Techकृति.
+        </p>
+      </Reveal3D>
+
+      <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {galleryImages.slice(0, 6).map((image, idx) => (
+          <Reveal3D key={image.id} preset="rise" index={idx}>
+            <div className="group glass overflow-hidden rounded-2xl border border-primary/20 transition-colors hover:border-primary/60">
+              <ResponsiveImage
+                mediaKey={image.mediaKey}
+                alt={`Techkriti highlight moment ${image.id}`}
+                sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                className="h-60 w-full object-cover transition-transform duration-300 group-hover:scale-105"
+              />
+            </div>
+          </Reveal3D>
+        ))}
+      </div>
+
+      <div className="mt-10">
+        <Button asChild variant="neon" size="lg" className="min-h-12 rounded-full px-8">
+          <Link to="/gallery">View Full Gallery</Link>
+        </Button>
+      </div>
+    </section>
   );
 }
 
