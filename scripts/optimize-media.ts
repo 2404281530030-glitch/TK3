@@ -231,7 +231,7 @@ async function optimizeLogoAndBranding(): Promise<void> {
       <text x="480" y="215" font-family="system-ui, sans-serif" font-size="22" font-weight="700" letter-spacing="6" fill="#38BDF8">KASHI INSTITUTE OF TECHNOLOGY · VARANASI</text>
       <text x="480" y="305" font-family="system-ui, sans-serif" font-size="78" font-weight="800" fill="#F8FAFC">TECHKRITI 3.0</text>
       <text x="480" y="365" font-family="system-ui, sans-serif" font-size="28" font-weight="600" fill="#CBD5E1">INNOVATE. CREATE. COMPETE. COLLABORATE.</text>
-      <text x="480" y="440" font-family="system-ui, sans-serif" font-size="26" font-weight="600" fill="#F59E0B">19–20 February 2027 · 15+ Technical &amp; Esports Events</text>
+      <text x="480" y="440" font-family="system-ui, sans-serif" font-size="26" font-weight="600" fill="#F59E0B">27–28 February 2027 · 15+ Technical &amp; Esports Events</text>
     </svg>
   `);
 

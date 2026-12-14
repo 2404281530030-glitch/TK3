@@ -5,8 +5,14 @@ import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import CountdownTimer from "@/components/CountdownTimer";
 import { ResponsiveImage } from "@/components/ResponsiveImage";
-import { DEFAULT_LOGO_PATH, formatEventDate, formatSiteDateRange } from "@/lib/date-utils";
+import {
+  DEFAULT_LOGO_PATH,
+  DEFAULT_SITE_NAME,
+  formatEventDate,
+  formatSiteDateRange,
+} from "@/lib/date-utils";
 import { formatEditionLabel, type PublicEvent, type PublicSiteSettings } from "@/lib/types/events";
+import { MOTION_CONFIG } from "@/lib/motion/motionConfig";
 import { useMotionMode } from "@/lib/motion/MotionProvider";
 
 const PROGRAM_ACCENTS = [
@@ -41,6 +47,23 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
   const sectionRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [enableVideo, setEnableVideo] = useState(false);
+  const [replayCount, setReplayCount] = useState(0);
+  const [isOpening, setIsOpening] = useState(false);
+
+  useEffect(() => {
+    const onReplay = () => {
+      setIsOpening(true);
+      setReplayCount((count) => count + 1);
+    };
+    window.addEventListener("techkriti:hero-replay", onReplay);
+    return () => window.removeEventListener("techkriti:hero-replay", onReplay);
+  }, []);
+
+  useEffect(() => {
+    if (hydrated && mode !== "none") {
+      setIsOpening(true);
+    }
+  }, [hydrated, mode]);
 
   useEffect(() => {
     if (!hydrated || mode !== "full") {
@@ -111,14 +134,16 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
     ...events.filter((e) => !e.flagship),
   ].slice(0, 4);
 
-  const staticMotion = !hydrated || mode === "none";
+  const animateHero = hydrated && mode !== "none";
+  const isFullHeroMotion = hydrated && mode === "full";
   const datesLabel = formatSiteDateRange(settings?.eventStart, settings?.eventEnd);
   const eyebrowParts = [
     settings?.heroEyebrow || settings?.collegeShortName || "",
     datesLabel,
   ].filter(Boolean);
   const logoSrc = settings?.logoUrl || DEFAULT_LOGO_PATH;
-  const festivalTitle = settings ? formatEditionLabel(settings) : "Techkriti 3.0";
+  const festivalTitle = settings ? formatEditionLabel(settings) : DEFAULT_SITE_NAME;
+  const heroDisplayTitle = (settings?.eventName?.trim() || "Techकृति").toUpperCase();
   const maxEvents = settings?.maxEvents ?? 4;
 
   return (
@@ -162,10 +187,34 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
         className="grid-lines pointer-events-none absolute inset-0 opacity-35"
       />
 
-      <div className="relative z-10 mx-auto max-w-5xl px-5 pt-6 text-center">
+      <div
+        className="relative z-10 mx-auto max-w-5xl px-5 pt-6 text-center"
+        style={
+          isFullHeroMotion ? { perspective: `${MOTION_CONFIG.reveal.perspective}px` } : undefined
+        }
+      >
         {eyebrowParts.length > 0 && <p className="section-eyebrow">{eyebrowParts.join(" · ")}</p>}
 
-        <div className="mx-auto mt-5 h-36 w-36 sm:h-48 sm:w-48">
+        <motion.div
+          key={animateHero ? `hero-logo-${mode}-${replayCount}` : "hero-logo-static"}
+          initial={
+            !animateHero
+              ? false
+              : isFullHeroMotion
+                ? { opacity: 0, scale: 0.8, rotateX: -28 }
+                : { opacity: 0, scale: 0.94 }
+          }
+          animate={{ opacity: 1, scale: 1, rotateX: 0 }}
+          transition={
+            !animateHero
+              ? { duration: 0 }
+              : isFullHeroMotion
+                ? { duration: 0.7, ease: MOTION_CONFIG.reveal.ease }
+                : { duration: 0.45, ease: MOTION_CONFIG.reveal.ease }
+          }
+          {...(isFullHeroMotion ? { style: { transformOrigin: "center center" } } : {})}
+          className="mx-auto mt-5 h-36 w-36 sm:h-48 sm:w-48"
+        >
           <picture>
             {!settings?.logoUrl && (
               <source type="image/webp" srcSet="/img/techkriti-logo-512.webp" />
@@ -180,42 +229,75 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
               className="h-full w-full rounded-full object-contain ring-1 ring-primary/40 glow-sky"
             />
           </picture>
-        </div>
+        </motion.div>
 
         <motion.h1
-          initial={staticMotion ? false : { opacity: 0, scale: 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={staticMotion ? { duration: 0 } : { duration: 0.7 }}
-          className="font-display mt-5 text-5xl font-extrabold leading-none tracking-tight sm:text-7xl md:text-8xl"
+          key={animateHero ? `hero-title-${mode}-${replayCount}` : "hero-title-static"}
+          initial={
+            !animateHero
+              ? false
+              : isFullHeroMotion
+                ? { opacity: 0, rotateX: -78, scaleX: 0.74, scaleY: 0.86, y: -18 }
+                : { opacity: 0, scale: 0.94, y: -8 }
+          }
+          animate={{ opacity: 1, rotateX: 0, scaleX: 1, scaleY: 1, y: 0 }}
+          transition={
+            !animateHero
+              ? { duration: 0 }
+              : isFullHeroMotion
+                ? { duration: 0.95, delay: 0.06, ease: MOTION_CONFIG.reveal.ease }
+                : { duration: 0.48, ease: MOTION_CONFIG.reveal.ease }
+          }
+          onAnimationComplete={() => setIsOpening(false)}
+          style={{
+            ...(isFullHeroMotion ? { transformOrigin: "top center" } : undefined),
+            willChange: isOpening && animateHero ? "transform, opacity" : "auto",
+          }}
+          className="font-display mt-5 text-5xl font-extrabold leading-[1.12] tracking-tight sm:text-7xl md:text-8xl"
         >
-          <span className="glitch block text-foreground" data-text="TECHKRITI">
-            TECHKRITI
+          <span className="glitch block text-foreground" data-text={heroDisplayTitle}>
+            {heroDisplayTitle}
           </span>
           <span className="text-gradient mt-2 block text-3xl font-extrabold sm:text-5xl">
             {settings ? `${settings.eventEdition}.0` : "3.0"}
           </span>
         </motion.h1>
 
-        {settings?.tagline && (
-          <p className="mt-4 text-xs font-semibold uppercase tracking-[0.26em] text-primary sm:text-sm">
-            {settings.tagline}
+        <motion.div
+          key={animateHero ? `hero-body-${mode}-${replayCount}` : "hero-body-static"}
+          initial={!animateHero ? false : { opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={
+            !animateHero
+              ? { duration: 0 }
+              : {
+                  duration: 0.65,
+                  delay: isFullHeroMotion ? 0.2 : 0.08,
+                  ease: MOTION_CONFIG.reveal.ease,
+                }
+          }
+        >
+          {settings?.tagline && (
+            <p className="mt-4 text-xs font-semibold uppercase tracking-[0.26em] text-primary sm:text-sm">
+              {settings.tagline}
+            </p>
+          )}
+
+          <p className="mx-auto mt-4 max-w-2xl text-base text-foreground/85 sm:text-lg">
+            {events.length > 0
+              ? `${events.length} curated events, competitions, exhibitions and showcases. One pass, up to ${maxEvents} events.`
+              : "Competitions, tech exhibition and startup showcases across engineering disciplines."}
           </p>
-        )}
 
-        <p className="mx-auto mt-4 max-w-2xl text-base text-foreground/85 sm:text-lg">
-          {events.length > 0
-            ? `${events.length} curated events, competitions, exhibitions and showcases. One pass, up to ${maxEvents} events.`
-            : "Competitions, tech exhibition and startup showcases across engineering disciplines."}
-        </p>
-
-        <div className="mt-7 flex flex-wrap justify-center gap-3">
-          <Button asChild variant="hero" size="lg" className="min-h-12 px-7">
-            <Link to="/register">Register now</Link>
-          </Button>
-          <Button asChild variant="neon" size="lg" className="min-h-12 px-7">
-            <Link to="/events">Explore events</Link>
-          </Button>
-        </div>
+          <div className="mt-7 flex flex-wrap justify-center gap-3">
+            <Button asChild variant="hero" size="lg" className="min-h-12 px-7">
+              <Link to="/register">Register now</Link>
+            </Button>
+            <Button asChild variant="neon" size="lg" className="min-h-12 px-7">
+              <Link to="/events">Explore events</Link>
+            </Button>
+          </div>
+        </motion.div>
 
         {settings?.eventStart && (
           <div className="mt-9 w-full">

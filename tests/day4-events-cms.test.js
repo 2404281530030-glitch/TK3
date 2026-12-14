@@ -383,4 +383,22 @@ describe("Day 4 static isolation, migration hygiene & build security", () => {
     expect(code).not.toContain("Recent audit trail");
     expect(code).not.toContain("FAQs Manager");
   });
+
+  test("hero title uses Techकृति branding and settings seed matches updated schedule and contacts", () => {
+    const heroCode = fs.readFileSync(path.join(ROOT, "src/components/Hero3.tsx"), "utf8");
+    expect(heroCode).not.toContain('data-text="TECHKRITI"');
+    expect(heroCode).toContain("techkriti:hero-replay");
+
+    const navCode = fs.readFileSync(path.join(ROOT, "src/components/SiteNav.tsx"), "utf8");
+    expect(navCode).toContain("techkriti:hero-replay");
+
+    const seed = JSON.parse(
+      fs.readFileSync(path.join(ROOT, "scripts/data/settings-seed.json"), "utf8"),
+    );
+    expect(seed.event_name).toBe("Techकृति");
+    expect(seed.event_start).toBe("2027-02-27T09:00:00+05:30");
+    expect(seed.event_end).toBe("2027-02-28T16:00:00+05:30");
+    expect(seed.contact_phone).toBe("+91 7355071588");
+    expect(seed.contact_email).toBe("techkriti@kashiit.ac.in");
+  });
 });

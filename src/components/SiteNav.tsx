@@ -1,6 +1,6 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { ChevronDown, LogOut, Menu, ShieldAlert, UserCog, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
@@ -45,7 +45,22 @@ export function SiteNav() {
   const { user } = useAuth();
   const { data: settings } = useSiteSettings();
   const navigate = useNavigate();
+  const router = useRouter();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const qc = useQueryClient();
+
+  const handleHomeClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    setOpen(false);
+    if (pathname !== "/") return;
+    e.preventDefault();
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: prefersReduced ? "auto" : "smooth" });
+    window.dispatchEvent(new CustomEvent("techkriti:hero-replay"));
+    void qc.invalidateQueries({ queryKey: ["public"] });
+    void router.invalidate();
+  };
 
   const brandLabel = settings ? formatEditionLabel(settings) : DEFAULT_ASCII_SITE_NAME;
   const editionTag = settings ? `${settings.eventEdition}.0` : "3.0";
@@ -90,7 +105,7 @@ export function SiteNav() {
             to="/"
             className="flex items-center gap-2 rounded-full"
             aria-label={`${brandLabel} Home`}
-            onClick={() => setOpen(false)}
+            onClick={handleHomeClick}
           >
             <picture>
               {!settings?.logoUrl && (
@@ -115,6 +130,7 @@ export function SiteNav() {
                 key={l.to}
                 to={l.to}
                 activeOptions={{ exact: l.to === "/" }}
+                onClick={l.to === "/" ? handleHomeClick : undefined}
                 className="rounded px-1 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground data-[status=active]:text-primary"
               >
                 {l.label}
@@ -187,7 +203,13 @@ export function SiteNav() {
               <Link
                 key={l.to}
                 to={l.to}
-                onClick={() => setOpen(false)}
+                onClick={(e) => {
+                  if (l.to === "/") {
+                    handleHomeClick(e);
+                  } else {
+                    setOpen(false);
+                  }
+                }}
                 className="rounded-lg px-3 py-3 text-lg hover:bg-secondary"
               >
                 {l.label}
