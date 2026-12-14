@@ -1,0 +1,40 @@
+{
+  "event_name": "Techकृति",
+  "event_edition": 3,
+  "tagline": "INNOVATE. CREATE. COMPETE. COLLABORATE.",
+  "hero_eyebrow": "Kashi Institute of Technology, Varanasi",
+  "college_name": "Kashi Institute of Technology, Varanasi",
+  "college_short_name": "KIT Varanasi",
+  "event_start": "2027-02-19T09:00:00+05:30",
+  "event_end": "2027-02-20T16:00:00+05:30",
+  "venue": "Kashi Institute of Technology, Mirzamurad, Varanasi, UP",
+  "address": "Kashi Institute of Technology, Mirzamurad, Varanasi, UP",
+  "contact_phone": "+91 9839570621",
+  "contact_email": "techkriti2025@gmail.com",
+  "whatsapp": "",
+  "social": {
+    "instagram": "https://www.instagram.com/tech_kriti.kashi",
+    "linkedin": "https://www.linkedin.com/company/techkriti-kashi/",
+    "youtube": "",
+    "facebook": "",
+    "website": ""
+  },
+  "about": {
+    "title": "About Techकृति 3.0",
+    "paragraphs": [
+      "Techकृति is not just a fest — it is a movement where curious builders collide, ideas ignite, and ambitious engineering prototypes come alive at Kashi Institute of Technology, Varanasi.",
+      "The name blends Tech (Technology) and Kriti (creation or masterpiece), celebrating interdisciplinary innovation across AI, robotics, hardware, biotech, and software design."
+    ]
+  },
+  "stats": [
+    { "value": "24h", "label": "Hackathon" },
+    { "value": "6", "label": "Departments" },
+    { "value": "2", "label": "Days" }
+  ],
+  "logo_url": "/img/techkriti-logo-512.png",
+  "banner_url": "/og-image.png",
+  "seo": {
+    "title": "Techकृति 3.0 | Annual Tech Fest of Kashi Institute of Technology",
+    "description": "Techकृति 3.0 — the annual technical festival of Kashi Institute of Technology, Mirzamurad, Varanasi, UP. Events, 24-hour hackathon, expos, schedule and registration."
+  }
+}

@@ -1,6 +1,10 @@
-import { siteConfig } from "@/config/site";
-import type { TKEvent } from "@/data/events3";
-import { buildCanonicalUrl, resolveSiteUrl } from "@/lib/seo";
+import {
+  DEFAULT_ASCII_SITE_NAME,
+  DEFAULT_LOGO_PATH,
+  DEFAULT_OG_IMAGE_PATH,
+} from "@/lib/date-utils";
+import { buildCanonicalUrl, resolveAbsoluteImageUrl, resolveSiteUrl } from "@/lib/seo";
+import { formatEditionLabel, type PublicEvent, type PublicSiteSettings } from "@/lib/types/events";
 
 /**
  * Serializes a JSON-LD object safely using JSON.stringify and escapes `<`
@@ -35,98 +39,129 @@ export function validateJsonLd<T extends Record<string, unknown>>(obj: T): T {
   return obj;
 }
 
-export function buildOrganizationJsonLd(baseUrl?: string) {
+export function buildOrganizationJsonLd(settings?: PublicSiteSettings | null, baseUrl?: string) {
   const origin = resolveSiteUrl(baseUrl);
+  const titleName = settings ? formatEditionLabel(settings) : DEFAULT_ASCII_SITE_NAME;
+  const orgName = settings?.collegeName ? `${titleName} — ${settings.collegeName}` : titleName;
+  const sameAs = settings
+    ? [
+        settings.social.instagram,
+        settings.social.linkedin,
+        settings.social.youtube,
+        settings.social.website,
+      ].filter((u) => Boolean(u && u.startsWith("https://")))
+    : [];
+
+  const contactPoint: Array<Record<string, string>> = [];
+  if (settings?.contactEmail || settings?.contactPhone) {
+    const point: Record<string, string> = {
+      "@type": "ContactPoint",
+      contactType: "customer support",
+      areaServed: "IN",
+    };
+    if (settings.contactEmail) point["email"] = settings.contactEmail;
+    if (settings.contactPhone) point["telephone"] = settings.contactPhone;
+    contactPoint.push(point);
+  }
+
   return validateJsonLd({
     "@context": "https://schema.org",
     "@type": "Organization",
-    name: `${siteConfig.asciiName} — ${siteConfig.venueShort}`,
+    name: orgName,
     url: origin,
-    logo: `${origin}/img/techkriti-logo-512.png`,
-    sameAs: [siteConfig.contact.instagramUrl, siteConfig.contact.linkedinUrl],
-    contactPoint: [
-      {
-        "@type": "ContactPoint",
-        contactType: "customer support",
-        email: siteConfig.contact.email,
-        telephone: siteConfig.contact.phone,
-        areaServed: "IN",
-      },
-    ],
+    logo: resolveAbsoluteImageUrl(settings?.logoUrl ?? DEFAULT_LOGO_PATH, origin),
+    ...(sameAs.length > 0 ? { sameAs } : {}),
+    ...(contactPoint.length > 0 ? { contactPoint } : {}),
   });
 }
 
-export function buildFestEventJsonLd(baseUrl?: string) {
+export function buildFestEventJsonLd(settings?: PublicSiteSettings | null, baseUrl?: string) {
+  if (!settings?.eventStart || Number.isNaN(Date.parse(settings.eventStart))) {
+    return null;
+  }
+
   const origin = resolveSiteUrl(baseUrl);
+  const startDate = settings.eventStart;
+  const endDate =
+    settings.eventEnd && !Number.isNaN(Date.parse(settings.eventEnd))
+      ? settings.eventEnd
+      : startDate;
+  const editionName = formatEditionLabel(settings);
+  const venueName = settings.venue || settings.collegeName || editionName;
+
   return validateJsonLd({
     "@context": "https://schema.org",
     "@type": "Event",
-    name: `${siteConfig.asciiName} — Annual Technical Festival`,
-    description: `${siteConfig.eventCountLabel}, competitions, tech exhibition and startup expo at ${siteConfig.venueFull}.`,
-    startDate: siteConfig.startDate,
-    endDate: siteConfig.endDate,
+    name: `${editionName} — Annual Technical Festival`,
+    description: settings.seo.description || settings.tagline || `${editionName} at ${venueName}`,
+    startDate,
+    endDate,
     eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
     eventStatus: "https://schema.org/EventScheduled",
     url: origin,
-    image: [`${origin}${siteConfig.ogImagePath}`],
+    image: [resolveAbsoluteImageUrl(settings.bannerUrl ?? DEFAULT_OG_IMAGE_PATH, origin)],
     location: {
       "@type": "Place",
-      name: siteConfig.venueFull,
+      name: venueName,
       address: {
         "@type": "PostalAddress",
-        streetAddress: "Mirzamurad",
-        addressLocality: "Varanasi",
-        addressRegion: "UP",
+        streetAddress: settings.address || venueName,
         addressCountry: "IN",
       },
     },
     organizer: {
       "@type": "Organization",
-      name: siteConfig.venueShort,
+      name: settings.collegeName || editionName,
       url: origin,
     },
   });
 }
 
-function getDayIsoRange(day: 1 | 2): { startDate: string; endDate: string } {
-  const startDayPrefix = siteConfig.startDate.slice(0, 10);
-  const endDayPrefix = siteConfig.endDate.slice(0, 10);
-  const datePart = day === 1 ? startDayPrefix : endDayPrefix;
-  return {
-    startDate: `${datePart}T09:00:00+05:30`,
-    endDate: `${datePart}T18:00:00+05:30`,
-  };
-}
+export function buildSingleEventJsonLd(
+  event: PublicEvent,
+  settings?: PublicSiteSettings | null,
+  baseUrl?: string,
+) {
+  const rawStart = event.startsAt ?? settings?.eventStart ?? null;
+  if (!rawStart || Number.isNaN(Date.parse(rawStart))) {
+    return null;
+  }
 
-export function buildSingleEventJsonLd(event: TKEvent, baseUrl?: string) {
   const origin = resolveSiteUrl(baseUrl);
-  const { startDate, endDate } = getDayIsoRange(event.day);
+  const rawEnd = event.endsAt ?? event.startsAt ?? settings?.eventEnd ?? rawStart;
+  const endDate = Number.isNaN(Date.parse(rawEnd)) ? rawStart : rawEnd;
+  const festTitle = settings ? formatEditionLabel(settings) : DEFAULT_ASCII_SITE_NAME;
+  const venueBase = settings?.venue || settings?.collegeName || "";
+  const locationName = [event.venue, venueBase].filter(Boolean).join(", ") || festTitle;
 
   return validateJsonLd({
     "@context": "https://schema.org",
     "@type": "Event",
-    name: `${event.title} — ${siteConfig.asciiName}`,
-    description: event.brief,
-    startDate,
+    name: `${event.title} — ${festTitle}`,
+    description: event.brief || event.description || event.title,
+    startDate: rawStart,
     endDate,
     eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
     eventStatus: "https://schema.org/EventScheduled",
     url: buildCanonicalUrl(`/events/${event.slug}`, origin),
-    image: [`${origin}${event.image}`],
+    image: [
+      resolveAbsoluteImageUrl(
+        event.imageUrl ?? settings?.bannerUrl ?? DEFAULT_OG_IMAGE_PATH,
+        origin,
+      ),
+    ],
     location: {
       "@type": "Place",
-      name: `${event.venue}, ${siteConfig.venueFull}`,
+      name: locationName,
       address: {
         "@type": "PostalAddress",
-        streetAddress: "Mirzamurad",
-        addressLocality: "Varanasi",
-        addressRegion: "UP",
+        streetAddress: settings?.address || locationName,
         addressCountry: "IN",
       },
     },
     organizer: {
       "@type": "Organization",
-      name: siteConfig.venueShort,
+      name: settings?.collegeName || festTitle,
       url: origin,
     },
   });

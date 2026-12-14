@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -17,10 +17,13 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { performSignOut } from "@/lib/auth-actions";
 import { getMyProfile } from "@/lib/profile";
+import { usePublishedEvents } from "@/hooks/usePublicCatalog";
+import { deadlineState, formatEventDate, seatsState } from "@/lib/date-utils";
+import type { PublicEvent } from "@/lib/types/events";
 import type { ParticipantProfile } from "@/lib/supabase-extended";
 import { createFeeOrder, verifyFeePayment, syncFeePayment } from "@/lib/payments.functions";
 import { loadRazorpay } from "@/lib/csv";
-import { events3, eventBySlug } from "@/data/events3";
+import { CatalogErrorState, CatalogLoadingGrid } from "@/components/QueryStatePanel";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,6 +63,10 @@ type Roster = { participant_code: string; full_name: string; status: string };
 function Dashboard() {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const eventsQuery = usePublishedEvents();
+  const events = useMemo(() => eventsQuery.data ?? [], [eventsQuery.data]);
+  const eventMap = useMemo(() => new Map(events.map((e) => [e.slug, e])), [events]);
+
   const [me, setMe] = useState<Participant | null>(null);
   const [regs, setRegs] = useState<Reg[]>([]);
   const [teams, setTeams] = useState<Record<string, Team>>({});
@@ -72,50 +79,62 @@ function Dashboard() {
     announcement: null as string | null,
   });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   const load = useCallback(async () => {
-    const { data: u } = await supabase.auth.getUser();
-    if (!u.user) return;
-    const [p, r, s, inv] = await Promise.all([
-      getMyProfile(u.user.id),
-      supabase
-        .from("event_registrations")
-        .select("id, event_slug, team_id")
-        .eq("user_id", u.user.id),
-      supabase
-        .from("settings")
-        .select("fee_amount, max_events, registrations_open, announcement")
-        .eq("id", 1)
-        .single(),
-      supabase.rpc("my_invites"),
-    ]);
-    if (p) setMe(p);
-    const regList = (r.data ?? []) as Reg[];
-    setRegs(regList);
-    if (s.data) setSettings(s.data as typeof settings);
-    setInvites((inv.data ?? []) as Invite[]);
-    const teamIds = regList.map((x) => x.team_id).filter(Boolean) as string[];
-    if (teamIds.length) {
-      const { data: t } = await supabase
-        .from("teams")
-        .select("id, name, event_slug, leader_id")
-        .in("id", teamIds);
-      const map: Record<string, Team> = {};
-      (t ?? []).forEach((x) => (map[x.id] = x as Team));
-      setTeams(map);
-      const ros: Record<string, Roster[]> = {};
-      await Promise.all(
-        teamIds.map(async (id) => {
-          const { data } = await supabase.rpc("team_roster", { _team: id });
-          ros[id] = (data ?? []) as Roster[];
-        }),
-      );
-      setRosters(ros);
-    } else {
-      setTeams({});
-      setRosters({});
+    setLoadError(false);
+    try {
+      const { data: u } = await supabase.auth.getUser();
+      if (!u.user) return;
+      const [p, r, s, inv] = await Promise.all([
+        getMyProfile(u.user.id),
+        supabase
+          .from("event_registrations")
+          .select("id, event_slug, team_id")
+          .eq("user_id", u.user.id),
+        supabase
+          .from("settings")
+          .select("fee_amount, max_events, registrations_open, announcement")
+          .eq("id", 1)
+          .single(),
+        supabase.rpc("my_invites"),
+      ]);
+      if (r.error || s.error) {
+        setLoadError(true);
+        setLoading(false);
+        return;
+      }
+      if (p) setMe(p);
+      const regList = (r.data ?? []) as Reg[];
+      setRegs(regList);
+      if (s.data) setSettings(s.data as typeof settings);
+      setInvites((inv.data ?? []) as Invite[]);
+      const teamIds = regList.map((x) => x.team_id).filter(Boolean) as string[];
+      if (teamIds.length) {
+        const { data: t } = await supabase
+          .from("teams")
+          .select("id, name, event_slug, leader_id")
+          .in("id", teamIds);
+        const map: Record<string, Team> = {};
+        (t ?? []).forEach((x) => (map[x.id] = x as Team));
+        setTeams(map);
+        const ros: Record<string, Roster[]> = {};
+        await Promise.all(
+          teamIds.map(async (id) => {
+            const { data } = await supabase.rpc("team_roster", { _team: id });
+            ros[id] = (data ?? []) as Roster[];
+          }),
+        );
+        setRosters(ros);
+      } else {
+        setTeams({});
+        setRosters({});
+      }
+      setLoading(false);
+    } catch {
+      setLoadError(true);
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -126,6 +145,20 @@ function Dashboard() {
     await performSignOut(qc, "local");
     navigate({ to: "/auth", replace: true });
   };
+
+  if (loadError) {
+    return (
+      <div className="mx-auto max-w-3xl px-5 pb-16 pt-36">
+        <CatalogErrorState
+          title="Could not load your dashboard"
+          onRetry={() => {
+            void load();
+            void eventsQuery.refetch();
+          }}
+        />
+      </div>
+    );
+  }
 
   if (loading || !me)
     return <div className="pt-40 text-center text-muted-foreground">Loading your dashboard…</div>;
@@ -173,7 +206,8 @@ function Dashboard() {
                 <div>
                   <p className="font-medium">{i.team_name}</p>
                   <p className="text-sm text-muted-foreground">
-                    {eventBySlug(i.event_slug)?.title} · by {i.leader_name} ({i.leader_code})
+                    {eventMap.get(i.event_slug)?.title ?? i.event_slug} · by {i.leader_name} (
+                    {i.leader_code})
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -233,6 +267,7 @@ function Dashboard() {
                 <MyEvent
                   key={r.id}
                   reg={r}
+                  ev={eventMap.get(r.event_slug)}
                   team={r.team_id ? teams[r.team_id] : undefined}
                   roster={r.team_id ? (rosters[r.team_id] ?? []) : []}
                   myId={me.user_id}
@@ -242,7 +277,14 @@ function Dashboard() {
             </div>
           </section>
           {regs.length < settings.max_events && (
-            <BrowseEvents taken={regs.map((r) => r.event_slug)} onChange={load} />
+            <BrowseEvents
+              events={events}
+              loading={eventsQuery.isLoading}
+              error={eventsQuery.isError}
+              onRetry={() => void eventsQuery.refetch()}
+              taken={regs.map((r) => r.event_slug)}
+              onChange={load}
+            />
           )}
         </>
       )}
@@ -496,25 +538,30 @@ function ProfileAndPay({
 
 function MyEvent({
   reg,
+  ev,
   team,
   roster,
   myId,
   onChange,
 }: {
   reg: Reg;
+  ev?: PublicEvent | undefined;
   team?: Team | undefined;
   roster: Roster[];
   myId: string;
   onChange: () => void;
 }) {
-  const ev = eventBySlug(reg.event_slug);
   const [teamName, setTeamName] = useState("");
   const [code, setCode] = useState("");
-  if (!ev) return null;
   const isLeader = team?.leader_id === myId;
+  const maxTeam = ev?.maxTeam ?? 6;
+  const dateMeta = ev ? formatEventDate(ev.startsAt, ev.endsAt) : null;
 
   const createTeam = async () => {
-    const { error } = await supabase.rpc("create_team", { _event: ev.slug, _name: teamName });
+    const { error } = await supabase.rpc("create_team", {
+      _event: reg.event_slug,
+      _name: teamName,
+    });
     if (error) toast.error(error.message);
     else {
       toast.success("Team created");
@@ -526,7 +573,7 @@ function MyEvent({
     const { error } = await supabase.rpc("invite_member", {
       _team: team.id,
       _code: code,
-      _max: ev.maxTeam,
+      _max: maxTeam,
     });
     if (error) toast.error(error.message);
     else {
@@ -538,7 +585,7 @@ function MyEvent({
   const leave = async () => {
     if (!confirm(isLeader ? "Leaving will delete your team. Continue?" : "Leave this event?"))
       return;
-    const { error } = await supabase.rpc("leave_event", { _event: ev.slug });
+    const { error } = await supabase.rpc("leave_event", { _event: reg.event_slug });
     if (error) toast.error(error.message);
     else onChange();
   };
@@ -547,25 +594,29 @@ function MyEvent({
     <div className="glass rounded-2xl p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-widest text-primary">{ev.dept}</p>
-          <h3 className="font-display text-lg font-bold">{ev.title}</h3>
+          <p className="text-[11px] uppercase tracking-widest text-primary">
+            {ev?.department ?? "Event"}
+          </p>
+          <h3 className="font-display text-lg font-bold">{ev?.title ?? reg.event_slug}</h3>
         </div>
         <Button size="icon" variant="ghost" onClick={leave} aria-label="Leave event">
           <Trash2 />
         </Button>
       </div>
-      <div className="mt-3 grid gap-1.5 text-sm text-muted-foreground">
-        <span className="flex items-center gap-2">
-          <Calendar className="h-4 w-4" /> Day {ev.day}
-        </span>
-        <span className="flex items-center gap-2">
-          <Clock className="h-4 w-4" /> {ev.time}
-        </span>
-        <span className="flex items-center gap-2">
-          <MapPin className="h-4 w-4" /> {ev.venue}
-        </span>
-      </div>
-      {ev.team && (
+      {dateMeta && ev && (
+        <div className="mt-3 grid gap-1.5 text-sm text-muted-foreground">
+          <span className="flex items-center gap-2">
+            <Calendar className="h-4 w-4" /> {dateMeta.dayLabel}
+          </span>
+          <span className="flex items-center gap-2">
+            <Clock className="h-4 w-4" /> {dateMeta.timeLabel}
+          </span>
+          <span className="flex items-center gap-2">
+            <MapPin className="h-4 w-4" /> {ev.venue || "Campus venue TBA"}
+          </span>
+        </div>
+      )}
+      {(ev?.isTeam || team) && (
         <div className="mt-4 rounded-xl border p-4">
           {team ? (
             <>
@@ -586,7 +637,7 @@ function MyEvent({
                   </li>
                 ))}
               </ul>
-              {isLeader && roster.length < ev.maxTeam && (
+              {isLeader && roster.length < maxTeam && (
                 <div className="mt-3 flex gap-2">
                   <Input
                     placeholder="Member ID e.g. TK3-7K9P2M4"
@@ -603,7 +654,7 @@ function MyEvent({
           ) : (
             <>
               <p className="text-sm text-muted-foreground">
-                Team event (up to {ev.maxTeam}). Create a team or accept a request.
+                Team event (up to {maxTeam}). Create a team or accept a request.
               </p>
               <div className="mt-2 flex gap-2">
                 <Input
@@ -624,19 +675,35 @@ function MyEvent({
   );
 }
 
-function BrowseEvents({ taken, onChange }: { taken: string[]; onChange: () => void }) {
+function BrowseEvents({
+  events,
+  loading,
+  error,
+  onRetry,
+  taken,
+  onChange,
+}: {
+  events: readonly PublicEvent[];
+  loading: boolean;
+  error: boolean;
+  onRetry: () => void;
+  taken: string[];
+  onChange: () => void;
+}) {
   const [teamNames, setTeamNames] = useState<Record<string, string>>({});
-  const available = events3.filter((e) => !taken.includes(e.slug));
+  const available = events.filter((e) => !taken.includes(e.slug));
+
   const join = async (slug: string, team: boolean) => {
-    const { error } = team
+    const { error: joinError } = team
       ? await supabase.rpc("create_team", { _event: slug, _name: teamNames[slug] ?? "" })
       : await supabase.rpc("join_event", { _event: slug });
-    if (error) toast.error(error.message);
+    if (joinError) toast.error(joinError.message);
     else {
       toast.success("Added to your events");
       onChange();
     }
   };
+
   return (
     <section className="mt-12">
       <h2 className="font-display text-xl font-bold">Add events</h2>
@@ -646,36 +713,71 @@ function BrowseEvents({ taken, onChange }: { taken: string[]; onChange: () => vo
           Event details
         </Link>
       </p>
-      <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-        {available.map((e) => (
-          <div key={e.slug} className="glass flex flex-col rounded-xl p-4">
-            <p className="text-[11px] uppercase tracking-widest text-primary">{e.dept}</p>
-            <p className="font-semibold">{e.title}</p>
-            <p className="text-xs text-muted-foreground">
-              Day {e.day} · {e.time} · {e.team ? `Team ≤${e.maxTeam}` : "Solo"}
-            </p>
-            <div className="mt-3 flex gap-2">
-              {e.team && (
-                <Input
-                  className="h-8"
-                  placeholder="Team name"
-                  maxLength={50}
-                  value={teamNames[e.slug] ?? ""}
-                  onChange={(x) => setTeamNames({ ...teamNames, [e.slug]: x.target.value })}
-                />
-              )}
-              <Button
-                size="sm"
-                variant="neon"
-                onClick={() => join(e.slug, e.team)}
-                disabled={e.team && (teamNames[e.slug] ?? "").trim().length < 2}
-              >
-                <Plus /> {e.team ? "Create team" : "Join"}
-              </Button>
-            </div>
-          </div>
-        ))}
-      </div>
+
+      {loading && available.length === 0 ? (
+        <div className="mt-4">
+          <CatalogLoadingGrid cards={3} />
+        </div>
+      ) : error && available.length === 0 ? (
+        <div className="mt-4">
+          <CatalogErrorState title="Could not load open events" onRetry={onRetry} />
+        </div>
+      ) : available.length === 0 ? (
+        <p className="mt-4 text-sm text-muted-foreground">No open events available right now.</p>
+      ) : (
+        <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {available.map((e) => {
+            const seatMeta = seatsState(e.seatsLeft, e.seatsTotal);
+            const dlMeta = deadlineState(e.registrationDeadline);
+            const blocked = seatMeta.full || dlMeta.closed;
+            const dateMeta = formatEventDate(e.startsAt, e.endsAt);
+
+            return (
+              <div key={e.slug} className="glass flex flex-col justify-between rounded-xl p-4">
+                <div>
+                  <p className="text-[11px] uppercase tracking-widest text-primary">
+                    {e.department}
+                  </p>
+                  <p className="font-display font-semibold">{e.title}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {dateMeta.dayLabel} · {e.isTeam ? `Team up to ${e.maxTeam}` : "Solo"}
+                    {seatMeta.label ? ` · ${seatMeta.label}` : ""}
+                  </p>
+                </div>
+                {blocked ? (
+                  <Button type="button" size="sm" disabled className="mt-3 w-full">
+                    {seatMeta.full ? "Seats full" : "Deadline passed"}
+                  </Button>
+                ) : e.isTeam ? (
+                  <div className="mt-3 flex gap-2">
+                    <Input
+                      placeholder="Team name"
+                      value={teamNames[e.slug] ?? ""}
+                      onChange={(x) => setTeamNames({ ...teamNames, [e.slug]: x.target.value })}
+                    />
+                    <Button
+                      size="sm"
+                      disabled={(teamNames[e.slug] ?? "").trim().length < 2}
+                      onClick={() => join(e.slug, true)}
+                    >
+                      Join
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="mt-3 w-full"
+                    onClick={() => join(e.slug, false)}
+                  >
+                    <Plus /> Join event
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

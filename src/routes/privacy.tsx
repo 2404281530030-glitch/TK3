@@ -1,10 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { siteConfig } from "@/config/site";
+import { DEFAULT_SITE_NAME } from "@/lib/date-utils";
 
 export const Route = createFileRoute("/privacy")({
   head: () => ({
     meta: [
-      { title: `Privacy Policy | ${siteConfig.name}` },
+      { title: `Privacy Policy | ${DEFAULT_SITE_NAME}` },
       { name: "description", content: "Privacy notice placeholder for Techकृति 3.0." },
       { name: "robots", content: "noindex, nofollow" },
     ],

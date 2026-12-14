@@ -5,31 +5,15 @@ import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import CountdownTimer from "@/components/CountdownTimer";
 import { ResponsiveImage } from "@/components/ResponsiveImage";
-import { siteConfig } from "@/config/site";
-import { EVENTS } from "@/data/events3";
+import { DEFAULT_LOGO_PATH, formatEventDate, formatSiteDateRange } from "@/lib/date-utils";
+import { formatEditionLabel, type PublicEvent, type PublicSiteSettings } from "@/lib/types/events";
 import { useMotionMode } from "@/lib/motion/MotionProvider";
 
-const PROGRAM_TILE_CONFIG = [
-  {
-    slug: "hackathon",
-    accent: "border-primary/45 glow-sky hover:border-primary",
-    tag: "text-primary",
-  },
-  {
-    slug: "tech-exhibition",
-    accent: "border-azure/45 glow-sky hover:border-azure",
-    tag: "text-azure",
-  },
-  {
-    slug: "startup-expo",
-    accent: "border-crimson/45 glow-crimson hover:border-crimson",
-    tag: "text-crimson",
-  },
-  {
-    slug: "web-sprint",
-    accent: "border-amber/45 glow-amber hover:border-amber",
-    tag: "text-amber",
-  },
+const PROGRAM_ACCENTS = [
+  { accent: "border-primary/45 glow-sky hover:border-primary", tag: "text-primary" },
+  { accent: "border-azure/45 glow-sky hover:border-azure", tag: "text-azure" },
+  { accent: "border-crimson/45 glow-crimson hover:border-crimson", tag: "text-crimson" },
+  { accent: "border-amber/45 glow-amber hover:border-amber", tag: "text-amber" },
 ] as const;
 
 interface NetworkInfoLike {
@@ -47,13 +31,17 @@ function canStreamHeroVideo(): boolean {
   return true;
 }
 
-export function Hero3() {
+export interface Hero3Props {
+  settings?: PublicSiteSettings | null;
+  events?: readonly PublicEvent[];
+}
+
+export function Hero3({ settings, events = [] }: Hero3Props) {
   const { mode, hydrated } = useMotionMode();
   const sectionRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [enableVideo, setEnableVideo] = useState(false);
 
-  // Decide video eligibility only on client when viewport, connection, visibility and motion allow
   useEffect(() => {
     if (!hydrated || mode !== "full") {
       setEnableVideo(false);
@@ -73,7 +61,6 @@ export function Hero3() {
     };
   }, [hydrated, mode]);
 
-  // Pause hero video whenever off-screen or tab hidden; play gracefully when visible
   useEffect(() => {
     const video = videoRef.current;
     const section = sectionRef.current;
@@ -89,7 +76,7 @@ export function Hero3() {
       const playPromise = video.play();
       if (playPromise !== undefined) {
         playPromise.catch(() => {
-          // Autoplay blocked by browser/in-app webview: fall back seamlessly to poster underneath
+          // Autoplay blocked: fall back seamlessly to poster underneath
         });
       }
     };
@@ -118,14 +105,21 @@ export function Hero3() {
     };
   }, [enableVideo]);
 
-  const programTiles = PROGRAM_TILE_CONFIG.map((cfg) => ({
-    ...cfg,
-    event: EVENTS.find((e) => e.slug === cfg.slug),
-  })).filter((item): item is typeof item & { event: NonNullable<typeof item.event> } =>
-    Boolean(item.event),
-  );
+  // Select up to 4 flagship events first, topping up with sorted published events if fewer than 4 are flagship
+  const flagshipFirst = [
+    ...events.filter((e) => e.flagship),
+    ...events.filter((e) => !e.flagship),
+  ].slice(0, 4);
 
   const staticMotion = !hydrated || mode === "none";
+  const datesLabel = formatSiteDateRange(settings?.eventStart, settings?.eventEnd);
+  const eyebrowParts = [
+    settings?.heroEyebrow || settings?.collegeShortName || "",
+    datesLabel,
+  ].filter(Boolean);
+  const logoSrc = settings?.logoUrl || DEFAULT_LOGO_PATH;
+  const festivalTitle = settings ? formatEditionLabel(settings) : "Techkriti 3.0";
+  const maxEvents = settings?.maxEvents ?? 4;
 
   return (
     <section
@@ -133,7 +127,6 @@ export function Hero3() {
       ref={sectionRef}
       className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden pb-16 pt-20"
     >
-      {/* Optimized responsive poster underneath so LCP renders immediately without waiting for video */}
       <ResponsiveImage
         mediaKey="hero-poster"
         alt=""
@@ -160,7 +153,6 @@ export function Hero3() {
         </video>
       )}
 
-      {/* High-contrast night-blue scrim ensuring WCAG AA readability over bright flames/lasers */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/85 via-background/60 to-background"
@@ -171,16 +163,16 @@ export function Hero3() {
       />
 
       <div className="relative z-10 mx-auto max-w-5xl px-5 pt-6 text-center">
-        <p className="section-eyebrow">
-          {siteConfig.venueShort} · {siteConfig.datesLabel}
-        </p>
+        {eyebrowParts.length > 0 && <p className="section-eyebrow">{eyebrowParts.join(" · ")}</p>}
 
         <div className="mx-auto mt-5 h-36 w-36 sm:h-48 sm:w-48">
           <picture>
-            <source type="image/webp" srcSet="/img/techkriti-logo-512.webp" />
+            {!settings?.logoUrl && (
+              <source type="image/webp" srcSet="/img/techkriti-logo-512.webp" />
+            )}
             <img
-              src="/img/techkriti-logo-512.png"
-              alt="Techkriti 3.0 emblem — Innovate, Create, Compete, Collaborate"
+              src={logoSrc}
+              alt={`${festivalTitle} emblem`}
               width={256}
               height={256}
               loading="eager"
@@ -199,16 +191,21 @@ export function Hero3() {
           <span className="glitch block text-foreground" data-text="TECHKRITI">
             TECHKRITI
           </span>
-          <span className="text-gradient mt-2 block text-3xl font-extrabold sm:text-5xl">3.0</span>
+          <span className="text-gradient mt-2 block text-3xl font-extrabold sm:text-5xl">
+            {settings ? `${settings.eventEdition}.0` : "3.0"}
+          </span>
         </motion.h1>
 
-        <p className="mt-4 text-xs font-semibold uppercase tracking-[0.26em] text-primary sm:text-sm">
-          {siteConfig.tagline}
-        </p>
+        {settings?.tagline && (
+          <p className="mt-4 text-xs font-semibold uppercase tracking-[0.26em] text-primary sm:text-sm">
+            {settings.tagline}
+          </p>
+        )}
 
         <p className="mx-auto mt-4 max-w-2xl text-base text-foreground/85 sm:text-lg">
-          {siteConfig.eventCountLabel}, competitions, tech exhibition and startup expo. One pass, up
-          to four events.
+          {events.length > 0
+            ? `${events.length} curated events, competitions, exhibitions and showcases. One pass, up to ${maxEvents} events.`
+            : "Competitions, tech exhibition and startup showcases across engineering disciplines."}
         </p>
 
         <div className="mt-7 flex flex-wrap justify-center gap-3">
@@ -220,42 +217,56 @@ export function Hero3() {
           </Button>
         </div>
 
-        <div className="mt-9 w-full">
-          <p className="mb-3 text-xs font-medium uppercase tracking-[0.28em] text-muted-foreground">
-            Fest begins in
-          </p>
-          <CountdownTimer />
-        </div>
+        {settings?.eventStart && (
+          <div className="mt-9 w-full">
+            <p className="mb-3 text-xs font-medium uppercase tracking-[0.28em] text-muted-foreground">
+              Fest begins in
+            </p>
+            <CountdownTimer
+              startIso={settings.eventStart}
+              endIso={settings.eventEnd}
+              title={festivalTitle}
+              venueLabel={settings.collegeShortName || settings.collegeName || settings.venue}
+            />
+          </div>
+        )}
 
-        {/* Four flagship neon program tiles */}
-        <div
-          aria-label="Flagship programs"
-          className="mx-auto mt-10 grid max-w-4xl grid-cols-1 gap-3 text-left sm:grid-cols-2 lg:grid-cols-4"
-        >
-          {programTiles.map(({ event, accent, tag }) => (
-            <Link
-              key={event.slug}
-              to="/events/$eventSlug"
-              params={{ eventSlug: event.slug }}
-              className={`glass group flex min-h-24 flex-col justify-between rounded-2xl border p-4 transition-transform duration-200 hover:-translate-y-0.5 ${accent}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className={`text-[11px] font-bold uppercase tracking-widest ${tag}`}>
-                  {event.dept} · Day {event.day}
-                </span>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
-              </div>
-              <div className="mt-2">
-                <p className="font-display line-clamp-1 text-base font-bold text-foreground">
-                  {event.title}
-                </p>
-                <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-                  {event.prize ?? event.venue}
-                </p>
-              </div>
-            </Link>
-          ))}
-        </div>
+        {flagshipFirst.length > 0 && (
+          <div
+            aria-label="Flagship programs"
+            className="mx-auto mt-10 grid max-w-4xl grid-cols-1 gap-3 text-left sm:grid-cols-2 lg:grid-cols-4"
+          >
+            {flagshipFirst.map((event, idx) => {
+              const style = PROGRAM_ACCENTS[idx % PROGRAM_ACCENTS.length] ?? PROGRAM_ACCENTS[0];
+              const dateMeta = formatEventDate(event.startsAt, event.endsAt);
+              return (
+                <Link
+                  key={event.slug}
+                  to="/events/$eventSlug"
+                  params={{ eventSlug: event.slug }}
+                  className={`glass group flex min-h-24 flex-col justify-between rounded-2xl border p-4 transition-transform duration-200 hover:-translate-y-0.5 ${style.accent}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`line-clamp-1 text-[11px] font-bold uppercase tracking-widest ${style.tag}`}
+                    >
+                      {event.department}
+                    </span>
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
+                  </div>
+                  <div className="mt-2">
+                    <p className="font-display line-clamp-1 text-base font-bold text-foreground">
+                      {event.title}
+                    </p>
+                    <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
+                      {event.prize ?? (event.venue || dateMeta.dayLabel)}
+                    </p>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <ChevronDown

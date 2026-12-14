@@ -55,6 +55,11 @@ All schema changes are numbered SQL files in `drizzle/migrations/`:
 - `0003_block_password_signup.sql` — Day 3 password-signup block trigger & `signup_allowlist` table
 - `0004_profile_and_security.sql` — Day 3 profile model, `indian_states`, random codes, rate limiting, `save_profile`, anti-enumeration fixes, and join gate
 - `0005_avatars_storage.sql` — Day 3 private `avatars` storage bucket & folder RLS policies
+- `0006_events_and_departments.sql` — Day 4 `event_departments`, `events` table, constraints, triggers, `events_public` view, indexes, and `NOT VALID` foreign keys
+- `0007_settings_and_faqs.sql` — Day 4 extended `settings`, `site_settings_public`, `faqs`, concurrency triggers, and deprecated fee column comments
+- `0008_audit_logs.sql` — Day 4 append-only `audit_logs` & PII-redacted `log_row_change()` row triggers
+- `0009_public_assets_storage.sql` — Day 4 `public-assets` bucket (`1.5 MB`, `events/` & `site/` admin-only upload)
+- `0010_harden_join_checks.sql` — Day 4 ordered row locking (`events` -> `settings` -> `participants`) & seat/deadline validation in `check_can_join`
 
 ### Applying Migrations with Recorded History
 
@@ -138,4 +143,22 @@ bun run scripts/allow-signup.ts list
   2. Set `VITE_TURNSTILE_SITE_KEY` in `.env.local` (and Cloudflare/host env) and enable CAPTCHA protection in Supabase Auth with your Turnstile secret key.
 - **Database Security Tests (`bun run test:db`):**
   1. Set `DATABASE_URL` in `.env.local` pointing strictly to your **DEV** database.
-  2. Apply migrations `0000`–`0005`, then run `bun run test:db` (executes `tests/db/01_rls_storage_functions.sql` inside a rolled-back transaction).
+  2. Apply migrations `0000`–`0010` in order.
+  3. Seed initial draft events, default site settings, and starter FAQs (`service_role` in `.env.local`, refuses production unless `--force`):
+     ```sh
+     bun run seed:events -- --seed-settings --seed-faqs
+     ```
+  4. Validate the foreign keys added as `NOT VALID` in migration `0006` once seed data matches existing registrations/teams:
+     ```sql
+     ALTER TABLE public.event_registrations VALIDATE CONSTRAINT event_registrations_event_slug_fkey;
+     ALTER TABLE public.teams VALIDATE CONSTRAINT teams_event_slug_fkey;
+     ```
+  5. _(Optional for local/custom Supabase hosts)_ If your project uses a custom public storage URL instead of `https://<ref>.(supabase.co|lovable.cloud)/storage/v1/object/public/public-assets/...`, configure the DB setting `app.public_assets_prefix`:
+     ```sql
+     ALTER DATABASE postgres SET app.public_assets_prefix = 'https://your-host/storage/v1/object/public/public-assets/';
+     ```
+  6. Run transactional SQL security tests (`01_rls_storage_functions.sql` and `02_day4_cms_audit_concurrency.sql`) and dual-connection race tests:
+     ```sh
+     bun run test:db
+     bun run test:db:concurrency
+     ```

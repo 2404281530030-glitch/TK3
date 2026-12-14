@@ -1,10 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { siteConfig } from "@/config/site";
+import { DEFAULT_SITE_NAME } from "@/lib/date-utils";
 
 export const Route = createFileRoute("/terms")({
   head: () => ({
     meta: [
-      { title: `Terms of Participation | ${siteConfig.name}` },
+      { title: `Terms of Participation | ${DEFAULT_SITE_NAME}` },
       { name: "description", content: "Terms of participation placeholder for Techकृति 3.0." },
       { name: "robots", content: "noindex, nofollow" },
     ],

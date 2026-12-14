@@ -22,11 +22,14 @@ This document describes the visual tokens, self-hosted typography, responsive me
   - Single `<h1>` per route (`Hero3` on `/`), sequential heading levels (`<h2>` -> `<h3>`), `<main id="main-content">` landmark, and keyboard `"Skip to content"` link in `__root.tsx`.
   - `@media (prefers-reduced-motion: reduce)` disables `.glitch` animations and transitions globally.
 
-## 2. Central Configuration (`src/config/site.ts`)
+## 2. Database-Backed Site Settings & Dynamic Schedule
 
-Temporary fest metadata (`startDate`, `endDate`, `datesLabel`, `festDates`, `shortDates`, `venueShort`, `venueFull`, `eventCountLabel`, `tagline`, `contact`, `ogImagePath`, `locale`) lives in `src/config/site.ts` and feeds `Hero3`, `CountdownTimer`, `ScheduleTimeline`, `SiteFooter`, `ContactPage`, SEO `head()`, and JSON-LD. This file is explicitly flagged to migrate to database-backed `settings` on **Day 4**.
+All hardcoded event/site data files (`src/config/site.ts`, `src/data/events3.ts`, `src/data/schedule.js`, `src/data/schedule.ts`, `src/components/ScheduleSection.jsx`) were removed on Day 4. Public routes fetch live metadata cleanly through GET server functions (`src/lib/events.functions.ts` -> `src/lib/supabase-public.server.ts`) backed by PostgreSQL views (`public.events_public`, `public.site_settings_public`, `public.faqs`, `public.event_departments`) with explicit loading/error + retry states (`src/components/QueryStatePanel.tsx`, zero silent fallbacks).
 
 - Date/time helpers in `src/lib/date-utils.ts` always normalize and display deadlines in `Asia/Kolkata` (`IST`) and expose upcoming/live/ended states with zero `NaN` output.
+- Schedule grouping (`groupScheduleByDay` in `src/lib/schedule.ts`) dynamically clusters published DB events by `Asia/Kolkata` calendar date (`starts_at`) and renders an explicit `"Time to be announced"` group when `starts_at` is `NULL`.
+- `src/components/EventTile.tsx` renders normalized `PublicEvent` records inside `FlipCard`, showing optional coordinator contacts (`show_coordinator_contact = true` only), rules, `registration_deadline`, `seats_left`, and per-event fee tags.
+- `Admin` CMS panels (`EventsManager`, `SiteSettingsManager`, `FaqManager`, `AuditTrailPanel`, `PublicAssetUploader`) are lazy-loaded via `React.lazy()` inside `src/routes/admin.tsx` so public bundles stay unaffected.
 - External/contact URLs pass through `safeExternalHref`, `safeMailtoHref`, and `safeTelHref` in `src/lib/media.ts`.
 
 ## 3. Motion Foundation (`src/lib/motion/` & `src/components/motion/`)
@@ -55,4 +58,4 @@ Temporary fest metadata (`startDate`, `endDate`, `datesLabel`, `festDates`, `sho
 
 - `src/lib/seo.ts` generates per-route canonical URLs (`VITE_SITE_URL`), Open Graph (`og:image` `1200x630`, `og:locale: en_IN`), and Twitter cards while `/admin`, `/dashboard`, and `/auth` retain `noindex, nofollow`.
 - `src/components/JsonLd.tsx` and `src/lib/jsonld.ts` serialize `Organization` and `Event` schema via `JSON.stringify` (`<` escaped cleanly as `\u003c`) without HTML injection.
-- `scripts/generate-sitemap.ts` outputs `public/sitemap.xml` across all public routes and all 20 event detail slugs and updates `public/robots.txt`.
+- Static `public/sitemap.xml` was replaced by a live dynamic XML route ([src/routes/sitemap[.]xml.ts](file:///c:/Users/Prince%20Maurya/Downloads/techkriti-3.0-website-tk3/techkriti-3.0-website-tk3/src/routes/sitemap[.]xml.ts) + [src/lib/sitemap.ts](file:///c:/Users/Prince%20Maurya/Downloads/techkriti-3.0-website-tk3/techkriti-3.0-website-tk3/src/lib/sitemap.ts)) that emits public routes and live `'published'` event slugs (`300s` single-flight cache + `Cache-Control: public, max-age=300, s-maxage=300, stale-while-revalidate=600`).

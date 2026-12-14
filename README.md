@@ -36,15 +36,19 @@ Official web portal, participant registration, team management, Razorpay payment
 - `typecheck` — Run TypeScript type checking (`tsc --noEmit`)
 - `test` — Run unit and security regression tests (`bun test`)
 - `test:db` — Run transactional RLS, trigger, RPC, and storage tests against DEV `DATABASE_URL`
+- `test:db:concurrency` — Run dual-connection seat & `max_events` lock contention tests against DEV `DATABASE_URL`
+- `seed:events` — Idempotently upsert initial draft events, default settings, and starter FAQs into DEV DB (`service_role`)
 - `check` — Run media size checks, `lint`, `typecheck`, `build`, and `test`
 - `optimize:media` — Regenerate AVIF/WebP responsive images, logos, favicons, and OG banner from `assets-src/`
 - `check:media` — Verify all assets in `public/` stay within size caps (`400 KB` general, `1.5 MB` video)
-- `sitemap` — Regenerate `public/sitemap.xml` and `public/robots.txt`
+- `sitemap` — Validate/check generated public route sitemap output (`src/routes/sitemap[.]xml.ts` serves `/sitemap.xml` dynamically)
 - `format` — Format files with Prettier
 
 ## Documentation
 
 - [Setup & Database Migrations](docs/SETUP.md)
+- [Admin CMS Guide](docs/ADMIN_GUIDE.md)
+- [Owner Content & Go-Live Checklist](docs/CONTENT_CHECKLIST.md)
 - [Database Schema, RPCs & Storage](docs/DATABASE.md)
 - [Testing & DB RLS Suite](docs/TESTING.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)

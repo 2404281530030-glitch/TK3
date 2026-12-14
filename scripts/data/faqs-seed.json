@@ -1,0 +1,17 @@
+[
+  {
+    "question": "Who can participate in Techकृति 3.0?",
+    "answer": "Students from recognized colleges, universities, and schools (where specified) can sign in with Google, complete their profile, pay the fest registration fee, and join events up to the allowed limit.",
+    "sort_order": 10
+  },
+  {
+    "question": "How do team events work?",
+    "answer": "After completing your profile and registration payment, open your Dashboard, create a team for any team event, and invite teammates using their TK3 Participant ID.",
+    "sort_order": 20
+  },
+  {
+    "question": "What should I bring on campus?",
+    "answer": "Carry your valid college photo ID card along with your digital Techकृति Participant ID from your dashboard. Check each event's Rules section for laptop or kit requirements.",
+    "sort_order": 30
+  }
+]

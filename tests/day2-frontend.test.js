@@ -17,9 +17,9 @@ import {
   buildSingleEventJsonLd,
   serializeJsonLd,
 } from "../src/lib/jsonld";
-import { generateSitemapXml } from "../scripts/generate-sitemap";
+import { generateSitemapXml } from "../src/lib/sitemap";
+import { normalizePublicEvent, normalizePublicSettings } from "../src/lib/types/events";
 import { checkPublicSizes } from "../scripts/check-public-size";
-import { events3 } from "../src/data/events3";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 
@@ -133,26 +133,70 @@ describe("media helpers & safe link sanitization", () => {
 
 describe("JSON-LD & sitemap generation", () => {
   test("Organization, Fest Event, and Single Event schemas contain valid dates and no undefined fields", () => {
-    const org = buildOrganizationJsonLd("https://techkriti-kit.example.com");
-    const fest = buildFestEventJsonLd("https://techkriti-kit.example.com");
-    const ev = buildSingleEventJsonLd(events3[0], "https://techkriti-kit.example.com");
+    const sampleSettings = normalizePublicSettings({
+      id: 1,
+      event_name: "Techकृति",
+      event_edition: 3,
+      college_name: "Kashi Institute of Technology, Varanasi",
+      college_short_name: "KIT Varanasi",
+      event_start: "2027-02-19T09:00:00+05:30",
+      event_end: "2027-02-20T16:00:00+05:30",
+      venue: "Kashi Institute of Technology, Mirzamurad, Varanasi, UP",
+      address: "Kashi Institute of Technology, Mirzamurad, Varanasi, UP",
+      contact_email: "hello@example.com",
+      contact_phone: "+91 9810293847",
+      social: {
+        instagram: "https://www.instagram.com/example/",
+        linkedin: "https://www.linkedin.com/company/example/",
+      },
+      seo: {
+        title: "Techकृति 3.0",
+        description: "Annual technical festival at KIT Varanasi.",
+      },
+    });
+    const sampleEvent = normalizePublicEvent({
+      id: "00000000-0000-0000-0000-000000000001",
+      slug: "hackathon",
+      title: "24-Hour Hackathon",
+      department: "Flagship",
+      brief: "24-hour interdisciplinary innovation challenge.",
+      starts_at: "2027-02-19T12:00:00+05:30",
+      ends_at: "2027-02-20T12:00:00+05:30",
+      venue: "EV-4",
+      image_url: "/img/event-hackathon-800.webp",
+      is_team: true,
+      min_team: 2,
+      max_team: 6,
+    });
+
+    const org = buildOrganizationJsonLd(sampleSettings, "https://techkriti-kit.example.com");
+    const fest = buildFestEventJsonLd(sampleSettings, "https://techkriti-kit.example.com");
+    const ev = buildSingleEventJsonLd(
+      sampleEvent,
+      sampleSettings,
+      "https://techkriti-kit.example.com",
+    );
+
+    expect(fest).not.toBeNull();
+    expect(ev).not.toBeNull();
 
     for (const schema of [org, fest, ev]) {
       const json = serializeJsonLd(schema);
       expect(json).not.toContain("undefined");
       expect(() => JSON.parse(json)).not.toThrow();
     }
-    expect(fest["@type"]).toBe("Event");
+    expect(fest?.["@type"]).toBe("Event");
     expect(org["@type"]).toBe("Organization");
     expect(serializeJsonLd({ text: "</script><script>" })).not.toContain("</script>");
   });
 
   test("sitemap generator includes public pages and all event slugs without private routes", () => {
-    const xml = generateSitemapXml("https://techkriti-kit.example.com");
+    const sampleSlugs = ["hackathon", "tech-exhibition", "web-sprint"];
+    const xml = generateSitemapXml("https://techkriti-kit.example.com", sampleSlugs);
     expect(xml).toContain("<loc>https://techkriti-kit.example.com/</loc>");
     expect(xml).toContain("<loc>https://techkriti-kit.example.com/events</loc>");
-    for (const ev of events3) {
-      expect(xml).toContain(`/events/${ev.slug}</loc>`);
+    for (const slug of sampleSlugs) {
+      expect(xml).toContain(`/events/${slug}</loc>`);
     }
     expect(xml).not.toContain("/admin");
     expect(xml).not.toContain("/dashboard");
@@ -165,6 +209,11 @@ describe("architecture, media policy & bundle security", () => {
     const restrictedFiles = [
       path.join(ROOT, "src/routes/admin.tsx"),
       path.join(ROOT, "src/components/AdminLogin.tsx"),
+      path.join(ROOT, "src/components/admin/EventsManager.tsx"),
+      path.join(ROOT, "src/components/admin/SiteSettingsManager.tsx"),
+      path.join(ROOT, "src/components/admin/FaqManager.tsx"),
+      path.join(ROOT, "src/components/admin/AuditTrailPanel.tsx"),
+      path.join(ROOT, "src/components/admin/PublicAssetUploader.tsx"),
       path.join(ROOT, "src/routes/_authenticated/route.tsx"),
       path.join(ROOT, "src/routes/_authenticated/dashboard.tsx"),
     ];

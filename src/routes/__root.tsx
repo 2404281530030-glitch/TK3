@@ -19,8 +19,10 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { Toaster } from "@/components/ui/sonner";
 import { MotionProvider } from "@/lib/motion/MotionProvider";
 import { JsonLd } from "@/components/JsonLd";
+import { siteSettingsQueryOptions, useSiteSettings } from "@/hooks/usePublicCatalog";
+import { DEFAULT_SITE_NAME, SITE_LOCALE } from "@/lib/date-utils";
 import { buildOrganizationJsonLd } from "@/lib/jsonld";
-import { siteConfig } from "@/config/site";
+import { formatEditionLabel } from "@/lib/types/events";
 
 const LazyParticleBackground = lazy(() => import("@/components/ParticleBackground"));
 
@@ -86,48 +88,58 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  head: () => ({
-    meta: [
-      { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: `${siteConfig.name} | ${siteConfig.venueShort}` },
-      {
-        name: "description",
-        content: `The annual technical festival of ${siteConfig.venueShort}.`,
-      },
-      { name: "author", content: "Techkriti, KIT Varanasi" },
-      { name: "theme-color", content: "#050914" },
-      { property: "og:title", content: siteConfig.name },
-      {
-        property: "og:description",
-        content: `The annual technical festival of ${siteConfig.venueShort}.`,
-      },
-      { property: "og:type", content: "website" },
-      { property: "og:locale", content: siteConfig.locale },
-      { name: "twitter:card", content: "summary_large_image" },
-    ],
-    links: [
-      { rel: "stylesheet", href: appCss },
-      {
-        rel: "preload",
-        as: "font",
-        type: "font/woff2",
-        href: plusJakarta700Url,
-        crossOrigin: "anonymous",
-      },
-      {
-        rel: "preload",
-        as: "font",
-        type: "font/woff2",
-        href: inter400Url,
-        crossOrigin: "anonymous",
-      },
-      { rel: "icon", href: "/favicon.ico", sizes: "any" },
-      { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32x32.png" },
-      { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
-      { rel: "manifest", href: "/site.webmanifest" },
-    ],
-  }),
+  loader: async ({ context }) => {
+    try {
+      return await context.queryClient.ensureQueryData(siteSettingsQueryOptions());
+    } catch {
+      return null;
+    }
+  },
+  head: ({ loaderData }) => {
+    const editionLabel = loaderData ? formatEditionLabel(loaderData) : DEFAULT_SITE_NAME;
+    const title = loaderData?.seo?.title || editionLabel;
+    const description =
+      loaderData?.seo?.description ||
+      (loaderData?.collegeName
+        ? `Official festival portal for ${editionLabel} at ${loaderData.collegeName}.`
+        : `Official technical festival portal for ${editionLabel}.`);
+
+    return {
+      meta: [
+        { charSet: "utf-8" },
+        { name: "viewport", content: "width=device-width, initial-scale=1" },
+        { title },
+        { name: "description", content: description },
+        { name: "theme-color", content: "#050914" },
+        { property: "og:title", content: title },
+        { property: "og:description", content: description },
+        { property: "og:type", content: "website" },
+        { property: "og:locale", content: SITE_LOCALE },
+        { name: "twitter:card", content: "summary_large_image" },
+      ],
+      links: [
+        { rel: "stylesheet", href: appCss },
+        {
+          rel: "preload",
+          as: "font",
+          type: "font/woff2",
+          href: plusJakarta700Url,
+          crossOrigin: "anonymous",
+        },
+        {
+          rel: "preload",
+          as: "font",
+          type: "font/woff2",
+          href: inter400Url,
+          crossOrigin: "anonymous",
+        },
+        { rel: "icon", href: "/favicon.ico", sizes: "any" },
+        { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32x32.png" },
+        { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
+        { rel: "manifest", href: "/site.webmanifest" },
+      ],
+    };
+  },
   shellComponent: RootShell,
   component: RootComponent,
   notFoundComponent: NotFoundComponent,
@@ -182,8 +194,19 @@ function DeferredNeonBackground() {
   );
 }
 
+function OrganizationJsonLdHead({
+  initialSettings,
+}: {
+  initialSettings: ReturnType<typeof Route.useLoaderData>;
+}) {
+  const { data: liveSettings } = useSiteSettings();
+  const settings = liveSettings ?? initialSettings ?? null;
+  return <JsonLd data={buildOrganizationJsonLd(settings)} />;
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const initialSettings = Route.useLoaderData();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isAdmin = pathname.startsWith("/admin");
   const isDashboard = pathname.startsWith("/dashboard");
@@ -200,7 +223,7 @@ function RootComponent() {
         </a>
       )}
 
-      <JsonLd data={buildOrganizationJsonLd()} />
+      <OrganizationJsonLdHead initialSettings={initialSettings} />
 
       <MotionProvider>
         {!isPrivateWorkspace && <DeferredNeonBackground />}

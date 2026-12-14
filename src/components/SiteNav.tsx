@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, LogOut, Menu, ShieldAlert, UserCog, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
+import { useSiteSettings } from "@/hooks/usePublicCatalog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -23,8 +24,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { performSignOut } from "@/lib/auth-actions";
+import { DEFAULT_ASCII_SITE_NAME, DEFAULT_LOGO_PATH } from "@/lib/date-utils";
+import { formatEditionLabel } from "@/lib/types/events";
 import { cn } from "@/lib/utils";
-import { siteConfig } from "@/config/site";
 import { uiMessages } from "@/config/messages";
 
 const links = [
@@ -41,8 +43,13 @@ export function SiteNav() {
   const [confirmGlobalOpen, setConfirmGlobalOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const { user } = useAuth();
+  const { data: settings } = useSiteSettings();
   const navigate = useNavigate();
   const qc = useQueryClient();
+
+  const brandLabel = settings ? formatEditionLabel(settings) : DEFAULT_ASCII_SITE_NAME;
+  const editionTag = settings ? `${settings.eventEdition}.0` : "3.0";
+  const logoSrc = settings?.logoUrl || DEFAULT_LOGO_PATH;
 
   const handleSignOut = async (scope: "local" | "global") => {
     setSigningOut(true);
@@ -82,21 +89,23 @@ export function SiteNav() {
           <Link
             to="/"
             className="flex items-center gap-2 rounded-full"
-            aria-label={`${siteConfig.asciiName} Home`}
+            aria-label={`${brandLabel} Home`}
             onClick={() => setOpen(false)}
           >
             <picture>
-              <source type="image/webp" srcSet="/img/techkriti-logo-256.webp" />
+              {!settings?.logoUrl && (
+                <source type="image/webp" srcSet="/img/techkriti-logo-256.webp" />
+              )}
               <img
-                src="/img/techkriti-logo-256.png"
-                alt="Techkriti 3.0"
+                src={logoSrc}
+                alt={brandLabel}
                 width={48}
                 height={48}
                 className="h-12 w-12 rounded-full object-contain ring-1 ring-primary/40"
               />
             </picture>
             <span className="font-display hidden rounded border border-primary/40 px-1.5 py-0.5 text-xs text-primary sm:inline">
-              3.0
+              {editionTag}
             </span>
           </Link>
 

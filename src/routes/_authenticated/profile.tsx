@@ -13,7 +13,7 @@ import {
   YEAR_OPTIONS,
 } from "@/config/profile-options";
 import { uiMessages } from "@/config/messages";
-import { siteConfig } from "@/config/site";
+import { DEFAULT_SITE_NAME } from "@/lib/date-utils";
 import { getMyProfile } from "@/lib/profile";
 import { saveProfile } from "@/lib/profile.functions";
 import type { ParticipantProfile } from "@/lib/supabase-extended";
@@ -48,7 +48,7 @@ export const Route = createFileRoute("/_authenticated/profile")({
       : {},
   head: () => ({
     meta: [
-      { title: `${uiMessages.profile.pageTitle} | ${siteConfig.name}` },
+      { title: `${uiMessages.profile.pageTitle} | ${DEFAULT_SITE_NAME}` },
       { name: "robots", content: "noindex, nofollow" },
     ],
   }),

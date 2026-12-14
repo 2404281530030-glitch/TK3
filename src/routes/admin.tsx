@@ -1,8 +1,9 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { adminClient as supabase } from "@/lib/admin-client";
 import { AdminLogin } from "@/components/AdminLogin";
+import { fromExtendedTable } from "@/lib/admin-extended";
 import {
   LayoutDashboard,
   Users,
@@ -14,12 +15,10 @@ import {
   LogOut,
 } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
-import { events3 } from "@/data/events3";
 import { downloadCsv } from "@/lib/csv";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -29,6 +28,15 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+
+const LazyEventsManager = lazy(() =>
+  import("@/components/admin/EventsManager").then((m) => ({ default: m.EventsManager })),
+);
+const LazySiteSettingsManager = lazy(() =>
+  import("@/components/admin/SiteSettingsManager").then((m) => ({
+    default: m.SiteSettingsManager,
+  })),
+);
 
 export const Route = createFileRoute("/admin")({
   ssr: false,
@@ -52,9 +60,15 @@ export const Route = createFileRoute("/admin")({
 type P = Tables<"participants">;
 type R = Tables<"event_registrations">;
 type T = Tables<"teams">;
-type S = Tables<"settings">;
 
-const eventTitle = (slug: string) => events3.find((e) => e.slug === slug)?.title ?? slug;
+interface EventMeta {
+  slug: string;
+  title: string;
+  min_team: number;
+  max_team: number;
+  status: string;
+  sort_order: number;
+}
 
 function AdminGate() {
   const [status, setStatus] = useState<"loading" | "out" | "ok">("loading");
@@ -116,23 +130,26 @@ function AdminPage({ email, onSignOut }: { email: string; onSignOut: () => void 
   const [people, setPeople] = useState<P[]>([]);
   const [regs, setRegs] = useState<R[]>([]);
   const [teams, setTeams] = useState<T[]>([]);
-  const [settings, setSettings] = useState<S | null>(null);
+  const [eventsMeta, setEventsMeta] = useState<EventMeta[]>([]);
   const [busy, setBusy] = useState(true);
 
   const load = async () => {
     setBusy(true);
-    const [p, r, t, s] = await Promise.all([
+    const [p, r, t, ev] = await Promise.all([
       supabase.from("participants").select("*").order("created_at", { ascending: false }),
       supabase.from("event_registrations").select("*"),
       supabase.from("teams").select("*"),
-      supabase.from("settings").select("*").eq("id", 1).maybeSingle(),
+      fromExtendedTable(supabase as never, "events")
+        .select("slug, title, min_team, max_team, status, sort_order")
+        .order("sort_order", { ascending: true })
+        .order("slug", { ascending: true }),
     ]);
-    const failure = [p.error, r.error, t.error, s.error].find(Boolean);
+    const failure = [p.error, r.error, t.error, ev.error].find(Boolean);
     if (failure) toast.error("Could not refresh all data. Please try again.");
     setPeople(p.data ?? []);
     setRegs(r.data ?? []);
     setTeams(t.data ?? []);
-    setSettings(s.data ?? null);
+    setEventsMeta((ev.data ?? []) as EventMeta[]);
     setBusy(false);
   };
 
@@ -187,22 +204,32 @@ function AdminPage({ email, onSignOut }: { email: string; onSignOut: () => void 
         </header>
         <div className="p-4 md:p-8">
           <TabsContent value="overview">
-            <Overview people={people} regs={regs} teams={teams} />
+            <Overview people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
           </TabsContent>
           <TabsContent value="participants">
-            <Participants people={people} regs={regs} onChange={load} />
+            <Participants people={people} regs={regs} eventsMeta={eventsMeta} onChange={load} />
           </TabsContent>
           <TabsContent value="payments">
             <PaymentsTab people={people} />
           </TabsContent>
           <TabsContent value="events">
-            <EventsTab people={people} regs={regs} teams={teams} onChange={load} />
+            <EventsTab
+              people={people}
+              regs={regs}
+              teams={teams}
+              eventsMeta={eventsMeta}
+              onChange={load}
+            />
           </TabsContent>
           <TabsContent value="teams">
-            <TeamsTab people={people} regs={regs} teams={teams} />
+            <TeamsTab people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
           </TabsContent>
           <TabsContent value="settings">
-            {settings && <SettingsTab s={settings} onChange={load} />}
+            <Suspense
+              fallback={<p className="text-sm text-muted-foreground">Loading settings manager…</p>}
+            >
+              <LazySiteSettingsManager onChanged={load} />
+            </Suspense>
           </TabsContent>
         </div>
       </main>
@@ -220,10 +247,20 @@ function Stat({ label, value, hint }: { label: string; value: string | number; h
   );
 }
 
-function Overview({ people, regs, teams }: { people: P[]; regs: R[]; teams: T[] }) {
+function Overview({
+  people,
+  regs,
+  teams,
+  eventsMeta,
+}: {
+  people: P[];
+  regs: R[];
+  teams: T[];
+  eventsMeta: EventMeta[];
+}) {
   const paid = people.filter((p) => p.payment_status === "paid");
   const revenue = paid.reduce((a, p) => a + p.amount_paid, 0);
-  const perEvent = events3
+  const perEvent = eventsMeta
     .map((e) => ({ e, n: regs.filter((r) => r.event_slug === e.slug).length }))
     .sort((a, b) => b.n - a.n);
   const max = Math.max(1, ...perEvent.map((x) => x.n));
@@ -280,12 +317,16 @@ function Overview({ people, regs, teams }: { people: P[]; regs: R[]; teams: T[] 
 function Participants({
   people,
   regs,
+  eventsMeta,
   onChange,
 }: {
   people: P[];
   regs: R[];
+  eventsMeta: EventMeta[];
   onChange: () => void;
 }) {
+  const titleMap = useMemo(() => new Map(eventsMeta.map((e) => [e.slug, e.title])), [eventsMeta]);
+  const eventTitle = (slug: string) => titleMap.get(slug) ?? slug;
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("all");
   const [edit, setEdit] = useState<P | null>(null);
@@ -534,17 +575,22 @@ function EventsTab({
   people,
   regs,
   teams,
+  eventsMeta,
   onChange,
 }: {
   people: P[];
   regs: R[];
   teams: T[];
+  eventsMeta: EventMeta[];
   onChange: () => void;
 }) {
-  const [slug, setSlug] = useState(events3[0]?.slug ?? "");
+  const [slug, setSlug] = useState("");
+  const activeSlug = slug || eventsMeta[0]?.slug || "";
+  const titleMap = useMemo(() => new Map(eventsMeta.map((e) => [e.slug, e.title])), [eventsMeta]);
+  const eventTitle = (s: string) => titleMap.get(s) ?? s;
   const byId = new Map(people.map((p) => [p.user_id, p]));
   const teamName = new Map(teams.map((t) => [t.id, t.name]));
-  const rows = regs.filter((r) => r.event_slug === slug);
+  const rows = regs.filter((r) => r.event_slug === activeSlug);
 
   const remove = async (r: R) => {
     if (!confirm("Remove this participant from the event?")) return;
@@ -559,7 +605,7 @@ function EventsTab({
 
   const exportCsv = () =>
     downloadCsv(
-      `${slug}-registrations.csv`,
+      `${activeSlug || "event"}-registrations.csv`,
       rows.map((r) => {
         const p = byId.get(r.user_id);
         return {
@@ -594,73 +640,81 @@ function EventsTab({
     );
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-3">
-        <select
-          value={slug}
-          onChange={(e) => setSlug(e.target.value)}
-          className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-        >
-          {events3.map((e) => (
-            <option key={e.slug} value={e.slug}>
-              {e.title} ({regs.filter((r) => r.event_slug === e.slug).length})
-            </option>
-          ))}
-        </select>
-        <Button variant="outline" onClick={exportCsv} disabled={!rows.length}>
-          Download this event
-        </Button>
-        <Button variant="outline" onClick={exportAll} disabled={!regs.length}>
-          Download all entries
-        </Button>
-      </div>
-      <div className="overflow-x-auto rounded-lg border border-border">
-        <table className="w-full text-sm">
-          <thead className="text-left text-xs uppercase tracking-wider text-muted-foreground">
-            <tr className="border-b border-border">
-              {["ID", "Name", "College", "Team", "Payment", ""].map((h) => (
-                <th key={h} className="p-3">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => {
-              const p = byId.get(r.user_id);
-              return (
-                <tr key={r.id} className="border-b border-border/50">
-                  <td className="p-3 font-mono text-xs">{p?.participant_code}</td>
-                  <td className="p-3">
-                    {p?.full_name}
-                    <div className="text-xs text-muted-foreground">{p?.email}</div>
-                  </td>
-                  <td className="p-3 text-xs">{p?.college}</td>
-                  <td className="p-3">
-                    {r.team_id ? (
-                      teamName.get(r.team_id)
-                    ) : (
-                      <span className="text-muted-foreground">Solo</span>
-                    )}
-                  </td>
-                  <td className="p-3 text-xs">{p?.payment_status}</td>
-                  <td className="p-3">
-                    <Button size="sm" variant="ghost" onClick={() => remove(r)}>
-                      Remove
-                    </Button>
+    <div className="space-y-8">
+      <Suspense fallback={<p className="text-sm text-muted-foreground">Loading events CMS…</p>}>
+        <LazyEventsManager regs={regs} teams={teams} onCatalogChange={onChange} />
+      </Suspense>
+
+      <div className="space-y-4 border-t border-border pt-6">
+        <h3 className="font-display text-lg font-semibold">Event Registrations &amp; Exports</h3>
+        <div className="flex flex-wrap gap-3">
+          <select
+            aria-label="Select event registrations"
+            value={activeSlug}
+            onChange={(e) => setSlug(e.target.value)}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+          >
+            {eventsMeta.map((e) => (
+              <option key={e.slug} value={e.slug}>
+                {e.title} ({regs.filter((r) => r.event_slug === e.slug).length})
+              </option>
+            ))}
+          </select>
+          <Button variant="outline" onClick={exportCsv} disabled={!rows.length}>
+            Download this event
+          </Button>
+          <Button variant="outline" onClick={exportAll} disabled={!regs.length}>
+            Download all entries
+          </Button>
+        </div>
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase tracking-wider text-muted-foreground">
+              <tr className="border-b border-border">
+                {["ID", "Name", "College", "Team", "Payment", ""].map((h) => (
+                  <th key={h} className="p-3">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const p = byId.get(r.user_id);
+                return (
+                  <tr key={r.id} className="border-b border-border/50">
+                    <td className="p-3 font-mono text-xs">{p?.participant_code}</td>
+                    <td className="p-3">
+                      {p?.full_name}
+                      <div className="text-xs text-muted-foreground">{p?.email}</div>
+                    </td>
+                    <td className="p-3 text-xs">{p?.college}</td>
+                    <td className="p-3">
+                      {r.team_id ? (
+                        teamName.get(r.team_id)
+                      ) : (
+                        <span className="text-muted-foreground">Solo</span>
+                      )}
+                    </td>
+                    <td className="p-3 text-xs">{p?.payment_status}</td>
+                    <td className="p-3">
+                      <Button size="sm" variant="ghost" onClick={() => remove(r)}>
+                        Remove
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!rows.length && (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-muted-foreground">
+                    No registrations for this event yet.
                   </td>
                 </tr>
-              );
-            })}
-            {!rows.length && (
-              <tr>
-                <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                  No registrations for this event yet.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
@@ -774,8 +828,20 @@ function PaymentsTab({ people }: { people: P[] }) {
   );
 }
 
-function TeamsTab({ people, regs, teams }: { people: P[]; regs: R[]; teams: T[] }) {
+function TeamsTab({
+  people,
+  regs,
+  teams,
+  eventsMeta,
+}: {
+  people: P[];
+  regs: R[];
+  teams: T[];
+  eventsMeta: EventMeta[];
+}) {
   const [query, setQuery] = useState("");
+  const eventMap = useMemo(() => new Map(eventsMeta.map((e) => [e.slug, e])), [eventsMeta]);
+  const eventTitle = (slug: string) => eventMap.get(slug)?.title ?? slug;
   const rows = teams.filter((t) =>
     [t.name, eventTitle(t.event_slug)].some((v) => v.toLowerCase().includes(query.toLowerCase())),
   );
@@ -814,7 +880,7 @@ function TeamsTab({ people, regs, teams }: { people: P[]; regs: R[]; teams: T[] 
       <div className="grid gap-4 lg:grid-cols-2">
         {rows.map((t) => {
           const members = regs.filter((r) => r.team_id === t.id);
-          const event = events3.find((e) => e.slug === t.event_slug);
+          const event = eventMap.get(t.event_slug);
           return (
             <article key={t.id} className="rounded-lg border border-border bg-card p-5">
               <h2 className="font-display text-lg">{t.name}</h2>
@@ -823,7 +889,7 @@ function TeamsTab({ people, regs, teams }: { people: P[]; regs: R[]; teams: T[] 
               </p>
               <p className="mt-2 text-xs text-primary">
                 Leader: {person.get(t.leader_id)?.full_name || "—"}
-                {event?.minTeam ? ` · Minimum ${event.minTeam}` : ""}
+                {event?.min_team ? ` · Minimum ${event.min_team}` : ""}
               </p>
               <ul className="mt-4 divide-y divide-border">
                 {members.map((r) => (
@@ -840,104 +906,6 @@ function TeamsTab({ people, regs, teams }: { people: P[]; regs: R[]; teams: T[] 
         })}
       </div>
       {!rows.length && <p className="py-8 text-center text-muted-foreground">No matching teams.</p>}
-    </div>
-  );
-}
-
-function SettingsTab({ s, onChange }: { s: S; onChange: () => void }) {
-  const [f, setF] = useState({ ...s, announcement: s.announcement ?? "" });
-  const [saving, setSaving] = useState(false);
-  const save = async () => {
-    if (
-      ![f.fee_amount, f.team_fee, f.gaming_fee].every((n) => Number.isSafeInteger(n) && n >= 0) ||
-      !Number.isSafeInteger(f.max_events) ||
-      f.max_events < 1
-    ) {
-      toast.error("Enter whole, non-negative fees and a positive event limit.");
-      return;
-    }
-    setSaving(true);
-    const { error } = await supabase
-      .from("settings")
-      .update({
-        fee_amount: f.fee_amount,
-        team_fee: f.team_fee,
-        gaming_fee: f.gaming_fee,
-        max_events: f.max_events,
-        registrations_open: f.registrations_open,
-        announcement: f.announcement || null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", 1);
-    setSaving(false);
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    toast.success("Settings saved");
-    onChange();
-  };
-  return (
-    <div className="max-w-2xl space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <Label>Registrations open</Label>
-          <p className="text-xs text-muted-foreground">Turn off to stop new event sign-ups.</p>
-        </div>
-        <Switch
-          checked={f.registrations_open}
-          onCheckedChange={(v) => setF({ ...f, registrations_open: v })}
-        />
-      </div>
-      <div className="grid grid-cols-2 gap-4">
-        <div>
-          <Label>General fee (₹ / person)</Label>
-          <Input
-            type="number"
-            min={0}
-            value={f.fee_amount}
-            onChange={(e) => setF({ ...f, fee_amount: Number(e.target.value) || 0 })}
-          />
-        </div>
-        <div>
-          <Label>Team event fee (₹ / person)</Label>
-          <Input
-            type="number"
-            min={0}
-            value={f.team_fee}
-            onChange={(e) => setF({ ...f, team_fee: Number(e.target.value) || 0 })}
-          />
-        </div>
-        <div>
-          <Label>Gaming fee (₹ / team)</Label>
-          <Input
-            type="number"
-            min={0}
-            value={f.gaming_fee}
-            onChange={(e) => setF({ ...f, gaming_fee: Number(e.target.value) || 0 })}
-          />
-        </div>
-        <div>
-          <Label>Max events per person</Label>
-          <Input
-            type="number"
-            min={1}
-            value={f.max_events}
-            onChange={(e) => setF({ ...f, max_events: Number(e.target.value) || 1 })}
-          />
-        </div>
-      </div>
-      <div>
-        <Label>Announcement banner</Label>
-        <Textarea
-          placeholder="Shown to participants on their dashboard"
-          value={f.announcement}
-          onChange={(e) => setF({ ...f, announcement: e.target.value })}
-        />
-      </div>
-      <Button onClick={save} disabled={saving}>
-        {saving ? "Saving…" : "Save settings"}
-      </Button>
     </div>
   );
 }

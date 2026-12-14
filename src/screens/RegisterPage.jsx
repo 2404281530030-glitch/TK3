@@ -1,64 +1,94 @@
-import React, { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { CheckCircle2, CreditCard, IdCard, Users } from "lucide-react";
-import { supabase } from "../integrations/supabase/client";
-import { useAuth } from "../hooks/useAuth";
-import { Button } from "../components/ui/button";
-import { useProfileCompletedGate } from "@/hooks/useProfileCompletedGate";
+import { AnnouncementBanner } from "@/components/AnnouncementBanner";
+import { CatalogErrorState, CatalogLoadingGrid } from "@/components/QueryStatePanel";
+import { Button } from "@/components/ui/button";
 import { uiMessages } from "@/config/messages";
-
-const steps = [
-  {
-    icon: IdCard,
-    title: "Sign in with Google",
-    text: "Continue with your verified Google account and complete your profile.",
-  },
-  {
-    icon: CreditCard,
-    title: "Pay once",
-    text: "Pay the registration fee securely via Razorpay (UPI, cards, netbanking).",
-  },
-  {
-    icon: CheckCircle2,
-    title: "Pick 4 events",
-    text: "Get your participant ID instantly and choose up to four events.",
-  },
-  {
-    icon: Users,
-    title: "Build your team",
-    text: "For team events, create a team and invite members by their ID.",
-  },
-];
+import { useAuth } from "@/hooks/useAuth";
+import { useProfileCompletedGate } from "@/hooks/useProfileCompletedGate";
+import { usePublishedEvents, useSiteSettings } from "@/hooks/usePublicCatalog";
+import { formatEditionLabel } from "@/lib/types/events";
 
 function RegisterPage() {
   const { user } = useAuth();
   const { profileCompleted } = useProfileCompletedGate();
-  const [fee, setFee] = useState(null);
-  const [open, setOpen] = useState(true);
-  useEffect(() => {
-    supabase
-      .from("settings")
-      .select("fee_amount, team_fee, gaming_fee, registrations_open, max_events")
-      .eq("id", 1)
-      .single()
-      .then(({ data }) => {
-        if (data) {
-          setFee(data);
-          setOpen(data.registrations_open);
-        }
-      });
-  }, []);
+  const settingsQuery = useSiteSettings();
+  const eventsQuery = usePublishedEvents();
+
+  const settings = settingsQuery.data ?? null;
+  const events = eventsQuery.data ?? [];
+
+  if (settingsQuery.isLoading && !settings) {
+    return (
+      <div className="mx-auto max-w-6xl px-5 pb-10 pt-32">
+        <h1 className="font-display mb-6 text-3xl font-black md:text-4xl">Registration</h1>
+        <CatalogLoadingGrid cards={3} />
+      </div>
+    );
+  }
+
+  if (settingsQuery.isError && !settings) {
+    return (
+      <div className="mx-auto max-w-6xl px-5 pb-10 pt-32">
+        <h1 className="sr-only">Registration</h1>
+        <CatalogErrorState
+          title="Could not load registration details"
+          onRetry={() => {
+            void settingsQuery.refetch();
+            void eventsQuery.refetch();
+          }}
+          retrying={settingsQuery.isFetching || eventsQuery.isFetching}
+        />
+      </div>
+    );
+  }
+
+  const editionTitle = formatEditionLabel(settings);
+  const maxEvents = settings?.maxEvents ?? 4;
+  const baseFee = settings?.feeAmount ?? 0;
+  const open = settings?.registrationsOpen ?? false;
+
+  const steps = [
+    {
+      icon: IdCard,
+      title: "Sign in with Google",
+      text: "Continue with your verified Google account and complete your profile.",
+    },
+    {
+      icon: CreditCard,
+      title: "Pay once",
+      text: "Pay the base registration fee securely via Razorpay (UPI, cards, netbanking).",
+    },
+    {
+      icon: CheckCircle2,
+      title: `Pick up to ${maxEvents} events`,
+      text: `Get your participant ID instantly and choose up to ${maxEvents} published events.`,
+    },
+    {
+      icon: Users,
+      title: "Build your team",
+      text: "For team events, create a team and invite members by their participant ID.",
+    },
+  ];
+
+  const prizeEvents = events.filter((e) => Boolean(e.prize));
+  const extraFeeEvents = events.filter((e) => e.feeAmount > 0);
 
   return (
     <div className="mx-auto max-w-6xl px-5 pb-10 pt-32">
+      <div className="-mx-5 mb-6">
+        <AnnouncementBanner text={settings?.announcement} />
+      </div>
+
       <div className="grid items-center gap-10 lg:grid-cols-2">
         <div>
           <p className="section-eyebrow">Registration</p>
           <h1 className="font-display mt-2 text-4xl font-black md:text-5xl">
-            Get your <span className="text-gradient">Techkriti 3.0</span> pass
+            Get your <span className="text-gradient">{editionTitle}</span> pass
           </h1>
           <p className="mt-4 text-lg text-muted-foreground">
-            One registration fee unlocks up to {fee?.max_events ?? 4} events across all departments.
+            One base registration unlocks participation in up to {maxEvents} published events across
+            departments.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-4">
             {open ? (
@@ -88,96 +118,80 @@ function RegisterPage() {
             )}
           </div>
         </div>
+
         <div className="glass glow rounded-3xl p-8 text-center">
           <p className="text-sm uppercase tracking-widest text-muted-foreground">
-            General registration
+            Base Festival Pass
           </p>
-          <p className="font-display text-gradient mt-2 text-6xl font-black">
-            ₹{fee?.fee_amount ?? "—"}
+          <p className="font-display text-gradient mt-2 text-6xl font-black tabular-nums">
+            ₹{baseFee}
           </p>
           <p className="mt-2 text-sm text-muted-foreground">
-            per person · one-time · valid for any event (subject to its rules)
+            per person · covers up to {maxEvents} events (select events may list an additional
+            add-on fee)
           </p>
           <ul className="mt-6 space-y-2 text-left text-sm">
             {[
-              "Unique participant ID",
+              "Unique random participant ID",
               "Personal schedule & venues",
               "Team creation & invites",
               "Certificate of participation",
             ].map((t) => (
               <li key={t} className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-success" /> {t}
+                <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" /> {t}
               </li>
             ))}
           </ul>
         </div>
       </div>
 
-      <div className="mt-16 grid gap-5 md:grid-cols-3">
-        <div className="glass rounded-2xl border-l-4 border-l-primary p-6">
-          <h3 className="font-display text-lg font-bold">General Registration</h3>
-          <p className="font-display text-gradient mt-2 text-3xl font-black">
-            ₹{fee?.fee_amount ?? "—"}
-            <span className="text-sm font-normal text-muted-foreground"> / person</span>
-          </p>
-          <p className="mt-3 text-sm text-muted-foreground">
-            One-time registration, valid for participation in any event, subject to that event's
-            rules.
-          </p>
-        </div>
-        <div className="glass rounded-2xl border-l-4 border-l-accent p-6">
-          <h3 className="font-display text-lg font-bold">Team Event Registration</h3>
-          <p className="font-display text-gradient mt-2 text-3xl font-black">
-            ₹{fee?.team_fee ?? "—"}
-            <span className="text-sm font-normal text-muted-foreground"> / person</span>
-          </p>
-          <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
-            <li>Hackathon: 2–6 members</li>
-            <li>Tech Exhibition: 4–5 members</li>
-            <li>Startup Expo: 2–6 members</li>
-          </ul>
-        </div>
-        <div className="glass rounded-2xl border-l-4 border-l-primary p-6">
-          <h3 className="font-display text-lg font-bold">Gaming</h3>
-          <p className="font-display text-gradient mt-2 text-3xl font-black">
-            ₹{fee?.gaming_fee ?? "—"}
-            <span className="text-sm font-normal text-muted-foreground"> / team</span>
-          </p>
-          <p className="mt-3 text-sm text-muted-foreground">BGMI & Free Fire</p>
-        </div>
-      </div>
-
-      <div className="glass glow mt-8 rounded-3xl p-8">
-        <p className="section-eyebrow">Prize money</p>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            ["Hackathon", "₹10,000"],
-            ["Tech Exhibition", "₹10,000"],
-            ["Startup Expo", "₹10,000"],
-            ["Gaming", "₹3,000 / winner team"],
-          ].map(([k, v]) => (
-            <div key={k} className="rounded-xl border border-border p-4 text-center">
-              <p className="text-sm text-muted-foreground">{k}</p>
-              <p className="font-display text-gradient mt-1 text-2xl font-black">{v}</p>
-            </div>
-          ))}
-        </div>
-        <p className="mt-3 text-xs text-muted-foreground">
-          Gaming: ₹3,000 for each winning team of BGMI & Free Fire.
-        </p>
-      </div>
-      <div className="mt-16 grid gap-4 md:grid-cols-4">
-        {steps.map((s, i) => (
-          <div key={s.title} className="glass rounded-2xl p-6">
-            <div className="flex items-center gap-3">
-              <span className="font-display text-sm text-primary">0{i + 1}</span>
-              <s.icon className="h-5 w-5 text-accent" />
-            </div>
-            <h3 className="mt-3 font-semibold">{s.title}</h3>
-            <p className="mt-1 text-sm text-muted-foreground">{s.text}</p>
+      <div className="mt-16 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        {steps.map((s) => (
+          <div key={s.title} className="glass rounded-2xl border border-primary/20 p-5">
+            <s.icon className="h-5 w-5 text-primary" aria-hidden="true" />
+            <h2 className="font-display mt-3 text-base font-bold">{s.title}</h2>
+            <p className="mt-1.5 text-sm text-muted-foreground">{s.text}</p>
           </div>
         ))}
       </div>
+
+      {extraFeeEvents.length > 0 && (
+        <div className="glass mt-12 rounded-3xl border border-primary/25 p-8">
+          <p className="section-eyebrow">Event-specific fees</p>
+          <h2 className="font-display mt-2 text-2xl font-bold">
+            Special events with additional entry fee
+          </h2>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {extraFeeEvents.map((ev) => (
+              <Link
+                key={ev.slug}
+                to="/events/$eventSlug"
+                params={{ eventSlug: ev.slug }}
+                className="rounded-xl border border-border p-4 transition-colors hover:border-primary/50"
+              >
+                <p className="font-display font-semibold">{ev.title}</p>
+                <p className="mt-1 text-sm text-primary">
+                  +₹{ev.feeAmount} ({ev.feeMode === "per_team" ? "per team" : "per person"})
+                </p>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {prizeEvents.length > 0 && (
+        <div className="glass glow mt-8 rounded-3xl p-8">
+          <p className="section-eyebrow">Prize pool highlights</p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {prizeEvents.map((ev) => (
+              <div key={ev.slug} className="rounded-xl border border-border p-4 text-center">
+                <p className="text-sm text-muted-foreground">{ev.title}</p>
+                <p className="font-display text-gradient mt-1 text-xl font-bold">{ev.prize}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

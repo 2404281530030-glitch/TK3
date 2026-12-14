@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
-import { siteConfig } from "@/config/site";
-import { getCountdownState, type CountdownState } from "@/lib/date-utils";
+import {
+  DEFAULT_SITE_NAME,
+  formatSiteDateRange,
+  getCountdownState,
+  parseKolkataDateMs,
+  type CountdownState,
+} from "@/lib/date-utils";
 
 const INITIAL_COUNTDOWN: CountdownState = {
   phase: "upcoming",
@@ -10,17 +15,34 @@ const INITIAL_COUNTDOWN: CountdownState = {
   seconds: 0,
 };
 
-function CountdownTimer() {
+export interface CountdownTimerProps {
+  startIso?: string | null;
+  endIso?: string | null;
+  title?: string;
+  venueLabel?: string;
+}
+
+function CountdownTimer({ startIso, endIso, title, venueLabel }: CountdownTimerProps) {
+  const validStart = Boolean(startIso && Number.isFinite(parseKolkataDateMs(startIso)));
   const [state, setState] = useState<CountdownState>(INITIAL_COUNTDOWN);
 
   useEffect(() => {
+    if (!validStart || !startIso) return;
     const update = () => {
-      setState(getCountdownState(siteConfig.startDate, siteConfig.endDate));
+      setState(getCountdownState(startIso, endIso));
     };
     update();
     const id = window.setInterval(update, 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [validStart, startIso, endIso]);
+
+  if (!validStart) {
+    return null;
+  }
+
+  const datesLabel = formatSiteDateRange(startIso, endIso);
+  const festivalTitle = title?.trim() || DEFAULT_SITE_NAME;
+  const venueText = venueLabel?.trim() || "";
 
   if (state.phase === "live") {
     return (
@@ -28,12 +50,14 @@ function CountdownTimer() {
         role="status"
         className="mx-auto max-w-md rounded-2xl border border-primary/50 bg-primary/15 px-5 py-4 text-center glow-sky"
       >
-        <p className="font-display text-lg font-extrabold tracking-wide text-primary sm:text-xl">
-          TECHKRITI 3.0 IS LIVE NOW
+        <p className="font-display text-lg font-extrabold uppercase tracking-wide text-primary sm:text-xl">
+          {festivalTitle} IS LIVE NOW
         </p>
-        <p className="mt-1 text-xs uppercase tracking-widest text-foreground/90">
-          {siteConfig.datesLabel} · {siteConfig.venueShort}
-        </p>
+        {(datesLabel || venueText) && (
+          <p className="mt-1 text-xs uppercase tracking-widest text-foreground/90">
+            {[datesLabel, venueText].filter(Boolean).join(" · ")}
+          </p>
+        )}
       </div>
     );
   }
@@ -45,11 +69,13 @@ function CountdownTimer() {
         className="mx-auto max-w-md rounded-2xl border border-border bg-card/80 px-5 py-4 text-center"
       >
         <p className="font-display text-base font-bold text-foreground sm:text-lg">
-          Techकृति 3.0 Has Concluded
+          {festivalTitle} Has Concluded
         </p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Thank you for building with us at {siteConfig.venueShort}.
-        </p>
+        {venueText && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Thank you for building with us at {venueText}.
+          </p>
+        )}
       </div>
     );
   }

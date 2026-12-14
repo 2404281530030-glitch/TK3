@@ -90,3 +90,36 @@
 
 - **Decision:** Added `src/lib/supabase-extended.ts` as a strict TypeScript bridge for new Day 3 columns/RPCs instead of hand-editing generated `src/integrations/supabase/types.ts` (owner regenerates `types.ts` via Supabase CLI after applying migrations `0003`–`0005`).
 - **Admin Console Continuity:** Kept table-level `UPDATE` privilege on `public.participants` for `authenticated` protected by RLS (`has_role(auth.uid(), 'admin')`) because `src/routes/admin.tsx` still calls `adminClient.from("participants").update(...)` directly from the browser until Day 9–10 server functions replace it (`F4`).
+
+---
+
+## Day 4 Database Events, Admin CMS, Audit Log & Catalog Architecture Decisions
+
+### 13. Zero Hardcoded Public Catalog Fallbacks & Fast SSR Failover
+
+- **Decision:** Deleted `src/data/events3.ts`, `src/data/schedule.js`, `src/data/schedule.ts`, `src/components/ScheduleSection.jsx`, `src/config/site.ts`, and static `public/sitemap.xml`. All public pages (`HomePage`, `EventsPage`, `EventDetailPage`, `SchedulePage`, `ContactPage`, `RegisterPage`) and authenticated `dashboard` query the database exclusively through GET server functions (`src/lib/events.functions.ts`) backed by `public.events_public`, `public.site_settings_public`, `public.faqs`, and `public.event_departments`.
+- **No Silent Mock Fallback:** If the database is unreachable, `QueryStatePanel` shows a clear error banner with a retry trigger (preserving a semantic `<h1>` heading for accessibility) instead of serving stale dates or fees.
+- **Fast Timeout/Retry Bounds (`src/lib/supabase-public.server.ts`, `src/hooks/usePublicCatalog.ts`):** Bound server PostgREST calls to a `4,000 ms` request timeout with SDK retries disabled (`db: { timeout: 4_000, retry: false }`) and SSR TanStack Query `retry: false` (client interactive retry stays `1`), avoiding multi-retry SSR hangs (`15s+` TTFB) when offline or under upstream outage.
+
+### 14. Single-Flight Server Cache & Edge Cache Headers
+
+- **Decision:** Wrapped public catalog fetches in a bounded in-memory `SingleFlightCache` (`45s` TTL for events, departments, settings, FAQs; `300s` TTL for sitemap slugs in `src/lib/supabase-public.server.ts`), deduplicating concurrent identical requests per isolate.
+- **HTTP Caching:** Server function responses and SSR queries emit `Cache-Control: public, max-age=30, s-maxage=60, stale-while-revalidate=300` (`PUBLIC_CATALOG_CACHE_CONTROL`); `/sitemap.xml` emits `public, max-age=300, s-maxage=300, stale-while-revalidate=600`.
+- **Trade-off:** Admin edits to published events, FAQs, or settings propagate to public viewers within ~45–60 seconds rather than instantaneously. Seat counts returned by `events_public` reflect this cache window visually while actual seat capacity enforcement happens strictly transactionally inside `check_can_join()` at registration time.
+
+### 15. Hybrid Fee Schema (Data Only Today) & Legacy Column Deprecation
+
+- **Decision:** Kept `settings.fee_amount` as the base pass fee and added `events.fee_amount` (`0..50000`) plus `events.fee_mode` (`'per_person' | 'per_team'`) on `public.events`, storing pricing metadata now without altering `payments.functions.ts` or Razorpay checkout yet (Day 5–6).
+- **Pending Owner Decision:** Team fee billing semantics (`fee_mode = 'per_person'` vs `'per_team'` multiplier at group checkout) are tracked openly for confirmation before Day 5–6 cart pricing.
+- **Legacy `team_fee` & `gaming_fee` Deprecation:** Removed `team_fee` and `gaming_fee` UI controls from `SiteSettingsManager` and pricing display from `RegisterPage`, and marked both columns `DEPRECATED on Day 4` in PostgreSQL comments (`0007_settings_and_faqs.sql`) instead of dropping them cleanly yet to preserve backward-compatibility with legacy schema expectations until Day 6 cleanup.
+
+### 16. Immutable Slugs, Soft-Archiving, Dynamic `/sitemap.xml` & Fail-Closed Audit Logs
+
+- **Immutable Slugs & Soft Archive:** `trg_events_before_update` rejects slug edits after creation; `trg_events_before_delete` prevents hard deleting an event referenced by `event_registrations` or `teams`. `EventsManager` archives live/registered events instead and supports duplicating into a new draft slug.
+- **Dynamic Sitemap Route:** Replaced static `public/sitemap.xml` with `src/routes/sitemap[.]xml.ts` querying published slugs live (gracefully returning base public URLs if DB lookup fails), so newly published/archived events stay in sync without redeploying static builds.
+- **Fail-Closed Audit Triggers (`0008_audit_logs.sql`):** `public.log_row_change()` deliberately lets PostgreSQL roll back the triggering DML statement if writing to `public.audit_logs` fails, guaranteeing zero unaudited state changes on `events`, `settings`, `faqs`, `event_departments`, `participants`, and `event_registrations`.
+
+### 17. Seed Staging Rule & Schedule Extraction Notes
+
+- **`draft` Initial Status:** `scripts/seed-events.ts` upserts the 20 legacy events from `scripts/data/events-seed.json` with `status = 'draft'` (stripping `TEMPORARY SAMPLE` fields from `hackathon` and `pseudo-code-war`). **Owner action:** verify rules, coordinator info, and publish in `/admin`.
+- **Unmapped Schedule End Times:** Converting legacy string times mapped all 20 event `starts_at` instants cleanly in `Asia/Kolkata` except `startup-expo`, whose `ends_at` is `NULL` in seed data because the legacy schedule only carried `"10:00 AM onwards"`.

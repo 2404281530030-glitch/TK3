@@ -1,10 +1,13 @@
-import { siteConfig } from "@/config/site";
+import {
+  DEFAULT_ASCII_SITE_NAME,
+  DEFAULT_OG_IMAGE_HEIGHT,
+  DEFAULT_OG_IMAGE_PATH,
+  DEFAULT_OG_IMAGE_WIDTH,
+  SITE_LOCALE,
+} from "@/lib/date-utils";
 
 const DEFAULT_SITE_URL = "https://techkriti-kit.example.com";
 
-/**
- * Resolves and validates the canonical site origin from VITE_SITE_URL.
- */
 export function resolveSiteUrl(override?: string): string {
   const raw =
     override ??
@@ -31,12 +34,25 @@ export function buildCanonicalUrl(pathname: string, baseUrl?: string): string {
   return `${origin}${cleanPath === "/" ? "/" : cleanPath.replace(/\/+$/, "")}`;
 }
 
+export function resolveAbsoluteImageUrl(
+  imagePath: string | null | undefined,
+  origin: string,
+): string {
+  const candidate = imagePath?.trim() || DEFAULT_OG_IMAGE_PATH;
+  if (candidate.startsWith("https://") || candidate.startsWith("http://")) {
+    return candidate;
+  }
+  const normalized = candidate.startsWith("/") ? candidate : `/${candidate}`;
+  return `${origin}${normalized}`;
+}
+
 export interface SeoInput {
   title: string;
   description: string;
   pathname: string;
   type?: "website" | "article";
-  imagePath?: string;
+  imagePath?: string | null | undefined;
+  siteName?: string | undefined;
 }
 
 export function buildSeoHead({
@@ -44,12 +60,12 @@ export function buildSeoHead({
   description,
   pathname,
   type = "website",
-  imagePath = siteConfig.ogImagePath,
+  imagePath = DEFAULT_OG_IMAGE_PATH,
+  siteName = DEFAULT_ASCII_SITE_NAME,
 }: SeoInput) {
   const siteUrl = resolveSiteUrl();
   const canonicalUrl = buildCanonicalUrl(pathname, siteUrl);
-  const resolvedImagePath = imagePath.startsWith("/") ? imagePath : `/${imagePath}`;
-  const ogImageUrl = `${siteUrl}${resolvedImagePath}`;
+  const ogImageUrl = resolveAbsoluteImageUrl(imagePath, siteUrl);
 
   return {
     meta: [
@@ -59,11 +75,11 @@ export function buildSeoHead({
       { property: "og:description", content: description },
       { property: "og:type", content: type },
       { property: "og:url", content: canonicalUrl },
-      { property: "og:site_name", content: siteConfig.asciiName },
-      { property: "og:locale", content: siteConfig.locale },
+      { property: "og:site_name", content: siteName },
+      { property: "og:locale", content: SITE_LOCALE },
       { property: "og:image", content: ogImageUrl },
-      { property: "og:image:width", content: String(siteConfig.ogImageWidth) },
-      { property: "og:image:height", content: String(siteConfig.ogImageHeight) },
+      { property: "og:image:width", content: String(DEFAULT_OG_IMAGE_WIDTH) },
+      { property: "og:image:height", content: String(DEFAULT_OG_IMAGE_HEIGHT) },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: title },
       { name: "twitter:description", content: description },

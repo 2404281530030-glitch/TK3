@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { getGlobalStartContext } from "@tanstack/react-start";
 import { routeTree } from "./routeTree.gen";
@@ -14,12 +14,35 @@ function getServerCspNonce(): string | undefined {
 }
 
 export const getRouter = () => {
-  const queryClient = new QueryClient();
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 45_000,
+      },
+    },
+  });
   const cspNonce = getServerCspNonce();
 
   const router = createRouter({
     routeTree,
     context: { queryClient },
+    dehydrate: () => ({
+      // Dehydrate only settled public catalog queries into the HTML snapshot for zero-flash hydration
+      queryClientState: JSON.parse(
+        JSON.stringify(
+          dehydrate(queryClient, {
+            shouldDehydrateQuery: (q) => q.state.status === "success" && q.queryKey[0] === "public",
+          }),
+        ),
+      ),
+    }),
+    hydrate: (dehydrated) => {
+      const state = (dehydrated as { queryClientState?: Parameters<typeof hydrate>[1] } | undefined)
+        ?.queryClientState;
+      if (state) {
+        hydrate(queryClient, state);
+      }
+    },
     ...(cspNonce ? { ssr: { nonce: cspNonce } } : {}),
     scrollRestoration: true,
     defaultPreloadStaleTime: 0,

@@ -1,48 +1,73 @@
 import { Link } from "@tanstack/react-router";
+import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { Hero3 } from "@/components/Hero3";
 import { EventTile } from "@/components/EventTile";
 import AboutSection from "@/components/AboutSection.jsx";
 import ScheduleTimeline from "@/components/ScheduleTimeline";
 import GallerySection from "@/components/GallerySection.jsx";
+import { FaqSection } from "@/components/FaqSection";
+import { CatalogErrorState, CatalogLoadingGrid } from "@/components/QueryStatePanel";
 import { Reveal3D } from "@/components/motion/Reveal3D";
 import { FlipGroupProvider } from "@/components/motion/FlipCard";
 import { IncompleteProfileBanner } from "@/components/IncompleteProfileBanner";
-import { events3 } from "@/data/events3";
+import { useFaqs, usePublishedEvents, useSiteSettings } from "@/hooks/usePublicCatalog";
 import { Button } from "@/components/ui/button";
 
-const stats = [
-  { n: "15+", l: "Competitions" },
-  { n: "24h", l: "Hackathon" },
-  { n: "6", l: "Departments" },
-  { n: "2", l: "Days" },
-];
-
 function HomePage() {
-  const flagship = events3.filter((e) => e.flagship);
-  const more = events3.filter((e) => !e.flagship).slice(0, 6);
+  const settingsQuery = useSiteSettings();
+  const eventsQuery = usePublishedEvents();
+  const faqsQuery = useFaqs();
+
+  const settings = settingsQuery.data ?? null;
+  const events = eventsQuery.data ?? [];
+  const faqs = faqsQuery.data ?? [];
+
+  const flagship = events.filter((e) => e.flagship);
+  const more = events.filter((e) => !e.flagship).slice(0, 6);
+
+  const configuredStats = settings?.stats ?? [];
+  const computedEventCount = events.length > 0 ? String(events.length) : "0";
+  const displayStats =
+    configuredStats.length > 0
+      ? configuredStats
+      : [
+          { value: computedEventCount, label: "Events" },
+          { value: "6", label: "Departments" },
+        ];
+
+  const isCatalogLoading = eventsQuery.isLoading && events.length === 0;
+  const isCatalogError = eventsQuery.isError && events.length === 0;
+  const maxEvents = settings?.maxEvents ?? 4;
+
+  const retryAll = () => {
+    void settingsQuery.refetch();
+    void eventsQuery.refetch();
+    void faqsQuery.refetch();
+  };
 
   return (
     <div>
-      <Hero3 />
+      <Hero3 settings={settings} events={events} />
+      <AnnouncementBanner text={settings?.announcement} />
       <IncompleteProfileBanner />
 
       <section
         aria-label="Festival highlights"
         className="relative z-10 mx-auto mt-6 grid max-w-5xl grid-cols-2 gap-3 px-5 md:grid-cols-4"
       >
-        {stats.map((s, idx) => (
-          <Reveal3D key={s.l} preset="rise" index={idx}>
+        {displayStats.map((s, idx) => (
+          <Reveal3D key={`${s.label}-${idx}`} preset="rise" index={idx}>
             <div className="glass rounded-2xl border border-primary/20 p-5 text-center">
-              <div className="font-display text-gradient text-3xl font-black">{s.n}</div>
+              <div className="font-display text-gradient text-3xl font-black">{s.value}</div>
               <div className="mt-1 text-xs uppercase tracking-widest text-muted-foreground">
-                {s.l}
+                {s.label}
               </div>
             </div>
           </Reveal3D>
         ))}
       </section>
 
-      <AboutSection />
+      <AboutSection settings={settings} />
 
       <section aria-labelledby="events-section-heading" className="mx-auto max-w-7xl px-5 py-16">
         <Reveal3D preset="rise">
@@ -55,39 +80,78 @@ function HomePage() {
           </h2>
         </Reveal3D>
 
-        <FlipGroupProvider>
-          <div className="mt-10 grid gap-6 md:grid-cols-3">
-            {flagship.map((e, idx) => (
-              <Reveal3D key={e.slug} preset="foldDown" index={idx} className="h-full">
-                <EventTile event={e} />
-              </Reveal3D>
-            ))}
+        {isCatalogLoading ? (
+          <div className="mt-10">
+            <CatalogLoadingGrid cards={6} />
           </div>
-        </FlipGroupProvider>
-
-        <Reveal3D preset="rise">
-          <h3 className="font-display mt-16 text-center text-2xl font-bold">More challenges</h3>
-        </Reveal3D>
-
-        <FlipGroupProvider>
-          <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {more.map((e, idx) => (
-              <Reveal3D key={e.slug} preset="foldDown" index={idx} className="h-full">
-                <EventTile event={e} />
-              </Reveal3D>
-            ))}
+        ) : isCatalogError ? (
+          <div className="mt-10">
+            <CatalogErrorState
+              title="Could not load published events"
+              onRetry={retryAll}
+              retrying={eventsQuery.isFetching || settingsQuery.isFetching}
+            />
           </div>
-        </FlipGroupProvider>
+        ) : events.length === 0 ? (
+          <div className="glass mx-auto mt-10 max-w-xl rounded-2xl border border-border p-8 text-center">
+            <p className="text-sm text-muted-foreground">
+              Events are being finalized by the committee. Check back soon.
+            </p>
+          </div>
+        ) : (
+          <>
+            {flagship.length > 0 && (
+              <FlipGroupProvider>
+                <div className="mt-10 grid gap-6 md:grid-cols-3">
+                  {flagship.map((e, idx) => (
+                    <Reveal3D key={e.slug} preset="foldDown" index={idx} className="h-full">
+                      <EventTile event={e} />
+                    </Reveal3D>
+                  ))}
+                </div>
+              </FlipGroupProvider>
+            )}
 
-        <div className="mt-10 text-center">
-          <Button asChild variant="neon" size="lg" className="min-h-12">
-            <Link to="/events">View all events</Link>
-          </Button>
-        </div>
+            {more.length > 0 && (
+              <>
+                <Reveal3D preset="rise">
+                  <h3 className="font-display mt-16 text-center text-2xl font-bold">
+                    More challenges
+                  </h3>
+                </Reveal3D>
+
+                <FlipGroupProvider>
+                  <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                    {more.map((e, idx) => (
+                      <Reveal3D key={e.slug} preset="foldDown" index={idx} className="h-full">
+                        <EventTile event={e} />
+                      </Reveal3D>
+                    ))}
+                  </div>
+                </FlipGroupProvider>
+              </>
+            )}
+
+            <div className="mt-10 text-center">
+              <Button asChild variant="neon" size="lg" className="min-h-12">
+                <Link to="/events">View all events</Link>
+              </Button>
+            </div>
+          </>
+        )}
       </section>
 
-      <ScheduleTimeline />
+      <ScheduleTimeline
+        events={events}
+        settings={settings}
+        loading={isCatalogLoading}
+        error={isCatalogError}
+        onRetry={retryAll}
+      />
+
       <GallerySection />
+
+      <FaqSection faqs={faqs} />
 
       <section
         aria-label="Registration pass call to action"
@@ -98,11 +162,11 @@ function HomePage() {
             <div aria-hidden="true" className="grid-lines absolute inset-0 opacity-45" />
             <div className="relative">
               <h2 className="font-display text-3xl font-bold md:text-4xl">
-                One pass. Four events.
+                One pass. Up to {maxEvents} events.
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-foreground/85">
-                Pay the registration fee once, get your participant ID, and pick up to four events —
-                build your team right from your dashboard.
+                Pay the registration fee once, get your participant ID, and pick up to {maxEvents}{" "}
+                events — build your team right from your dashboard.
               </p>
               <Button asChild variant="hero" size="lg" className="mt-6 min-h-12 px-8">
                 <Link to="/register">Get your pass</Link>

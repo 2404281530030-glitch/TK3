@@ -1,35 +1,44 @@
 import { memo } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, CalendarClock, Mail, Phone, RotateCcw, Users, User } from "lucide-react";
-import type { TKEvent } from "@/data/events3";
 import { ResponsiveImage } from "@/components/ResponsiveImage";
 import { FlipCard, type FlipCardFaceControls } from "@/components/motion/FlipCard";
 import { TiltCard } from "@/components/motion/Reveal3D";
 import { useProfileCompletedGate } from "@/hooks/useProfileCompletedGate";
 import { Button } from "@/components/ui/button";
 import { uiMessages } from "@/config/messages";
-import { formatKolkataDateTime, isDeadlinePassed } from "@/lib/date-utils";
+import { deadlineState, formatEventDate, seatsState } from "@/lib/date-utils";
 import { safeMailtoHref, safeTelHref } from "@/lib/media";
+import type { PublicEvent } from "@/lib/types/events";
 
-function EventTileBack({ event, controls }: { event: TKEvent; controls: FlipCardFaceControls }) {
+function EventTileBack({
+  event,
+  controls,
+}: {
+  event: PublicEvent;
+  controls: FlipCardFaceControls;
+}) {
   const { signedIn, profileCompleted } = useProfileCompletedGate();
-  const soldOut = event.seatsLeft === 0;
-  const deadlinePassed = isDeadlinePassed(event.registrationDeadline);
-  const closedReason = soldOut
+  const seatMeta = seatsState(event.seatsLeft, event.seatsTotal);
+  const deadlineMeta = deadlineState(event.registrationDeadline);
+  const closedReason = seatMeta.full
     ? "Registration closed — seats full"
-    : deadlinePassed
+    : deadlineMeta.closed
       ? "Registration closed — deadline passed"
       : null;
 
-  const rules = event.rules?.slice(0, 4) ?? [];
-  const coordinator = event.coordinator;
+  const rules = event.rules.slice(0, 4);
+  const hasCoordinator = Boolean(
+    event.coordinatorName || event.coordinatorPhone || event.coordinatorEmail,
+  );
+  const dateMeta = formatEventDate(event.startsAt, event.endsAt);
 
   return (
     <article className="glass flex h-full flex-col rounded-2xl border border-primary/40 p-5 glow-sky">
       <div className="flex items-start justify-between gap-2 border-b border-border/70 pb-3">
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-widest text-primary">
-            {event.dept} · Day {event.day}
+            {event.department}
           </p>
           <h3 className="font-display mt-0.5 line-clamp-2 text-base font-bold leading-snug">
             {event.title}
@@ -65,46 +74,59 @@ function EventTileBack({ event, controls }: { event: TKEvent; controls: FlipCard
           <p className="text-muted-foreground leading-relaxed">{event.brief}</p>
         )}
 
-        {coordinator && (
+        {hasCoordinator && (
           <div className="space-y-1 rounded-xl border border-border/70 bg-secondary/40 p-2.5">
-            <p className="font-semibold text-foreground">Coordinator: {coordinator.name}</p>
+            {event.coordinatorName && (
+              <p className="font-semibold text-foreground">Coordinator: {event.coordinatorName}</p>
+            )}
             <div className="flex flex-wrap gap-3 text-muted-foreground">
-              {coordinator.phone && (
+              {event.coordinatorPhone && (
                 <a
-                  href={safeTelHref(coordinator.phone)}
+                  href={safeTelHref(event.coordinatorPhone)}
                   className="inline-flex items-center gap-1 text-primary hover:underline"
                 >
                   <Phone className="h-3.5 w-3.5" />
-                  {coordinator.phone}
+                  {event.coordinatorPhone}
                 </a>
               )}
-              {coordinator.email && (
+              {event.coordinatorEmail && (
                 <a
-                  href={safeMailtoHref(coordinator.email)}
+                  href={safeMailtoHref(event.coordinatorEmail)}
                   className="inline-flex items-center gap-1 text-primary hover:underline"
                 >
                   <Mail className="h-3.5 w-3.5" />
-                  {coordinator.email}
+                  {event.coordinatorEmail}
                 </a>
               )}
             </div>
           </div>
         )}
 
-        {(event.registrationDeadline || typeof event.seatsLeft === "number") && (
+        {(deadlineMeta.label || seatMeta.label || event.feeAmount > 0) && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
-            {event.registrationDeadline && (
+            {deadlineMeta.label && (
               <span className="inline-flex items-center gap-1">
                 <CalendarClock className="h-3.5 w-3.5 text-primary" />
-                Deadline: {formatKolkataDateTime(event.registrationDeadline)}
+                Deadline: {deadlineMeta.label}
               </span>
             )}
-            {typeof event.seatsLeft === "number" && (
+            {seatMeta.label && (
               <span className="rounded-full border border-border px-2 py-0.5 font-medium text-foreground">
-                {event.seatsLeft > 0 ? `${event.seatsLeft} seats left` : "0 seats left"}
+                {seatMeta.label}
+              </span>
+            )}
+            {event.feeAmount > 0 && (
+              <span className="rounded-full border border-primary/35 px-2 py-0.5 font-medium text-primary">
+                +₹{event.feeAmount} {event.feeMode === "per_team" ? "/ team" : "/ person"}
               </span>
             )}
           </div>
+        )}
+
+        {!deadlineMeta.label && (
+          <p className="text-[11px] text-muted-foreground">
+            Schedule: {dateMeta.dayLabel} · {dateMeta.timeLabel}
+          </p>
         )}
       </div>
 
@@ -124,7 +146,6 @@ function EventTileBack({ event, controls }: { event: TKEvent; controls: FlipCard
             </Link>
           </Button>
         ) : (
-          /* TODO(Day 4-5): direct to /auth?returnTo=/register?event=<slug> when signed out */
           <Button asChild variant="hero" className="min-h-11 w-full rounded-xl">
             <Link to={signedIn ? "/dashboard" : "/register"}>
               Register <ArrowRight className="h-4 w-4" />
@@ -136,7 +157,9 @@ function EventTileBack({ event, controls }: { event: TKEvent; controls: FlipCard
   );
 }
 
-export const EventTile = memo(function EventTile({ event }: { event: TKEvent }) {
+export const EventTile = memo(function EventTile({ event }: { event: PublicEvent }) {
+  const dateMeta = formatEventDate(event.startsAt, event.endsAt);
+
   return (
     <FlipCard
       id={event.slug}
@@ -148,6 +171,7 @@ export const EventTile = memo(function EventTile({ event }: { event: TKEvent }) 
             <div className="relative h-44 overflow-hidden bg-secondary/40">
               <ResponsiveImage
                 mediaKey={event.mediaKey}
+                src={event.imageUrl}
                 alt={event.title}
                 sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                 className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
@@ -162,26 +186,25 @@ export const EventTile = memo(function EventTile({ event }: { event: TKEvent }) 
 
             <div className="flex flex-1 flex-col p-5">
               <p className="text-[11px] font-semibold uppercase tracking-widest text-primary">
-                {event.dept}
+                {event.department}
               </p>
               <h3 className="font-display mt-1 line-clamp-2 text-lg font-bold">{event.title}</h3>
               <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{event.brief}</p>
 
-              <div className="mt-4 flex items-center gap-3 text-xs text-muted-foreground">
+              <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <span className="flex items-center gap-1">
-                  {event.team ? (
+                  {event.isTeam ? (
                     <Users className="h-3.5 w-3.5" />
                   ) : (
                     <User className="h-3.5 w-3.5" />
                   )}
-                  {event.team
-                    ? event.minTeam
+                  {event.isTeam
+                    ? event.minTeam > 1 && event.minTeam < event.maxTeam
                       ? `Team ${event.minTeam}–${event.maxTeam}`
                       : `Team up to ${event.maxTeam}`
                     : "Solo"}
                 </span>
-                <span>· Day {event.day}</span>
-                <span>· {event.time}</span>
+                <span>· {dateMeta.dayLabel}</span>
               </div>
 
               <div className="mt-auto flex items-center gap-2 pt-4">

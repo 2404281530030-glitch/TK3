@@ -41,6 +41,7 @@ export default tseslint.config(
     files: [
       "src/routes/admin.tsx",
       "src/components/AdminLogin.tsx",
+      "src/components/admin/**/*.{ts,tsx}",
       "src/routes/_authenticated/**/*.{ts,tsx}",
     ],
     rules: {
