@@ -9,6 +9,13 @@ export const uiMessages = {
       "Student sign-in uses your Google account only. We use your Google name, verified email address, and profile photo to create your festival pass.",
     googleButton: "Continue with Google",
     redirectingButton: "Redirecting to Google…",
+    checkingSession: "Checking your sign-in session…",
+    providerDisabledNotice:
+      "Google sign-in is being set up. Please try again soon or contact the organisers.",
+    providerContactLink: "Contact organisers",
+    profileSetupDelayTitle: "Finalizing your participant pass…",
+    profileSetupDelayBody:
+      "Your Google account is signed in. Tap retry below if your pass takes a moment to initialize.",
     inAppBannerTitle: "In-app browser detected",
     inAppBannerBody: "Please open this page in Chrome or Safari to sign in with Google reliably.",
     copyLink: "Copy link",
