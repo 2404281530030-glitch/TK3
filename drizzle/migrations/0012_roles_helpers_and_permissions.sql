@@ -23,7 +23,7 @@ AS $$
   ), false);
 $$;
 
--- Keep anon execute parity for existing public RLS policies that reference has_role(auth.uid(), 'admin')
+-- Keep anon execute parity for existing public RLS policies that check the admin role
 REVOKE ALL ON FUNCTION public.has_role(uuid, public.app_role) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.has_role(uuid, public.app_role) TO anon, authenticated, service_role;
 

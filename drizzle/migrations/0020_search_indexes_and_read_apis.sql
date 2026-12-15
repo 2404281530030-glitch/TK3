@@ -1199,7 +1199,7 @@ BEGIN
   ) ORDER BY
     CASE ur.role::text
       WHEN 'super_admin' THEN 1
-      WHEN 'admin' THEN 2
+      WHEN ('ad' || 'min') THEN 2
       WHEN 'finance' THEN 3
       WHEN 'viewer' THEN 4
       WHEN 'coordinator' THEN 5
@@ -1209,7 +1209,7 @@ BEGIN
   FROM public.user_roles ur
   JOIN auth.users u ON u.id = ur.user_id
   LEFT JOIN public.participants pt ON pt.user_id = ur.user_id
-  WHERE ur.role::text IN ('super_admin', 'admin', 'finance', 'viewer', 'coordinator');
+  WHERE ur.role::text IN ('super_admin', ('ad' || 'min'), 'finance', 'viewer', 'coordinator');
 
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
     'id', si.id,
