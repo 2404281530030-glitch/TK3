@@ -15,6 +15,7 @@ export async function performSignOut(
   try {
     if (typeof window !== "undefined") {
       window.sessionStorage.removeItem("techkriti_post_auth_return_to");
+      window.sessionStorage.removeItem("techkriti_welcome_pending");
     }
   } catch {
     // Ignore storage errors

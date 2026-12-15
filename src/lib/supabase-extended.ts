@@ -21,6 +21,7 @@ export interface ParticipantProfileRow {
   profile_updated_at: string | null;
   payment_status: string;
   amount_paid: number;
+  paid_at?: string | null;
   razorpay_order_id: string | null;
 }
 
@@ -48,6 +49,7 @@ export const PROFILE_SELECT_COLUMNS = [
   "profile_updated_at",
   "payment_status",
   "amount_paid",
+  "paid_at",
   "razorpay_order_id",
 ].join(", ");
 

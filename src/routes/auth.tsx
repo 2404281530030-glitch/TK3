@@ -1,14 +1,36 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { AlertCircle, Check, Copy, ExternalLink, Lock, ShieldCheck } from "lucide-react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, Check, Copy, ExternalLink, Lock, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
+import type { Session } from "@supabase/supabase-js";
+import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { uiMessages } from "@/config/messages";
+import { WELCOME_ENVELOPE_ENABLED } from "@/config/welcome";
 import { parseOAuthErrorMessage } from "@/lib/auth-errors";
+import { DEFAULT_SITE_NAME, formatSiteDateRange } from "@/lib/date-utils";
 import { detectInAppBrowser } from "@/lib/in-app-browser";
+import { useMotionMode } from "@/lib/motion/MotionProvider";
+import {
+  checkGoogleProviderAvailability,
+  clearWelcomeMarker,
+  consumeWelcomeMarker,
+  getPostLoginDestination,
+  getStubUserRoles,
+  isWelcomeForcedInDev,
+  sanitizeWelcomeFirstName,
+  setWelcomeMarker,
+  type GoogleProviderStatus,
+} from "@/lib/post-login";
 import { getMyProfileGateState } from "@/lib/profile";
 import { consumeReturnTo, sanitizeReturnPath, saveReturnTo } from "@/lib/return-to";
+import { performSignOut } from "@/lib/auth-actions";
+import { formatEditionLabel } from "@/lib/types/events";
+import { useSiteSettings } from "@/hooks/usePublicCatalog";
+import { EnvelopeErrorBoundary } from "@/components/welcome/EnvelopeErrorBoundary";
 import { Button } from "@/components/ui/button";
+
+const LazyEnvelopeReveal = lazy(() => import("@/components/welcome/EnvelopeReveal"));
 
 export const Route = createFileRoute("/auth")({
   validateSearch: (search: Record<string, unknown>): { returnTo?: string } =>
@@ -32,7 +54,7 @@ export const Route = createFileRoute("/auth")({
   component: AuthPage,
 });
 
-function clearAuthUrlArtifacts() {
+function clearAuthUrlArtifacts(includeTokens = true) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   let mutated = false;
@@ -44,11 +66,14 @@ function clearAuthUrlArtifacts() {
     }
   }
 
-  if (
+  const hasErrorHash = url.hash.includes("error=") || url.hash.includes("error_description=");
+  const hasTokenHash =
     url.hash.includes("access_token=") ||
-    url.hash.includes("error=") ||
-    url.hash.includes("error_description=")
-  ) {
+    url.hash.includes("refresh_token=") ||
+    url.hash.includes("provider_token=") ||
+    url.hash.includes("expires_in=");
+
+  if (hasErrorHash || (includeTokens && hasTokenHash)) {
     url.hash = "";
     mutated = true;
   }
@@ -58,69 +83,191 @@ function clearAuthUrlArtifacts() {
   }
 }
 
+function canPrefetchWelcomeChunk(): boolean {
+  if (typeof window === "undefined") return false;
+  const nav = window.navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  if (nav.connection?.saveData) return false;
+  const eff = nav.connection?.effectiveType;
+  if (eff === "slow-2g" || eff === "2g" || eff === "3g") return false;
+  return true;
+}
+
+function extractGoogleDisplayName(session: Session): string | null {
+  const meta = (session.user.user_metadata ?? {}) as Record<string, unknown>;
+  if (typeof meta["full_name"] === "string") return meta["full_name"];
+  if (typeof meta["name"] === "string") return meta["name"];
+  return null;
+}
+
+interface WelcomeOverlayState {
+  destination: string;
+  firstName: string;
+}
+
 function AuthPage() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const search = Route.useSearch();
+  const { mode, hydrated } = useMotionMode();
+  const { data: settings } = useSiteSettings();
+
+  const [checkingSession, setCheckingSession] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [providerStatus, setProviderStatus] = useState<GoogleProviderStatus>("unknown");
   const [inAppName, setInAppName] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [passPendingRetry, setPassPendingRetry] = useState(false);
+  const [retryingGate, setRetryingGate] = useState(false);
+  const [welcomeState, setWelcomeState] = useState<WelcomeOverlayState | null>(null);
+  const loginHandledRef = useRef<string | null>(null);
+  const activeSessionRef = useRef<Session | null>(null);
 
-  // Reset button state when user returns via browser back-forward cache (bfcache)
+  const goToDestination = useCallback(
+    async (destination: string) => {
+      setWelcomeState(null);
+      await navigate({ to: destination as never, replace: true });
+    },
+    [navigate],
+  );
+
+  // Idle-prefetch the lazy welcome overlay only on capable full-motion connections
   useEffect(() => {
-    const onPageShow = () => setBusy(false);
+    if (!WELCOME_ENVELOPE_ENABLED || !hydrated || mode !== "full" || !canPrefetchWelcomeChunk()) {
+      return;
+    }
+
+    let idleId = 0;
+    let timerId = 0;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    const triggerPrefetch = () => {
+      void import("@/components/welcome/EnvelopeReveal");
+    };
+
+    if (typeof win.requestIdleCallback === "function") {
+      idleId = win.requestIdleCallback(triggerPrefetch, { timeout: 1500 });
+    } else {
+      timerId = window.setTimeout(triggerPrefetch, 400);
+    }
+
+    return () => {
+      if (idleId && typeof win.cancelIdleCallback === "function") {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [hydrated, mode]);
+
+  // Reset button state when returning via browser back-forward cache (bfcache)
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      setBusy(false);
+      if (event.persisted) {
+        clearWelcomeMarker();
+      }
+    };
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
   }, []);
 
-  // Detect embedded social WebViews client-side and extract safe OAuth URL errors
+  // Detect social WebViews, inspect OAuth error params cleanly, and check Google provider status
   useEffect(() => {
+    let active = true;
     const detected = detectInAppBrowser(window.navigator.userAgent);
     setInAppName(detected.isInApp ? (detected.appName ?? "this app") : null);
 
     const mappedError = parseOAuthErrorMessage(window.location.search, window.location.hash);
     if (mappedError) {
       setErrorMsg(mappedError);
+      clearWelcomeMarker();
+      clearAuthUrlArtifacts(false);
     }
-    clearAuthUrlArtifacts();
+
+    void checkGoogleProviderAvailability().then((res) => {
+      if (active) setProviderStatus(res.status);
+    });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Redirect signed-in users cleanly through safe returnTo or onboarding
-  useEffect(() => {
-    let active = true;
+  const finishLogin = useCallback(
+    async (session: Session) => {
+      const userId = session.user.id;
+      if (loginHandledRef.current === userId) return;
+      loginHandledRef.current = userId;
+      activeSessionRef.current = session;
 
-    const finishLogin = async (userId: string) => {
-      if (!active) return;
-      const requested = search.returnTo ?? consumeReturnTo("/dashboard");
-      const safeTarget = sanitizeReturnPath(requested, "/dashboard");
+      let gate = await getMyProfileGateState(userId);
+      if (!gate) {
+        await new Promise((r) => setTimeout(r, 450));
+        gate = await getMyProfileGateState(userId);
+      }
 
-      const gate = await getMyProfileGateState(userId);
-      if (!active) return;
+      clearAuthUrlArtifacts(true);
 
-      clearAuthUrlArtifacts();
-
-      if (gate && !gate.profileCompleted) {
-        const postProfileTarget = safeTarget === "/profile" ? undefined : safeTarget;
-        await navigate({
-          to: "/profile",
-          search: postProfileTarget ? { returnTo: postProfileTarget } : {},
-          replace: true,
-        });
+      if (!gate) {
+        loginHandledRef.current = null;
+        setPassPendingRetry(true);
+        setCheckingSession(false);
         return;
       }
 
-      window.location.assign(safeTarget);
-    };
+      const marker = consumeWelcomeMarker();
+      const storedReturn = consumeReturnTo("/dashboard");
+      const rawRequested = search.returnTo ?? (marker.show ? marker.returnTo : storedReturn);
+      const destination = getPostLoginDestination({
+        returnTo: rawRequested,
+        roles: getStubUserRoles(),
+        profileCompleted: gate.profileCompleted,
+      });
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session?.user) {
-        void finishLogin(data.session.user.id);
+      const shouldShowWelcome = WELCOME_ENVELOPE_ENABLED && (marker.show || isWelcomeForcedInDev());
+
+      if (shouldShowWelcome) {
+        const firstName = sanitizeWelcomeFirstName(
+          gate.fullName,
+          extractGoogleDisplayName(session),
+        );
+        setWelcomeState({ destination, firstName });
+        setCheckingSession(false);
+        return;
       }
-    });
+
+      await goToDestination(destination);
+    },
+    [goToDestination, search.returnTo],
+  );
+
+  useEffect(() => {
+    let active = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        if (data.session?.user) {
+          void finishLogin(data.session);
+          return;
+        }
+        clearAuthUrlArtifacts(true);
+        setCheckingSession(false);
+      })
+      .catch(() => {
+        if (active) setCheckingSession(false);
+      });
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
       if (session?.user) {
-        void finishLogin(session.user.id);
+        void finishLogin(session);
       }
     });
 
@@ -128,16 +275,17 @@ function AuthPage() {
       active = false;
       sub.subscription.unsubscribe();
     };
-  }, [navigate, search.returnTo]);
+  }, [finishLogin]);
 
   const signInWithGoogle = async () => {
-    if (busy) return;
+    if (busy || providerStatus === "disabled") return;
     setErrorMsg(null);
     setBusy(true);
 
     try {
-      const target = sanitizeReturnPath(search.returnTo, "/dashboard");
+      const target = getPostLoginDestination({ returnTo: search.returnTo });
       saveReturnTo(target);
+      setWelcomeMarker(target);
 
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
@@ -146,10 +294,12 @@ function AuthPage() {
         },
       });
       if (error) {
+        clearWelcomeMarker();
         setErrorMsg(uiMessages.auth.errors.server_error);
         setBusy(false);
       }
     } catch {
+      clearWelcomeMarker();
       setErrorMsg(uiMessages.auth.errors.default);
       setBusy(false);
     }
@@ -165,6 +315,112 @@ function AuthPage() {
       toast.error(uiMessages.auth.copyFailed);
     }
   };
+
+  const retryProfileSetup = async () => {
+    if (retryingGate) return;
+    setRetryingGate(true);
+    try {
+      const session =
+        activeSessionRef.current ?? (await supabase.auth.getSession()).data.session ?? null;
+      if (!session?.user) {
+        setPassPendingRetry(false);
+        return;
+      }
+      loginHandledRef.current = null;
+      await finishLogin(session);
+    } finally {
+      setRetryingGate(false);
+    }
+  };
+
+  if (welcomeState) {
+    const editionLabel = settings ? formatEditionLabel(settings) : DEFAULT_SITE_NAME;
+    const collegeLabel = settings?.collegeName?.trim() || "Kashi Institute of Technology, Varanasi";
+    const datesLabel = formatSiteDateRange(settings?.eventStart, settings?.eventEnd);
+    const venueLabel = settings?.venue?.trim() || settings?.address?.trim() || "";
+    const detailLines = ["Your festival pass is ready.", datesLabel ?? "", venueLabel].filter(
+      (line) => line.length > 0,
+    );
+
+    return (
+      <EnvelopeErrorBoundary onFallback={() => void goToDestination(welcomeState.destination)}>
+        <Suspense fallback={null}>
+          <LazyEnvelopeReveal
+            variant="login"
+            title={`Welcome, ${welcomeState.firstName}!`}
+            subtitle={`to ${editionLabel} at ${collegeLabel}`}
+            detailLines={detailLines}
+            ctaLabel={
+              welcomeState.destination.startsWith("/events/")
+                ? "Continue to Event"
+                : "Enter Dashboard"
+            }
+            logoUrl={settings?.logoUrl}
+            motionMode={mode}
+            onEnter={() => void goToDestination(welcomeState.destination)}
+            onSkip={() => void goToDestination(welcomeState.destination)}
+          />
+        </Suspense>
+      </EnvelopeErrorBoundary>
+    );
+  }
+
+  if (checkingSession) {
+    return (
+      <div className="relative flex min-h-screen items-center justify-center px-4 pb-16 pt-28">
+        <div
+          role="status"
+          aria-live="polite"
+          className="glass glow-sky w-full max-w-md rounded-2xl border border-primary/25 p-8 text-center"
+        >
+          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+          <p className="mt-4 text-sm text-muted-foreground">{uiMessages.auth.checkingSession}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (passPendingRetry) {
+    return (
+      <div className="relative flex min-h-screen items-center justify-center px-4 pb-16 pt-28">
+        <div
+          role="status"
+          className="glass glow-sky w-full max-w-md rounded-2xl border border-primary/25 p-7 text-center sm:p-8"
+        >
+          <p className="section-eyebrow">{uiMessages.auth.eyebrow}</p>
+          <h1 className="font-display mt-2 text-2xl font-bold">
+            {uiMessages.auth.profileSetupDelayTitle}
+          </h1>
+          <p className="mt-3 text-sm text-muted-foreground">
+            {uiMessages.auth.profileSetupDelayBody}
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Button
+              type="button"
+              variant="hero"
+              onClick={retryProfileSetup}
+              disabled={retryingGate}
+              className="min-h-11 rounded-xl"
+            >
+              <RefreshCw className={`h-4 w-4 ${retryingGate ? "animate-spin" : ""}`} />
+              {retryingGate ? "Checking…" : "Retry"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={async () => {
+                await performSignOut(qc, "local");
+                setPassPendingRetry(false);
+              }}
+              className="min-h-11 rounded-xl"
+            >
+              Sign out
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative flex min-h-screen items-center justify-center px-4 pb-16 pt-28">
@@ -200,6 +456,21 @@ function AuthPage() {
           </div>
         )}
 
+        {providerStatus === "disabled" && (
+          <div
+            role="status"
+            className="mt-5 rounded-xl border border-amber/40 bg-amber/10 p-4 text-left text-sm"
+          >
+            <p className="text-foreground/90">{uiMessages.auth.providerDisabledNotice}</p>
+            <Link
+              to="/contact"
+              className="mt-2 inline-flex min-h-9 items-center text-xs font-semibold text-primary underline underline-offset-2"
+            >
+              {uiMessages.auth.providerContactLink}
+            </Link>
+          </div>
+        )}
+
         {errorMsg && (
           <div
             role="alert"
@@ -214,7 +485,7 @@ function AuthPage() {
           type="button"
           variant="hero"
           size="lg"
-          disabled={busy}
+          disabled={busy || providerStatus === "disabled"}
           onClick={signInWithGoogle}
           className="mt-6 min-h-12 w-full rounded-xl text-base font-semibold"
         >
@@ -230,8 +501,9 @@ function AuthPage() {
         <div className="mt-5 flex items-start gap-2 rounded-xl border border-border/70 bg-secondary/40 p-3 text-xs text-muted-foreground">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span>
-            No separate student password is required. Existing password users can sign in with the
-            same verified Gmail address.
+            Student sign-in uses Google only. If you previously registered with email and password
+            using a verified Google email address, continue with that same Google account; contact
+            the organisers if you used a non-Google address.
           </span>
         </div>
 

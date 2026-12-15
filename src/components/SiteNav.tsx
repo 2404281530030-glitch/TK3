@@ -1,11 +1,13 @@
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type MouseEvent } from "react";
-import { ChevronDown, LogOut, Menu, ShieldAlert, UserCog, X } from "lucide-react";
+import { ChevronDown, LayoutDashboard, LogOut, Menu, ShieldAlert, UserCog, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { useSiteSettings } from "@/hooks/usePublicCatalog";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -42,12 +44,33 @@ export function SiteNav() {
   const [open, setOpen] = useState(false);
   const [confirmGlobalOpen, setConfirmGlobalOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { data: settings } = useSiteSettings();
   const navigate = useNavigate();
   const router = useRouter();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const qc = useQueryClient();
+
+  const meta = (user?.user_metadata ?? {}) as Record<string, unknown>;
+  const rawName =
+    typeof meta["full_name"] === "string"
+      ? meta["full_name"]
+      : typeof meta["name"] === "string"
+        ? meta["name"]
+        : "";
+  const userInitials = (() => {
+    const clean = rawName.trim();
+    if (clean) {
+      const letters = clean
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((part) => Array.from(part)[0] ?? "")
+        .join("");
+      if (letters) return letters.toUpperCase();
+    }
+    const emailFirst = Array.from((user?.email ?? "").trim())[0];
+    return emailFirst ? emailFirst.toUpperCase() : "TK";
+  })();
 
   const handleHomeClick = (e: MouseEvent<HTMLAnchorElement>) => {
     setOpen(false);
@@ -137,53 +160,77 @@ export function SiteNav() {
               </Link>
             ))}
 
-            <Button asChild variant="hero" size="sm" className="min-h-10 rounded-full px-5">
-              <Link to={user ? "/dashboard" : "/register"}>
-                {user ? "My Dashboard" : "Register"}
-              </Link>
-            </Button>
-
-            {user && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
+            <div className="flex min-w-[168px] items-center justify-end gap-2.5">
+              {authLoading ? (
+                <Skeleton className="h-10 w-[160px] rounded-full" aria-hidden="true" />
+              ) : user ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={signingOut}
+                      aria-label="Account menu"
+                      className="min-h-10 gap-2 rounded-full pl-1.5 pr-3"
+                    >
+                      <Avatar className="h-7 w-7 border border-primary/40">
+                        <AvatarFallback className="bg-primary/15 font-display text-[11px] font-bold text-primary">
+                          {userInitials}
+                        </AvatarFallback>
+                      </Avatar>
+                      <span className="max-w-[92px] truncate text-xs font-medium">
+                        {rawName.trim().split(/\s+/)[0] || "Account"}
+                      </span>
+                      <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuItem asChild>
+                      <Link to="/dashboard" className="cursor-pointer">
+                        <LayoutDashboard className="mr-2 h-4 w-4" />
+                        Dashboard
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem asChild>
+                      <Link to="/profile" className="cursor-pointer">
+                        <UserCog className="mr-2 h-4 w-4" />
+                        Profile
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onSelect={() => handleSignOut("local")}
+                      className="cursor-pointer"
+                    >
+                      <LogOut className="mr-2 h-4 w-4" />
+                      {uiMessages.nav.logout}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => setConfirmGlobalOpen(true)}
+                      className="cursor-pointer text-destructive focus:text-destructive"
+                    >
+                      <ShieldAlert className="mr-2 h-4 w-4" />
+                      {uiMessages.nav.logoutAllAction}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <>
                   <Button
-                    type="button"
+                    asChild
                     variant="outline"
                     size="sm"
-                    disabled={signingOut}
-                    aria-label="Account menu"
-                    className="min-h-10 gap-1.5 rounded-full"
+                    className="min-h-10 rounded-full px-4"
                   >
-                    <UserCog className="h-4 w-4 text-primary" />
-                    <span>Account</span>
-                    <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                    <Link to="/auth">Login</Link>
                   </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuItem asChild>
-                    <Link to="/profile" className="cursor-pointer">
-                      <UserCog className="mr-2 h-4 w-4" />
-                      My profile
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onSelect={() => handleSignOut("local")}
-                    className="cursor-pointer"
-                  >
-                    <LogOut className="mr-2 h-4 w-4" />
-                    {uiMessages.nav.logout}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => setConfirmGlobalOpen(true)}
-                    className="cursor-pointer text-destructive focus:text-destructive"
-                  >
-                    <ShieldAlert className="mr-2 h-4 w-4" />
-                    {uiMessages.nav.logoutAllAction}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
+                  <Button asChild variant="hero" size="sm" className="min-h-10 rounded-full px-5">
+                    <Link to="/register">Register</Link>
+                  </Button>
+                </>
+              )}
+            </div>
           </div>
 
           <button
@@ -215,16 +262,16 @@ export function SiteNav() {
                 {l.label}
               </Link>
             ))}
-            <Button asChild variant="hero" className="mt-3 h-12 rounded-full">
-              <Link to={user ? "/dashboard" : "/register"} onClick={() => setOpen(false)}>
-                {user ? "My Dashboard" : "Register now"}
-              </Link>
-            </Button>
-            {user && (
+            {user ? (
               <>
+                <Button asChild variant="hero" className="mt-3 h-12 rounded-full">
+                  <Link to="/dashboard" onClick={() => setOpen(false)}>
+                    <LayoutDashboard className="h-4 w-4" /> Dashboard
+                  </Link>
+                </Button>
                 <Button asChild variant="outline" className="mt-2 h-12 rounded-full">
                   <Link to="/profile" onClick={() => setOpen(false)}>
-                    <UserCog className="h-4 w-4" /> My profile
+                    <UserCog className="h-4 w-4" /> Profile
                   </Link>
                 </Button>
                 <Button
@@ -244,6 +291,19 @@ export function SiteNav() {
                   onClick={() => setConfirmGlobalOpen(true)}
                 >
                   <ShieldAlert className="h-4 w-4" /> {uiMessages.nav.logoutAllAction}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button asChild variant="outline" className="mt-3 h-12 rounded-full">
+                  <Link to="/auth" onClick={() => setOpen(false)}>
+                    Login
+                  </Link>
+                </Button>
+                <Button asChild variant="hero" className="mt-2 h-12 rounded-full">
+                  <Link to="/register" onClick={() => setOpen(false)}>
+                    Register now
+                  </Link>
                 </Button>
               </>
             )}
