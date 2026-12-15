@@ -47,6 +47,7 @@ Official web portal, participant registration, team management, Razorpay payment
 ## Documentation
 
 - [Setup & Database Migrations](docs/SETUP.md)
+- [Google OAuth & Auth Setup](docs/AUTH_SETUP.md)
 - [Admin CMS Guide](docs/ADMIN_GUIDE.md)
 - [Owner Content & Go-Live Checklist](docs/CONTENT_CHECKLIST.md)
 - [Database Schema, RPCs & Storage](docs/DATABASE.md)

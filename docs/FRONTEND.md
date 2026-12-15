@@ -59,3 +59,16 @@ All hardcoded event/site data files (`src/config/site.ts`, `src/data/events3.ts`
 - `src/lib/seo.ts` generates per-route canonical URLs (`VITE_SITE_URL`), Open Graph (`og:image` `1200x630`, `og:locale: en_IN`), and Twitter cards while `/admin`, `/dashboard`, and `/auth` retain `noindex, nofollow`.
 - `src/components/JsonLd.tsx` and `src/lib/jsonld.ts` serialize `Organization` and `Event` schema via `JSON.stringify` (`<` escaped cleanly as `\u003c`) without HTML injection.
 - Static `public/sitemap.xml` was replaced by a live dynamic XML route ([src/routes/sitemap[.]xml.ts](file:///c:/Users/Prince%20Maurya/Downloads/techkriti-3.0-website-tk3/techkriti-3.0-website-tk3/src/routes/sitemap[.]xml.ts) + [src/lib/sitemap.ts](file:///c:/Users/Prince%20Maurya/Downloads/techkriti-3.0-website-tk3/techkriti-3.0-website-tk3/src/lib/sitemap.ts)) that emits public routes and live `'published'` event slugs (`300s` single-flight cache + `Cache-Control: public, max-age=300, s-maxage=300, stale-while-revalidate=600`).
+
+## 6. Post-Login Welcome Envelope & Modular Student Dashboard Hub
+
+- **Welcome Config (`src/config/welcome.ts`):** Exposes `WELCOME_ENVELOPE_ENABLED` feature switch plus all tunable stage durations, 10-minute marker lifetime, 7.5s hard safety timeout, CSS sparkle cap (`24`), and FPS auto-downgrade thresholds (`< 40 FPS` over `1.5s`).
+- **Welcome Overlay (`src/components/welcome/EnvelopeReveal.tsx` & `EnvelopeErrorBoundary.tsx`):**
+  - Lazy-loaded chunk off `/auth` (idle-prefetched on `full`-motion connections only), wrapped in an error boundary so lazy-load failures cleanly continue to the destination.
+  - Reusable `variant` (`"login"` | `"payment"`) dialog rendered via React portal (`role="dialog"`, `aria-modal="true"`, sibling `inert`, scroll lock restore, Escape/Enter/Tab focus trap, 44px touch targets, 320px safe).
+  - Reuses `useMotionMode()` (`full`: 3D CSS `rotateX` flap + card rise + up to 24 CSS sparkles; `lite`: soft fade sequence without 3D/sparkles; `none`: static welcome card immediate focus).
+  - Triggered strictly once after a fresh Google OAuth return via non-personal `sessionStorage` marker (`techkriti_welcome_pending`); dev-only `?welcome=force` flag is stripped from production bundles.
+- **Modular Student Dashboard (`src/components/dashboard/*` & `src/routes/_authenticated/dashboard.tsx`):**
+  - **Zero Motion Module Imports:** Enforced by ESLint and `bun test` — uses CSS/Tailwind transitions only (`motion-reduce:transition-none`).
+  - Independent parallel TanStack Query cards (`DashboardHeaderCard`, `NextStepBanner`, `QuickStatsGrid`, `FestivalPassCard` with authentic future-QR slot, `ProfileSummaryCard`, `PaymentCard`, `TeamInvitesSection`, `MyEvent`, `BrowseEvents`, `AccountCard`), each with isolated skeleton, error+retry, and empty states.
+- **Navbar Session State (`src/components/SiteNav.tsx`):** Reserves fixed header width with a skeleton pill while `useAuth()` loads (zero CLS), shows `Login` + `Register` when logged out, and renders an initials-only accessible Avatar menu (`Dashboard`, `Profile`, `Log out`, `Log out of all devices`) when signed in (no external avatar `<img>` requests so CSP reports stay clean).
