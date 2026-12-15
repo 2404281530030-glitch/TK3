@@ -1,26 +1,36 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, ExternalLink, Lock, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import type { Session } from "@supabase/supabase-js";
+import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { uiMessages } from "@/config/messages";
+import { WELCOME_ENVELOPE_ENABLED } from "@/config/welcome";
 import { parseOAuthErrorMessage } from "@/lib/auth-errors";
+import { DEFAULT_SITE_NAME, formatSiteDateRange } from "@/lib/date-utils";
 import { detectInAppBrowser } from "@/lib/in-app-browser";
+import { useMotionMode } from "@/lib/motion/MotionProvider";
 import {
   checkGoogleProviderAvailability,
   clearWelcomeMarker,
   consumeWelcomeMarker,
   getPostLoginDestination,
   getStubUserRoles,
+  isWelcomeForcedInDev,
+  sanitizeWelcomeFirstName,
   setWelcomeMarker,
   type GoogleProviderStatus,
 } from "@/lib/post-login";
 import { getMyProfileGateState } from "@/lib/profile";
 import { consumeReturnTo, sanitizeReturnPath, saveReturnTo } from "@/lib/return-to";
 import { performSignOut } from "@/lib/auth-actions";
-import { useQueryClient } from "@tanstack/react-query";
+import { formatEditionLabel } from "@/lib/types/events";
+import { useSiteSettings } from "@/hooks/usePublicCatalog";
+import { EnvelopeErrorBoundary } from "@/components/welcome/EnvelopeErrorBoundary";
 import { Button } from "@/components/ui/button";
+
+const LazyEnvelopeReveal = lazy(() => import("@/components/welcome/EnvelopeReveal"));
 
 export const Route = createFileRoute("/auth")({
   validateSearch: (search: Record<string, unknown>): { returnTo?: string } =>
@@ -73,10 +83,36 @@ function clearAuthUrlArtifacts(includeTokens = true) {
   }
 }
 
+function canPrefetchWelcomeChunk(): boolean {
+  if (typeof window === "undefined") return false;
+  const nav = window.navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  if (nav.connection?.saveData) return false;
+  const eff = nav.connection?.effectiveType;
+  if (eff === "slow-2g" || eff === "2g" || eff === "3g") return false;
+  return true;
+}
+
+function extractGoogleDisplayName(session: Session): string | null {
+  const meta = (session.user.user_metadata ?? {}) as Record<string, unknown>;
+  if (typeof meta["full_name"] === "string") return meta["full_name"];
+  if (typeof meta["name"] === "string") return meta["name"];
+  return null;
+}
+
+interface WelcomeOverlayState {
+  destination: string;
+  firstName: string;
+}
+
 function AuthPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const search = Route.useSearch();
+  const { mode, hydrated } = useMotionMode();
+  const { data: settings } = useSiteSettings();
+
   const [checkingSession, setCheckingSession] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -85,8 +121,48 @@ function AuthPage() {
   const [copied, setCopied] = useState(false);
   const [passPendingRetry, setPassPendingRetry] = useState(false);
   const [retryingGate, setRetryingGate] = useState(false);
+  const [welcomeState, setWelcomeState] = useState<WelcomeOverlayState | null>(null);
   const loginHandledRef = useRef<string | null>(null);
   const activeSessionRef = useRef<Session | null>(null);
+
+  const goToDestination = useCallback(
+    async (destination: string) => {
+      setWelcomeState(null);
+      await navigate({ to: destination as never, replace: true });
+    },
+    [navigate],
+  );
+
+  // Idle-prefetch the lazy welcome overlay only on capable full-motion connections
+  useEffect(() => {
+    if (!WELCOME_ENVELOPE_ENABLED || !hydrated || mode !== "full" || !canPrefetchWelcomeChunk()) {
+      return;
+    }
+
+    let idleId = 0;
+    let timerId = 0;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    const triggerPrefetch = () => {
+      void import("@/components/welcome/EnvelopeReveal");
+    };
+
+    if (typeof win.requestIdleCallback === "function") {
+      idleId = win.requestIdleCallback(triggerPrefetch, { timeout: 1500 });
+    } else {
+      timerId = window.setTimeout(triggerPrefetch, 400);
+    }
+
+    return () => {
+      if (idleId && typeof win.cancelIdleCallback === "function") {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [hydrated, mode]);
 
   // Reset button state when returning via browser back-forward cache (bfcache)
   useEffect(() => {
@@ -153,9 +229,21 @@ function AuthPage() {
         profileCompleted: gate.profileCompleted,
       });
 
-      await navigate({ to: destination as "/dashboard", replace: true });
+      const shouldShowWelcome = WELCOME_ENVELOPE_ENABLED && (marker.show || isWelcomeForcedInDev());
+
+      if (shouldShowWelcome) {
+        const firstName = sanitizeWelcomeFirstName(
+          gate.fullName,
+          extractGoogleDisplayName(session),
+        );
+        setWelcomeState({ destination, firstName });
+        setCheckingSession(false);
+        return;
+      }
+
+      await goToDestination(destination);
     },
-    [navigate, search.returnTo],
+    [goToDestination, search.returnTo],
   );
 
   useEffect(() => {
@@ -244,6 +332,38 @@ function AuthPage() {
       setRetryingGate(false);
     }
   };
+
+  if (welcomeState) {
+    const editionLabel = settings ? formatEditionLabel(settings) : DEFAULT_SITE_NAME;
+    const collegeLabel = settings?.collegeName?.trim() || "Kashi Institute of Technology, Varanasi";
+    const datesLabel = formatSiteDateRange(settings?.eventStart, settings?.eventEnd);
+    const venueLabel = settings?.venue?.trim() || settings?.address?.trim() || "";
+    const detailLines = ["Your festival pass is ready.", datesLabel ?? "", venueLabel].filter(
+      (line) => line.length > 0,
+    );
+
+    return (
+      <EnvelopeErrorBoundary onFallback={() => void goToDestination(welcomeState.destination)}>
+        <Suspense fallback={null}>
+          <LazyEnvelopeReveal
+            variant="login"
+            title={`Welcome, ${welcomeState.firstName}!`}
+            subtitle={`to ${editionLabel} at ${collegeLabel}`}
+            detailLines={detailLines}
+            ctaLabel={
+              welcomeState.destination.startsWith("/events/")
+                ? "Continue to Event"
+                : "Enter Dashboard"
+            }
+            logoUrl={settings?.logoUrl}
+            motionMode={mode}
+            onEnter={() => void goToDestination(welcomeState.destination)}
+            onSkip={() => void goToDestination(welcomeState.destination)}
+          />
+        </Suspense>
+      </EnvelopeErrorBoundary>
+    );
+  }
 
   if (checkingSession) {
     return (

@@ -285,6 +285,25 @@
   }
 }
 
+@keyframes welcome-sparkle-drift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.5);
+  }
+  25% {
+    opacity: 0.78;
+    transform: translate3d(0, -4px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -24px, 0) scale(0.45);
+  }
+}
+
+.welcome-sparkle {
+  animation: welcome-sparkle-drift 2.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -296,7 +315,8 @@
   }
   .animate-bounce,
   .animate-pulse,
-  .animate-ping {
+  .animate-ping,
+  .welcome-sparkle {
     animation: none !important;
   }
 }
