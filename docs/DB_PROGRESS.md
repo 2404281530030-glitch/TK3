@@ -9,8 +9,8 @@ Tracks phased implementation, verification on `techkriti-dev` (`gdhfppwxhqhnvhwt
 - [x] **Phase 4** — `0015_checkout_payments_refunds.sql`: `checkouts`, `checkout_items`, `payments`, `payment_events`, `refunds`, refund cap constraint trigger, hold/capture/refund RPCs, backfill
 - [x] **Phase 5** — `0016_attendance.sql`: `attendance`, `faculty_contacts`, `attendance_reports`, atomic scan/edit/summary/verify RPCs
 - [x] **Phase 6** — `0017_meal_tokens.sql`: `meal_slots`, `meal_tokens`, `meal_token_scans`, bulk issue, reissue with audit chain, atomic consume, verify
-- [ ] **Phase 7** — `0018_support_announcements_notifications.sql`: `support_queries`, `support_query_messages`, `announcements`, `my_announcements`, `notifications` outbox, queue claiming, payment notification hook
-- [ ] **Phase 8** — `0019_results_and_certificates.sql`: `event_results`, `certificates`, private `certificates` PDF bucket (`2 MB`), issue/revoke/verify RPCs
+- [x] **Phase 7** — `0018_support_announcements_notifications.sql`: `support_queries`, `support_query_messages`, `announcements`, `my_announcements`, `notifications` outbox, queue claiming, payment notification hook
+- [x] **Phase 8** — `0019_results_and_certificates.sql`: `event_results`, `certificates`, private `certificates` PDF bucket (`2 MB`), issue/revoke/verify RPCs
 - [ ] **Phase 9** — `0020_search_indexes_and_read_apis.sql`: `pg_trgm`, GIN & composite indexes, `get_my_dashboard()`, paginated `admin_*` & `coordinator_*` read/export RPCs, `coordinator_participants` view, `export_jobs`, 10k `EXPLAIN ANALYZE`
 - [ ] **Phase 10** — `0021_audit_and_maintenance.sql`: Extended audit masking, row triggers across 16 tables, `job_locks`, maintenance purge functions & cron docs
 - [ ] **Phase 11 & QA** — Dev scripts (`seed-dev-demo.ts`, `grant-staff.ts`, `test-db-concurrency.ts`), SQL/TS test suites, `types.ts` regeneration, idempotency double-run check, docs & PR push
