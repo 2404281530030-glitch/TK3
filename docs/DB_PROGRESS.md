@@ -12,5 +12,5 @@ Tracks phased implementation, verification on `techkriti-dev` (`gdhfppwxhqhnvhwt
 - [x] **Phase 7** — `0018_support_announcements_notifications.sql`: `support_queries`, `support_query_messages`, `announcements`, `my_announcements`, `notifications` outbox, queue claiming, payment notification hook
 - [x] **Phase 8** — `0019_results_and_certificates.sql`: `event_results`, `certificates`, private `certificates` PDF bucket (`2 MB`), issue/revoke/verify RPCs
 - [x] **Phase 9** — `0020_search_indexes_and_read_apis.sql`: `pg_trgm`, GIN (`idx_participants_trgm_search` + single-column trigram) & composite indexes, `get_my_dashboard()`, paginated `admin_*` & `coordinator_*` read/export RPCs, `coordinator_participants` view, `export_jobs`, verified on DEV + 10k `EXPLAIN ANALYZE`
-- [ ] **Phase 10** — `0021_audit_and_maintenance.sql`: Extended audit masking, row triggers across 16 tables, `job_locks`, maintenance purge functions & cron docs
+- [x] **Phase 10** — `0021_audit_and_maintenance.sql`: Extended audit masking, row triggers across 16 tables (22 total audit triggers), `job_locks`, maintenance purge functions & cron docs, verified on DEV
 - [ ] **Phase 11 & QA** — Dev scripts (`seed-dev-demo.ts`, `grant-staff.ts`, `test-db-concurrency.ts`), SQL/TS test suites, `types.ts` regeneration, idempotency double-run check, docs & PR push
