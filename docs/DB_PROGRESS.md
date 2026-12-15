@@ -6,7 +6,7 @@ Tracks phased implementation, verification on `techkriti-dev` (`gdhfppwxhqhnvhwt
 - [x] **Phase 1** — `0011_app_role_enum.sql`: Extend `public.app_role` enum (`super_admin`, `finance`, `viewer`, `coordinator`)
 - [x] **Phase 2** — `0012_roles_helpers_and_permissions.sql` & `0013_staff_coordinators_and_access.sql`: Role helpers, 24-permission matrix, `staff_invites`, `coordinators`, `coordinator_events`, lifecycle RPCs
 - [x] **Phase 3** — `0014_registrations_and_teams_core.sql`: Event `code_prefix`, check-in windows, registration counters, `pass_token` / `registration_code`, team invariants, updated `seats_left` & `events_public`
-- [ ] **Phase 4** — `0015_checkout_payments_refunds.sql`: `checkouts`, `checkout_items`, `payments`, `payment_events`, `refunds`, refund cap constraint trigger, hold/capture/refund RPCs, backfill
+- [x] **Phase 4** — `0015_checkout_payments_refunds.sql`: `checkouts`, `checkout_items`, `payments`, `payment_events`, `refunds`, refund cap constraint trigger, hold/capture/refund RPCs, backfill
 - [ ] **Phase 5** — `0016_attendance.sql`: `attendance`, `faculty_contacts`, `attendance_reports`, atomic scan/edit/summary/verify RPCs
 - [ ] **Phase 6** — `0017_meal_tokens.sql`: `meal_slots`, `meal_tokens`, `meal_token_scans`, bulk issue, reissue with audit chain, atomic consume, verify
 - [ ] **Phase 7** — `0018_support_announcements_notifications.sql`: `support_queries`, `support_query_messages`, `announcements`, `my_announcements`, `notifications` outbox, queue claiming, payment notification hook
