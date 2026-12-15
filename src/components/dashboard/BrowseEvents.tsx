@@ -15,6 +15,7 @@ export function BrowseEvents({
   error,
   onRetry,
   taken,
+  registrationsOpen = true,
   onChange,
 }: {
   events: readonly PublicEvent[];
@@ -22,6 +23,7 @@ export function BrowseEvents({
   error: boolean;
   onRetry: () => void;
   taken: string[];
+  registrationsOpen?: boolean;
   onChange: () => void;
 }) {
   const [teamNames, setTeamNames] = useState<Record<string, string>>({});
@@ -29,6 +31,7 @@ export function BrowseEvents({
   const available = events.filter((e) => !taken.includes(e.slug));
 
   const join = async (slug: string, team: boolean) => {
+    if (!registrationsOpen) return;
     setJoiningSlug(slug);
     try {
       const { error: joinError } = team
@@ -45,7 +48,7 @@ export function BrowseEvents({
   };
 
   return (
-    <section id="browse-events" aria-label="Available events to join" className="mt-8">
+    <section id="browse-events" aria-label="Available events to join" className="mt-8 scroll-mt-24">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <p className="section-eyebrow mb-1 text-[10px]">Step 3 · Explore &amp; Join</p>
@@ -56,6 +59,11 @@ export function BrowseEvents({
               View full catalog
             </Link>
           </p>
+          {!registrationsOpen && (
+            <p role="status" className="mb-0 mt-2 text-xs font-medium text-amber">
+              Event registrations are currently paused by the committee.
+            </p>
+          )}
         </div>
       </div>
 
@@ -77,7 +85,7 @@ export function BrowseEvents({
           {available.map((e) => {
             const seatMeta = seatsState(e.seatsLeft, e.seatsTotal);
             const dlMeta = deadlineState(e.registrationDeadline);
-            const blocked = seatMeta.full || dlMeta.closed;
+            const blocked = !registrationsOpen || seatMeta.full || dlMeta.closed;
             const dateMeta = formatEventDate(e.startsAt, e.endsAt);
             const busy = joiningSlug === e.slug;
 
@@ -110,7 +118,11 @@ export function BrowseEvents({
                 </div>
                 {blocked ? (
                   <Button type="button" size="sm" disabled className="mt-4 min-h-11 w-full">
-                    {seatMeta.full ? "Seats full" : "Deadline passed"}
+                    {!registrationsOpen
+                      ? "Registrations paused"
+                      : seatMeta.full
+                        ? "Seats full"
+                        : "Deadline passed"}
                   </Button>
                 ) : e.isTeam ? (
                   <div className="mt-4 flex gap-2">
@@ -119,6 +131,7 @@ export function BrowseEvents({
                       aria-label={`Team name for ${e.title}`}
                       value={teamNames[e.slug] ?? ""}
                       onChange={(x) => setTeamNames({ ...teamNames, [e.slug]: x.target.value })}
+                      maxLength={50}
                       className="min-h-11"
                     />
                     <Button

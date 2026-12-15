@@ -1,13 +1,29 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { AlertCircle, CheckCircle2, CreditCard, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  CreditCard,
+  Download,
+  Printer,
+  Receipt,
+  RefreshCw,
+} from "lucide-react";
 import { toast } from "sonner";
 import { createFeeOrder, syncFeePayment, verifyFeePayment } from "@/lib/payments.functions";
 import { loadRazorpay } from "@/lib/csv";
-import { formatKolkataDateTime } from "@/lib/date-utils";
+import { DEFAULT_LOGO_PATH, DEFAULT_SITE_NAME, formatKolkataDateTime } from "@/lib/date-utils";
+import { buildFeeReceiptData, downloadFeeReceiptPng } from "@/lib/receipt";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { uiMessages } from "@/config/messages";
 import { DashboardCardError, DashboardCardSkeleton } from "./CardStateShell";
 import type { Participant } from "./types";
@@ -19,6 +35,12 @@ export function PaymentCard({
   registrationsOpen,
   settingsLoading,
   settingsError,
+  festivalTitle = DEFAULT_SITE_NAME,
+  collegeName,
+  logoUrl,
+  isDevPreview = false,
+  receiptOpen,
+  onReceiptOpenChange,
   onRetrySettings,
   onPaymentConfirmed,
 }: {
@@ -28,6 +50,12 @@ export function PaymentCard({
   registrationsOpen: boolean;
   settingsLoading: boolean;
   settingsError: boolean;
+  festivalTitle?: string;
+  collegeName?: string | undefined;
+  logoUrl?: string | null;
+  isDevPreview?: boolean;
+  receiptOpen?: boolean | undefined;
+  onReceiptOpenChange?: ((open: boolean) => void) | undefined;
   onRetrySettings: () => void;
   onPaymentConfirmed: () => void;
 }) {
@@ -37,9 +65,62 @@ export function PaymentCard({
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [internalReceiptOpen, setInternalReceiptOpen] = useState(false);
+  const isReceiptOpen = receiptOpen ?? internalReceiptOpen;
+  const setReceiptOpen = onReceiptOpenChange ?? setInternalReceiptOpen;
 
   const paid = me.payment_status === "paid";
   const profileDone = Boolean(me.profile_completed);
+  const previewMode = Boolean(import.meta.env.DEV && isDevPreview);
+
+  const receipt = useMemo(
+    () =>
+      paid
+        ? buildFeeReceiptData(me, {
+            festivalTitle,
+            collegeName,
+            maxEvents,
+            isDemo: previewMode,
+          })
+        : null,
+    [paid, me, festivalTitle, collegeName, maxEvents, previewMode],
+  );
+
+  const triggerPrintReceipt = () => {
+    if (typeof window === "undefined" || typeof document === "undefined" || !receipt) return;
+    const runPrint = () => {
+      document.body.setAttribute("data-print-target", "receipt");
+      const cleanup = () => {
+        document.body.removeAttribute("data-print-target");
+        window.removeEventListener("afterprint", cleanup);
+      };
+      window.addEventListener("afterprint", cleanup);
+      try {
+        window.print();
+      } finally {
+        window.setTimeout(cleanup, 1500);
+      }
+    };
+
+    if (!isReceiptOpen) {
+      setReceiptOpen(true);
+      window.setTimeout(runPrint, 80);
+    } else {
+      runPrint();
+    }
+  };
+
+  const handleDownloadReceipt = () => {
+    if (!receipt) return;
+    try {
+      downloadFeeReceiptPng(receipt);
+      toast.success(
+        previewMode ? "Demo receipt downloaded as PNG" : "Fee receipt downloaded as PNG",
+      );
+    } catch {
+      toast.error("Could not generate receipt PNG. Try Print Receipt instead.");
+    }
+  };
 
   const checkStatus = async (silent = false) => {
     setChecking(true);
@@ -146,7 +227,7 @@ export function PaymentCard({
     <section
       id="payment-card"
       aria-label="Registration pass payment"
-      className={`glass rounded-3xl border p-6 transition-all duration-300 motion-reduce:transition-none ${
+      className={`glass scroll-mt-24 rounded-3xl border p-6 transition-all duration-300 motion-reduce:transition-none ${
         paid ? "border-success/35" : profileDone ? "border-primary/35 glow-sky" : "border-border"
       }`}
     >
@@ -174,30 +255,86 @@ export function PaymentCard({
       </div>
 
       {paid ? (
-        <div className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
-          <div className="rounded-xl border border-border/60 bg-background/40 p-3">
-            <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
-              Status
-            </p>
-            <p className="mb-0 mt-1 flex items-center gap-1.5 font-semibold text-success">
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              Confirmed
-            </p>
+        <div className="mt-4 space-y-4">
+          <div className="grid gap-3 text-sm sm:grid-cols-3">
+            <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+              <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
+                Status
+              </p>
+              <p className="mb-0 mt-1 flex items-center gap-1.5 font-semibold text-success">
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                Confirmed
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+              <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
+                Amount paid
+              </p>
+              <p className="mb-0 mt-1 font-semibold text-foreground">₹{me.amount_paid}</p>
+            </div>
+            <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+              <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
+                Payment date
+              </p>
+              <p className="mb-0 mt-1 text-xs font-medium text-foreground">
+                {me.paid_at ? formatKolkataDateTime(me.paid_at) : "Recorded"}
+              </p>
+            </div>
           </div>
-          <div className="rounded-xl border border-border/60 bg-background/40 p-3">
-            <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
-              Amount paid
-            </p>
-            <p className="mb-0 mt-1 font-semibold text-foreground">₹{me.amount_paid}</p>
+
+          <div className="grid gap-3 text-sm sm:grid-cols-2">
+            <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+              <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
+                Razorpay Payment ID
+              </p>
+              <p className="mb-0 mt-1 break-all font-mono text-xs text-foreground">
+                {me.razorpay_payment_id || "Manual / offline"}
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+              <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
+                Razorpay Order ID
+              </p>
+              <p className="mb-0 mt-1 break-all font-mono text-xs text-foreground">
+                {me.razorpay_order_id || "—"}
+              </p>
+            </div>
           </div>
-          <div className="rounded-xl border border-border/60 bg-background/40 p-3">
-            <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
-              Payment date
-            </p>
-            <p className="mb-0 mt-1 text-xs font-medium text-foreground">
-              {me.paid_at ? formatKolkataDateTime(me.paid_at) : "Recorded"}
-            </p>
-          </div>
+
+          {receipt && (
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setReceiptOpen(true)}
+                className="min-h-11 rounded-xl px-4"
+              >
+                <Receipt className="h-4 w-4" aria-hidden="true" />
+                <span>View Receipt</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={triggerPrintReceipt}
+                className="min-h-11 rounded-xl px-4"
+              >
+                <Printer className="h-4 w-4" aria-hidden="true" />
+                <span>Print Receipt</span>
+              </Button>
+              <Button
+                type="button"
+                variant="hero"
+                size="sm"
+                onClick={handleDownloadReceipt}
+                className="min-h-11 rounded-xl px-4"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>Download Receipt</span>
+              </Button>
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -248,10 +385,18 @@ export function PaymentCard({
           </p>
 
           {me.razorpay_order_id && (
-            <p className="mb-0 mt-2 text-xs text-muted-foreground">
-              An existing checkout retains its original order amount. Confirm the amount shown by
-              Razorpay before paying.
-            </p>
+            <div className="mt-3 rounded-xl border border-border/60 bg-background/40 p-3">
+              <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
+                Pending Razorpay Order ID
+              </p>
+              <p className="mb-0 mt-1 break-all font-mono text-xs text-foreground">
+                {me.razorpay_order_id}
+              </p>
+              <p className="mb-0 mt-1.5 text-xs text-muted-foreground">
+                An existing checkout retains its original order amount. Confirm the amount shown by
+                Razorpay before paying.
+              </p>
+            </div>
           )}
 
           {!profileDone && (
@@ -269,6 +414,152 @@ export function PaymentCard({
             </p>
           )}
         </>
+      )}
+
+      {receipt && (
+        <Dialog open={isReceiptOpen} onOpenChange={setReceiptOpen}>
+          <DialogContent className="max-h-[90vh] w-[calc(100vw-1.5rem)] max-w-xl overflow-y-auto rounded-2xl border-primary/30 bg-card p-0">
+            <div id="fee-receipt-sheet" className="space-y-5 p-6">
+              <DialogHeader className="space-y-2 border-b border-border/70 pb-4 text-left">
+                <div className="flex flex-wrap items-center justify-between gap-3 pr-6">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={logoUrl || DEFAULT_LOGO_PATH}
+                      alt={receipt.festivalTitle}
+                      width={40}
+                      height={40}
+                      className="h-10 w-10 rounded-full object-contain ring-1 ring-primary/40"
+                    />
+                    <div>
+                      <p className="section-eyebrow mb-0 text-[10px]">
+                        Official Registration Fee Receipt
+                      </p>
+                      <DialogTitle className="font-display text-xl font-bold text-foreground">
+                        {receipt.festivalTitle}
+                      </DialogTitle>
+                    </div>
+                  </div>
+                  <Badge className="border-success/40 bg-success/15 text-success">
+                    {receipt.statusLabel}
+                  </Badge>
+                </div>
+                <DialogDescription className="mb-0 text-xs text-muted-foreground">
+                  {receipt.collegeName}
+                </DialogDescription>
+              </DialogHeader>
+
+              {previewMode && (
+                <div className="rounded-xl border border-amber/45 bg-amber/10 px-3.5 py-2.5 text-xs font-medium text-amber">
+                  DEMO RECEIPT · Sample preview data only (not an actual payment transaction).
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-background/60 p-4">
+                <div>
+                  <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
+                    Amount Paid
+                  </p>
+                  <p className="font-display mb-0 mt-0.5 text-2xl font-black text-foreground">
+                    {receipt.amountLabel}
+                  </p>
+                </div>
+                <div className="text-left sm:text-right">
+                  <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
+                    Payment Date
+                  </p>
+                  <p className="mb-0 mt-0.5 text-xs font-medium text-foreground">
+                    {receipt.paidAtLabel}
+                  </p>
+                </div>
+              </div>
+
+              <dl className="grid gap-3 text-xs sm:grid-cols-2">
+                <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                    Participant
+                  </dt>
+                  <dd className="mt-1 font-semibold text-foreground">{receipt.participantName}</dd>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                    Participant ID
+                  </dt>
+                  <dd className="mt-1 font-mono font-semibold text-foreground">
+                    {receipt.participantCode}
+                  </dd>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                    Verified Email
+                  </dt>
+                  <dd className="mt-1 break-all text-foreground">{receipt.email}</dd>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                    Mobile
+                  </dt>
+                  <dd className="mt-1 text-foreground">{receipt.phone}</dd>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-background/40 p-3 sm:col-span-2">
+                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                    College
+                  </dt>
+                  <dd className="mt-1 break-words text-foreground">{receipt.college}</dd>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-background/40 p-3 sm:col-span-2">
+                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                    Description &amp; Channel
+                  </dt>
+                  <dd className="mt-1 text-foreground">
+                    {receipt.description} · {receipt.paymentChannelLabel}
+                  </dd>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                    Razorpay Payment ID
+                  </dt>
+                  <dd className="mt-1 break-all font-mono text-foreground">
+                    {receipt.paymentId ?? "Manual / offline"}
+                  </dd>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+                  <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                    Razorpay Order ID
+                  </dt>
+                  <dd className="mt-1 break-all font-mono text-foreground">
+                    {receipt.orderId ?? "—"}
+                  </dd>
+                </div>
+              </dl>
+
+              <p className="mb-0 text-[11px] leading-relaxed text-muted-foreground">
+                Verified against server payment records. Present your Festival Pass QR on the
+                dashboard for campus entry.
+              </p>
+
+              <div className="no-print flex flex-wrap justify-end gap-2 border-t border-border/70 pt-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={triggerPrintReceipt}
+                  className="min-h-11 rounded-xl"
+                >
+                  <Printer className="h-4 w-4" aria-hidden="true" />
+                  <span>Print / Save PDF</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="hero"
+                  onClick={handleDownloadReceipt}
+                  className="min-h-11 rounded-xl"
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  <span>Download PNG</span>
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
     </section>
   );

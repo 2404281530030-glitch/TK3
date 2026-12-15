@@ -21,6 +21,14 @@ import {
   computeProfileCompletion,
   getDashboardNextStep,
 } from "../src/components/dashboard/dashboard-state";
+import {
+  buildDevPreviewDashboardData,
+  DEV_PREVIEW_DEMO_PASS_TOKEN,
+  DEV_PREVIEW_PRESETS,
+  isDashboardDevPreview,
+} from "../src/components/dashboard/dev-preview";
+import { buildFeeReceiptData } from "../src/lib/receipt";
+import { PROFILE_SELECT_COLUMNS } from "../src/lib/supabase-extended";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 
@@ -395,6 +403,32 @@ describe("dashboard next-step selector & profile completion", () => {
         hasTeamEventWithoutTeam: false,
       }).key,
     ).toBe("all_set");
+
+    expect(
+      getDashboardNextStep({
+        profileCompleted: true,
+        paid: true,
+        registrationsOpen: true,
+        feeAmount: 99,
+        eventsCount: 4,
+        maxEvents: 4,
+        pendingInvitesCount: 2,
+        hasTeamEventWithoutTeam: false,
+      }).key,
+    ).toBe("all_set");
+
+    expect(
+      getDashboardNextStep({
+        profileCompleted: true,
+        paid: true,
+        registrationsOpen: true,
+        feeAmount: 99,
+        eventsCount: 4,
+        maxEvents: 4,
+        pendingInvitesCount: 2,
+        hasTeamEventWithoutTeam: true,
+      }).key,
+    ).toBe("form_team");
   });
 });
 
@@ -437,11 +471,218 @@ describe("isolation, zero select(*), and production build bundle guards", () => 
     for (const fileName of jsFiles) {
       const content = fs.readFileSync(path.join(assetsDir, fileName), "utf8");
       expect(content).not.toContain("welcome=force");
+      expect(content).not.toContain("devPreview");
+      expect(content).not.toContain("Dev Preview Mode");
+      expect(content).not.toContain("Aarav Sharma");
+      expect(content).not.toContain(DEV_PREVIEW_DEMO_PASS_TOKEN);
+      expect(content).not.toContain("order_DEMO_TK3_0001");
+      expect(content).not.toContain("pay_DEMO_TK3_0001");
+      expect(content).not.toContain("DEMO QR");
+      expect(content).not.toContain("DEMO RECEIPT");
     }
 
     if (indexBundle) {
       const mainCode = fs.readFileSync(path.join(assetsDir, indexBundle), "utf8");
       expect(mainCode).not.toContain("Official festival pass");
     }
+  });
+});
+
+describe("dev-only dashboard preview presets", () => {
+  test("isDashboardDevPreview returns false without window", () => {
+    expect(isDashboardDevPreview("?devPreview=paid")).toBe(false);
+  });
+
+  test("all preview presets produce valid non-syncing mock data and matching next steps", () => {
+    const expectedStep = {
+      incomplete: "complete_profile",
+      unpaid: "pay_fee",
+      paid: "pick_more_events",
+      invites: "review_invites",
+      paused: "pick_more_events",
+      full: "all_set",
+    };
+
+    for (const preset of DEV_PREVIEW_PRESETS) {
+      const data = buildDevPreviewDashboardData(preset.id);
+      if (data.me.payment_status === "paid") {
+        expect(data.me.razorpay_order_id).toContain("DEMO");
+        expect(data.me.razorpay_payment_id).toContain("DEMO");
+        expect(data.demoPassToken).toBe(DEV_PREVIEW_DEMO_PASS_TOKEN);
+      } else {
+        expect(data.me.razorpay_order_id).toBeNull();
+        expect(data.me.razorpay_payment_id).toBeNull();
+        expect(data.demoPassToken).toBeNull();
+      }
+      expect(data.events.length).toBeGreaterThan(0);
+      expect(data.registrationsOpen).toBe(preset.id !== "paused");
+
+      const step = getDashboardNextStep({
+        profileCompleted: data.me.profile_completed,
+        paid: data.me.payment_status === "paid",
+        registrationsOpen: data.registrationsOpen,
+        feeAmount: data.feeAmount,
+        eventsCount: data.regs.length,
+        maxEvents: data.maxEvents,
+        pendingInvitesCount: data.invites.length,
+        hasTeamEventWithoutTeam: false,
+      });
+      expect(step.key).toBe(expectedStep[preset.id]);
+    }
+  });
+
+  test("Phase 1 UX safeguards remain intact across dashboard components", () => {
+    const browseSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/BrowseEvents.tsx"),
+      "utf8",
+    );
+    const statsSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/QuickStatsGrid.tsx"),
+      "utf8",
+    );
+    const profileCardSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/ProfileSummaryCard.tsx"),
+      "utf8",
+    );
+    const bannerSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/AnnouncementBanner.tsx"),
+      "utf8",
+    );
+
+    expect(PROFILE_SELECT_COLUMNS).toContain("razorpay_payment_id");
+    expect(PROFILE_SELECT_COLUMNS).toContain("razorpay_order_id");
+    expect(PROFILE_SELECT_COLUMNS).toContain("paid_at");
+    expect(browseSrc).toContain("registrationsOpen");
+    expect(browseSrc).toContain("maxLength={50}");
+    expect(browseSrc).toContain("scroll-mt-24");
+    expect(statsSrc).toContain("#profile-card");
+    expect(statsSrc).toContain("#payment-card");
+    expect(statsSrc).toContain("#my-events");
+    expect(statsSrc).toContain("#team-invites");
+    expect(profileCardSrc).toContain("aria-expanded");
+    expect(profileCardSrc).toContain("scroll-mt-24");
+    expect(bannerSrc).toContain("embedded");
+  });
+
+  test("FestivalPassCard integrates server QR token, Print/Save actions, and dev-only demo guard", () => {
+    const passCardSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/FestivalPassCard.tsx"),
+      "utf8",
+    );
+
+    expect(passCardSrc).toContain("getMyPassToken");
+    expect(passCardSrc).toContain("downloadQrPng");
+    expect(passCardSrc).toContain("QrCodeSvg");
+    expect(passCardSrc).toContain("Print Pass");
+    expect(passCardSrc).toContain("Save Pass");
+    expect(passCardSrc).toContain("DEMO QR");
+    expect(passCardSrc).toContain("import.meta.env.DEV");
+    expect(passCardSrc).not.toContain("dangerouslySetInnerHTML");
+    expect(passCardSrc).not.toContain("pass-token.server");
+    expect(passCardSrc).not.toContain("SUPABASE_SERVICE_ROLE_KEY");
+  });
+
+  test("buildFeeReceiptData rejects unpaid rows and preserves verified payment references", () => {
+    const unpaidData = buildDevPreviewDashboardData("unpaid");
+    expect(buildFeeReceiptData(unpaidData.me)).toBeNull();
+
+    const paidData = buildDevPreviewDashboardData("paid");
+    const onlineReceipt = buildFeeReceiptData(paidData.me, {
+      festivalTitle: "Techकृति 3.0",
+      maxEvents: 4,
+      isDemo: false,
+    });
+    expect(onlineReceipt).not.toBeNull();
+    expect(onlineReceipt?.paymentId).toBe("pay_DEMO_TK3_0001");
+    expect(onlineReceipt?.orderId).toBe("order_DEMO_TK3_0001");
+    expect(onlineReceipt?.amountLabel).toBe("₹99 INR");
+    expect(onlineReceipt?.paymentChannelLabel).toBe("Online via Razorpay");
+
+    const offlineReceipt = buildFeeReceiptData({
+      ...paidData.me,
+      razorpay_order_id: null,
+      razorpay_payment_id: null,
+    });
+    expect(offlineReceipt).not.toBeNull();
+    expect(offlineReceipt?.paymentId).toBeNull();
+    expect(offlineReceipt?.orderId).toBeNull();
+    expect(offlineReceipt?.receiptRef).toBe(paidData.me.participant_code);
+    expect(offlineReceipt?.paymentChannelLabel).toBe("Recorded by organisers (Manual / offline)");
+  });
+
+  test("PaymentCard preserves Razorpay flow, renders verified IDs/receipt, and leaks zero secrets", () => {
+    const paymentCardSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/PaymentCard.tsx"),
+      "utf8",
+    );
+
+    expect(paymentCardSrc).toContain("createFeeOrder");
+    expect(paymentCardSrc).toContain("verifyFeePayment");
+    expect(paymentCardSrc).toContain("syncFeePayment");
+    expect(paymentCardSrc).toContain("razorpay_payment_id");
+    expect(paymentCardSrc).toContain("razorpay_order_id");
+    expect(paymentCardSrc).toContain("View Receipt");
+    expect(paymentCardSrc).toContain("Print Receipt");
+    expect(paymentCardSrc).toContain("Download Receipt");
+    expect(paymentCardSrc).toContain("DEMO RECEIPT");
+    expect(paymentCardSrc).toContain("import.meta.env.DEV");
+    expect(paymentCardSrc).not.toContain("dangerouslySetInnerHTML");
+    expect(paymentCardSrc).not.toContain("RAZORPAY_KEY_SECRET");
+    expect(paymentCardSrc).not.toContain("SUPABASE_SERVICE_ROLE_KEY");
+  });
+
+  test("Step 6 regression: AccountCard links to Fee Receipt without duplication and MyEvent fixes <p>/<Badge> nesting", () => {
+    const accountCardSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/AccountCard.tsx"),
+      "utf8",
+    );
+    const myEventSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/MyEvent.tsx"),
+      "utf8",
+    );
+    const passCardSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/FestivalPassCard.tsx"),
+      "utf8",
+    );
+    const paymentCardSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/PaymentCard.tsx"),
+      "utf8",
+    );
+
+    // AccountCard removes Fee Receipts from Coming Soon and links to existing receipt without duplicating logic
+    expect(accountCardSrc).not.toContain('label: "Fee Receipts"');
+    expect(accountCardSrc).toContain("View Fee Receipt");
+    expect(accountCardSrc).toContain("#payment-card");
+    expect(accountCardSrc).not.toContain("downloadFeeReceiptPng");
+    expect(accountCardSrc).not.toContain("buildFeeReceiptData");
+
+    // MyEvent no longer nests <Badge> (<div>) inside a <p>
+    expect(myEventSrc).not.toMatch(/<p\b[^>]*>(?:(?!<\/p>)[\s\S])*?<Badge\b/);
+
+    // Payment states: pending order, failed error state, and paid receipt rejection when pending/failed
+    expect(paymentCardSrc).toContain("Pending Razorpay Order ID");
+    expect(paymentCardSrc).toContain('role="alert"');
+    expect(paymentCardSrc).toContain("receiptOpen");
+    const unpaidData = buildDevPreviewDashboardData("unpaid");
+    expect(
+      buildFeeReceiptData({
+        ...unpaidData.me,
+        payment_status: "pending",
+        razorpay_order_id: "order_PENDING_123",
+      }),
+    ).toBeNull();
+    expect(
+      buildFeeReceiptData({
+        ...unpaidData.me,
+        payment_status: "failed",
+        razorpay_order_id: "order_FAILED_123",
+      }),
+    ).toBeNull();
+
+    // QR states: loading, error/retry, locked, and demo preview
+    expect(passCardSrc).toContain("Generating verified gate QR pass");
+    expect(passCardSrc).toContain("Retry QR");
+    expect(passCardSrc).toContain("Your pass unlocks after payment");
+    expect(passCardSrc).toContain("DEMO QR");
   });
 });

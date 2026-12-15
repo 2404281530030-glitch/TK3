@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Eye, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { performSignOut } from "@/lib/auth-actions";
@@ -30,6 +30,13 @@ import {
   computeProfileCompletion,
   getDashboardNextStep,
 } from "@/components/dashboard/dashboard-state";
+import {
+  buildDevPreviewDashboardData,
+  DEV_PREVIEW_PRESETS,
+  getDevPreviewPreset,
+  isDashboardDevPreview,
+  type DashboardDevPreviewPreset,
+} from "@/components/dashboard/dev-preview";
 import type { Invite, Reg, Roster, Team } from "@/components/dashboard/types";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
@@ -103,6 +110,16 @@ function Dashboard() {
   const navigate = useNavigate();
   const qc = useQueryClient();
 
+  const devPreview = import.meta.env.DEV && isDashboardDevPreview();
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const [devPreset, setDevPreset] = useState<DashboardDevPreviewPreset>(() =>
+    import.meta.env.DEV ? getDevPreviewPreset() : "paid",
+  );
+  const devData = useMemo(
+    () => (import.meta.env.DEV && devPreview ? buildDevPreviewDashboardData(devPreset) : null),
+    [devPreview, devPreset],
+  );
+
   // Parallel independent queries — zero waterfall, zero shared failure blast radius
   const settingsQuery = useSiteSettings();
   const eventsQuery = usePublishedEvents();
@@ -110,6 +127,7 @@ function Dashboard() {
   const profileQuery = useQuery({
     queryKey: ["student", user.id, "profile"],
     queryFn: () => getMyProfile(user.id),
+    enabled: !devPreview,
     staleTime: 30_000,
     retry: 1,
   });
@@ -117,6 +135,7 @@ function Dashboard() {
   const regsTeamsQuery = useQuery({
     queryKey: ["student", user.id, "registrations"],
     queryFn: () => fetchRegsAndTeams(user.id),
+    enabled: !devPreview,
     staleTime: 30_000,
     retry: 1,
   });
@@ -128,31 +147,58 @@ function Dashboard() {
       if (error) throw new Error(error.message);
       return (data ?? []) as Invite[];
     },
+    enabled: !devPreview,
     staleTime: 30_000,
     retry: 1,
   });
 
-  const events = useMemo(() => eventsQuery.data ?? [], [eventsQuery.data]);
+  const events = useMemo(
+    () => (devData ? devData.events : (eventsQuery.data ?? [])),
+    [devData, eventsQuery.data],
+  );
   const eventMap = useMemo(() => new Map(events.map((e) => [e.slug, e])), [events]);
 
   const settings = settingsQuery.data ?? null;
   const festivalTitle = settings ? formatEditionLabel(settings) : DEFAULT_SITE_NAME;
-  const feeAmount = settings?.feeAmount ?? 0;
-  const maxEvents = settings?.maxEvents ?? 4;
-  const registrationsOpen = settings?.registrationsOpen ?? true;
+  const feeAmount = devData ? devData.feeAmount : (settings?.feeAmount ?? 0);
+  const maxEvents = devData ? devData.maxEvents : (settings?.maxEvents ?? 4);
+  const registrationsOpen = devData
+    ? devData.registrationsOpen
+    : (settings?.registrationsOpen ?? true);
 
-  const me = profileQuery.data ?? null;
-  const regs = useMemo(() => regsTeamsQuery.data?.regs ?? [], [regsTeamsQuery.data]);
-  const teams = useMemo(() => regsTeamsQuery.data?.teams ?? {}, [regsTeamsQuery.data]);
-  const rosters = useMemo(() => regsTeamsQuery.data?.rosters ?? {}, [regsTeamsQuery.data]);
-  const invites = useMemo(() => invitesQuery.data ?? [], [invitesQuery.data]);
+  const me = devData ? devData.me : (profileQuery.data ?? null);
+  const regs = useMemo(
+    () => (devData ? devData.regs : (regsTeamsQuery.data?.regs ?? [])),
+    [devData, regsTeamsQuery.data],
+  );
+  const teams = useMemo(
+    () => (devData ? devData.teams : (regsTeamsQuery.data?.teams ?? {})),
+    [devData, regsTeamsQuery.data],
+  );
+  const rosters = useMemo(
+    () => (devData ? devData.rosters : (regsTeamsQuery.data?.rosters ?? {})),
+    [devData, regsTeamsQuery.data],
+  );
+  const invites = useMemo(
+    () => (devData ? devData.invites : (invitesQuery.data ?? [])),
+    [devData, invitesQuery.data],
+  );
 
   const refreshStudentData = useCallback(() => {
+    if (devPreview) return;
     void profileQuery.refetch();
     void regsTeamsQuery.refetch();
     void invitesQuery.refetch();
     void eventsQuery.refetch();
-  }, [profileQuery, regsTeamsQuery, invitesQuery, eventsQuery]);
+  }, [devPreview, profileQuery, regsTeamsQuery, invitesQuery, eventsQuery]);
+
+  const selectDevPreset = useCallback((preset: DashboardDevPreviewPreset) => {
+    if (!import.meta.env.DEV || typeof window === "undefined") return;
+    setDevPreset(preset);
+    const url = new URL(window.location.href);
+    url.searchParams.set("devPreview", preset);
+    window.history.replaceState({}, document.title, `${url.pathname}${url.search}`);
+  }, []);
 
   const handleSignOut = async (scope: "local" | "global") => {
     const { error } = await performSignOut(qc, scope);
@@ -166,7 +212,7 @@ function Dashboard() {
     await navigate({ to: "/auth", replace: true });
   };
 
-  if (profileQuery.isLoading) {
+  if (!devPreview && profileQuery.isLoading) {
     return (
       <div className="mx-auto max-w-6xl space-y-6 px-4 pb-16 pt-28 sm:px-5">
         <DashboardCardSkeleton lines={2} />
@@ -190,7 +236,7 @@ function Dashboard() {
     );
   }
 
-  if (profileQuery.isError) {
+  if (!devPreview && profileQuery.isError) {
     return (
       <div className="mx-auto max-w-3xl px-4 pb-16 pt-32 sm:px-5">
         <DashboardCardError
@@ -268,7 +314,36 @@ function Dashboard() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 pb-16 pt-28 sm:px-5">
-      <AnnouncementBanner text={settings?.announcement ?? null} />
+      {import.meta.env.DEV && devData && (
+        <div
+          role="region"
+          aria-label="Development dashboard preview controls"
+          className="glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber/45 bg-amber/10 px-4 py-3 text-xs"
+        >
+          <div className="flex items-center gap-2 text-foreground">
+            <Eye className="h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
+            <span>
+              <strong>Dev Preview Mode:</strong> Viewing in-memory mock student data (read-only).
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {DEV_PREVIEW_PRESETS.map((preset) => (
+              <Button
+                key={preset.id}
+                type="button"
+                size="sm"
+                variant={devPreset === preset.id ? "hero" : "outline"}
+                onClick={() => selectDevPreset(preset.id)}
+                className="min-h-8 rounded-lg px-2.5 text-xs"
+              >
+                {preset.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <AnnouncementBanner text={settings?.announcement ?? null} embedded />
 
       <DashboardHeaderCard me={me} signedInEmail={user.email ?? me.email} />
 
@@ -280,7 +355,7 @@ function Dashboard() {
         amountPaid={me.amount_paid}
         eventsJoined={regs.length}
         maxEvents={maxEvents}
-        eventsLoading={regsTeamsQuery.isLoading}
+        eventsLoading={devPreview ? false : regsTeamsQuery.isLoading}
         teamsCount={Object.keys(teams).length}
         invitesCount={invites.length}
       />
@@ -295,24 +370,34 @@ function Dashboard() {
             feeAmount={feeAmount}
             maxEvents={maxEvents}
             registrationsOpen={registrationsOpen}
-            settingsLoading={settingsQuery.isLoading && !settings}
-            settingsError={settingsQuery.isError && !settings}
+            settingsLoading={devPreview ? false : settingsQuery.isLoading && !settings}
+            settingsError={devPreview ? false : settingsQuery.isError && !settings}
+            festivalTitle={festivalTitle}
+            collegeName={settings?.collegeName}
+            logoUrl={settings?.logoUrl ?? null}
+            isDevPreview={import.meta.env.DEV && devPreview}
+            receiptOpen={receiptOpen}
+            onReceiptOpenChange={setReceiptOpen}
             onRetrySettings={() => void settingsQuery.refetch()}
             onPaymentConfirmed={refreshStudentData}
           />
 
           <TeamInvitesSection
             invites={invites}
-            loading={invitesQuery.isLoading}
-            error={invitesQuery.isError}
-            retrying={invitesQuery.isFetching}
+            loading={devPreview ? false : invitesQuery.isLoading}
+            error={devPreview ? false : invitesQuery.isError}
+            retrying={devPreview ? false : invitesQuery.isFetching}
             onRetry={() => void invitesQuery.refetch()}
             eventMap={eventMap}
             onChanged={refreshStudentData}
           />
 
           {paid && (
-            <section id="my-events" aria-label="My registered events" className="space-y-4">
+            <section
+              id="my-events"
+              aria-label="My registered events"
+              className="scroll-mt-24 space-y-4"
+            >
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>
                   <p className="section-eyebrow mb-1 text-[10px]">Registered Schedule</p>
@@ -323,9 +408,9 @@ function Dashboard() {
                 </span>
               </div>
 
-              {regsTeamsQuery.isLoading ? (
+              {!devPreview && regsTeamsQuery.isLoading ? (
                 <DashboardCardSkeleton lines={4} />
-              ) : regsTeamsQuery.isError ? (
+              ) : !devPreview && regsTeamsQuery.isError ? (
                 <DashboardCardError
                   title="Could not load your registered events"
                   onRetry={() => void regsTeamsQuery.refetch()}
@@ -360,10 +445,11 @@ function Dashboard() {
               {regs.length < maxEvents && (
                 <BrowseEvents
                   events={events}
-                  loading={eventsQuery.isLoading}
-                  error={eventsQuery.isError}
+                  loading={devPreview ? false : eventsQuery.isLoading}
+                  error={devPreview ? false : eventsQuery.isError}
                   onRetry={() => void eventsQuery.refetch()}
                   taken={regs.map((r) => r.event_slug)}
+                  registrationsOpen={registrationsOpen}
                   onChange={refreshStudentData}
                 />
               )}
@@ -381,10 +467,14 @@ function Dashboard() {
             paid={paid}
             festivalTitle={festivalTitle}
             logoUrl={settings?.logoUrl ?? null}
+            isDevPreview={import.meta.env.DEV && devPreview}
+            demoPassToken={import.meta.env.DEV && devData ? devData.demoPassToken : null}
           />
 
           <AccountCard
             email={user.email ?? me.email}
+            paid={paid}
+            onOpenReceipt={() => setReceiptOpen(true)}
             onSignOutLocal={() => handleSignOut("local")}
             onSignOutGlobal={() => handleSignOut("global")}
           />

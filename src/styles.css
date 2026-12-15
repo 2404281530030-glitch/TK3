@@ -320,3 +320,68 @@
     animation: none !important;
   }
 }
+
+@media print {
+  body[data-print-target="pass"] * {
+    visibility: hidden !important;
+  }
+
+  body[data-print-target="pass"] #festival-pass-card,
+  body[data-print-target="pass"] #festival-pass-card * {
+    visibility: visible !important;
+  }
+
+  body[data-print-target="pass"] #festival-pass-card {
+    position: fixed !important;
+    inset: 24px auto auto 50% !important;
+    transform: translateX(-50%) !important;
+    width: min(420px, calc(100vw - 32px)) !important;
+    background: #ffffff !important;
+    color: #050914 !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+  }
+
+  body[data-print-target="pass"] #festival-pass-card .text-gradient {
+    background: none !important;
+    -webkit-text-fill-color: #050914 !important;
+    color: #050914 !important;
+  }
+
+  body[data-print-target="pass"] #festival-pass-card .text-muted-foreground,
+  body[data-print-target="pass"] #festival-pass-card .text-foreground {
+    color: #0f172a !important;
+  }
+
+  body[data-print-target="pass"] .no-print,
+  body[data-print-target="receipt"] .no-print {
+    display: none !important;
+  }
+
+  body[data-print-target="receipt"] * {
+    visibility: hidden !important;
+  }
+
+  body[data-print-target="receipt"] #fee-receipt-sheet,
+  body[data-print-target="receipt"] #fee-receipt-sheet * {
+    visibility: visible !important;
+  }
+
+  body[data-print-target="receipt"] #fee-receipt-sheet {
+    position: fixed !important;
+    inset: 24px auto auto 50% !important;
+    transform: translateX(-50%) !important;
+    width: min(680px, calc(100vw - 32px)) !important;
+    background: #ffffff !important;
+    color: #050914 !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 16px !important;
+    box-shadow: none !important;
+  }
+
+  body[data-print-target="receipt"] #fee-receipt-sheet .text-muted-foreground,
+  body[data-print-target="receipt"] #fee-receipt-sheet .text-foreground {
+    color: #0f172a !important;
+  }
+}

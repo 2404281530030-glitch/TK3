@@ -187,11 +187,11 @@ export function MyEvent({
             <div className="mt-4 rounded-xl border border-border/70 bg-secondary/20 p-4">
               {team ? (
                 <>
-                  <p className="mb-0 flex flex-wrap items-center gap-2 font-medium text-foreground">
+                  <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
                     <Users className="h-4 w-4 text-primary" aria-hidden="true" />
                     <span className="break-words">{team.name}</span>
                     {isLeader && <Badge variant="outline">Leader</Badge>}
-                  </p>
+                  </div>
                   <ul className="mt-2.5 space-y-1.5 text-xs sm:text-sm">
                     {roster.map((m) => (
                       <li

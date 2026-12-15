@@ -108,7 +108,7 @@ export function getDashboardNextStep(input: DashboardNextStepInput): DashboardNe
     };
   }
 
-  if (input.pendingInvitesCount > 0) {
+  if (input.pendingInvitesCount > 0 && input.eventsCount < input.maxEvents) {
     return {
       key: "review_invites",
       badge: "Team invite waiting",
