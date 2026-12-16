@@ -189,26 +189,13 @@ export function TurnstileWidget({
 
   return (
     <div className="space-y-2">
-      <div ref={containerRef} className="min-h-[66px]" aria-label="Human security verification" />
+      <div
+        ref={containerRef}
+        className={statusError ? "hidden" : "min-h-[66px]"}
+        aria-label="Human security verification"
+      />
       {(stalled || statusError) && !verifiedByTurnstile && (
-        <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-3">
-          {statusError && (
-            <div
-              role="alert"
-              className="flex items-center justify-between gap-2 text-xs text-destructive"
-            >
-              <span>{statusError}</span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setReloadNonce((n) => n + 1)}
-                className="h-7 px-2 text-xs"
-              >
-                <RefreshCw className="mr-1 h-3 w-3" aria-hidden="true" /> Retry
-              </Button>
-            </div>
-          )}
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-3">
           <div className="flex items-center gap-2.5">
             <Checkbox
               id="turnstile-fallback-check"
@@ -221,11 +208,21 @@ export function TurnstileWidget({
             />
             <Label
               htmlFor="turnstile-fallback-check"
-              className="cursor-pointer text-xs font-medium"
+              className="cursor-pointer text-sm font-medium"
             >
               Verify you are human
             </Label>
           </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            className="h-7 px-2 text-xs text-muted-foreground"
+            title="Retry Cloudflare verification"
+          >
+            <RefreshCw className="mr-1 h-3 w-3" aria-hidden="true" /> Retry
+          </Button>
         </div>
       )}
     </div>
