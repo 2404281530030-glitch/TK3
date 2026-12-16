@@ -1,0 +1,239 @@
+import { z } from "zod";
+import { isAllowedPublicAssetUrl } from "@/lib/validation/event";
+
+const CTRL_OR_ANGLE_RE = /[<>]|[\p{Cc}\p{Cf}]/u;
+
+function hasUnsafeMultilineChars(val: string): boolean {
+  if (val.includes("<") || val.includes(">")) return true;
+  return CTRL_OR_ANGLE_RE.test(val.replace(/[\r\n]/g, ""));
+}
+
+function safeSingleText(minLen: number, maxLen: number, label: string) {
+  return z
+    .string()
+    .transform((s) => s.normalize("NFC").trim())
+    .refine((s) => !CTRL_OR_ANGLE_RE.test(s), {
+      message: `${label} cannot contain '<', '>', or control characters.`,
+    })
+    .refine((s) => s.length >= minLen && s.length <= maxLen, {
+      message: `${label} must be ${minLen}–${maxLen} characters.`,
+    });
+}
+
+function safeMultiText(minLen: number, maxLen: number, label: string) {
+  return z
+    .string()
+    .transform((s) => s.normalize("NFC").trim())
+    .refine((s) => !hasUnsafeMultilineChars(s), {
+      message: `${label} cannot contain '<', '>', or control characters.`,
+    })
+    .refine((s) => s.length >= minLen && s.length <= maxLen, {
+      message: `${label} must be ${minLen}–${maxLen} characters.`,
+    });
+}
+
+const optionalAssetUrl = z
+  .string()
+  .nullable()
+  .optional()
+  .transform((v) => {
+    const t = v?.trim() ?? "";
+    return t ? t : null;
+  })
+  .refine((v) => isAllowedPublicAssetUrl(v), {
+    message: "Image URL must be a local '/...' asset or uploaded to project storage.",
+  });
+
+const optionalHttpsUrl = z
+  .string()
+  .nullable()
+  .optional()
+  .transform((v) => {
+    const t = v?.trim() ?? "";
+    return t ? t : null;
+  })
+  .refine((v) => v === null || /^https:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/.test(v), {
+    message: "Website URL must use https://.",
+  });
+
+export const PARTICIPANT_MODERATION_REASON_MAX = 300;
+
+export const blockParticipantSchema = z
+  .object({
+    userId: z.string().uuid(),
+    blocked: z.boolean(),
+    reason: z
+      .string()
+      .nullable()
+      .optional()
+      .transform((v) => v?.trim() || null)
+      .refine(
+        (v) =>
+          v === null ||
+          (v.length <= PARTICIPANT_MODERATION_REASON_MAX && !CTRL_OR_ANGLE_RE.test(v)),
+        {
+          message: "Reason must be <= 300 plain-text characters.",
+        },
+      ),
+  })
+  .strict();
+
+export const softDeleteParticipantSchema = z
+  .object({
+    userId: z.string().uuid(),
+    reason: z
+      .string()
+      .nullable()
+      .optional()
+      .transform((v) => v?.trim() || null)
+      .refine(
+        (v) =>
+          v === null ||
+          (v.length <= PARTICIPANT_MODERATION_REASON_MAX && !CTRL_OR_ANGLE_RE.test(v)),
+        {
+          message: "Reason must be <= 300 plain-text characters.",
+        },
+      ),
+  })
+  .strict();
+
+export const teamMemberSchema = z
+  .object({
+    id: z.string().uuid().optional(),
+    name: safeSingleText(2, 80, "Member name"),
+    designation: safeSingleText(2, 80, "Designation"),
+    department: safeSingleText(0, 80, "Department").default(""),
+    bio: safeMultiText(0, 400, "Bio").default(""),
+    photoUrl: optionalAssetUrl,
+    linkedinUrl: optionalHttpsUrl,
+    sortOrder: z.number().int().min(0).max(10000).default(100),
+    isActive: z.boolean().default(true),
+  })
+  .strict();
+
+export const SPONSOR_CATEGORIES = [
+  "Title",
+  "Platinum",
+  "Gold",
+  "Silver",
+  "Partner",
+  "Community",
+] as const;
+
+export const sponsorSchema = z
+  .object({
+    id: z.string().uuid().optional(),
+    name: safeSingleText(2, 100, "Sponsor name"),
+    category: z.enum(SPONSOR_CATEGORIES).default("Partner"),
+    logoUrl: optionalAssetUrl,
+    websiteUrl: optionalHttpsUrl,
+    sortOrder: z.number().int().min(0).max(10000).default(100),
+    isActive: z.boolean().default(true),
+  })
+  .strict();
+
+export const couponSchema = z
+  .object({
+    id: z.string().uuid().optional(),
+    code: z
+      .string()
+      .trim()
+      .transform((v) => v.toUpperCase())
+      .refine((v) => /^[A-Z0-9_-]{3,32}$/.test(v), {
+        message: "Coupon code must be 3–32 characters (A–Z, 0–9, _ or -).",
+      }),
+    description: safeSingleText(0, 200, "Description").default(""),
+    discountType: z.enum(["percentage", "flat_paise"]),
+    discountValue: z.number().int().positive("Discount value must be > 0."),
+    maxDiscountPaise: z.number().int().positive().nullable().optional(),
+    minOrderPaise: z.number().int().min(0).max(5000000).default(0),
+    maxUses: z.number().int().positive().max(100000).nullable().optional(),
+    expiresAt: z
+      .string()
+      .nullable()
+      .optional()
+      .transform((v) => v?.trim() || null),
+    isActive: z.boolean().default(true),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.discountType === "percentage" && data.discountValue > 100) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["discountValue"],
+        message: "Percentage discount cannot exceed 100%.",
+      });
+    }
+    if (data.discountType === "flat_paise" && data.discountValue > 5_000_000) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["discountValue"],
+        message: "Flat discount cannot exceed ₹50,000.",
+      });
+    }
+  });
+
+export const OPERATIONAL_STAFF_ROLES = [
+  "admin",
+  "event_manager",
+  "finance_admin",
+  "finance",
+  "content_manager",
+  "team_manager",
+  "support_admin",
+  "viewer",
+] as const;
+
+export const staffInviteSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().email("Enter a valid staff email address.").max(254),
+    role: z.enum(OPERATIONAL_STAFF_ROLES),
+    note: safeSingleText(0, 300, "Note").default(""),
+  })
+  .strict();
+
+export const announcementSchema = z
+  .object({
+    title: safeSingleText(2, 120, "Title"),
+    body: safeMultiText(2, 1000, "Announcement message"),
+    audience: z.enum(["all", "paid", "event"]).default("all"),
+    eventId: z.string().uuid().nullable().optional(),
+    isActive: z.boolean().default(true),
+    expiresAt: z
+      .string()
+      .nullable()
+      .optional()
+      .transform((v) => v?.trim() || null),
+  })
+  .strict();
+
+export const notificationBroadcastSchema = z
+  .object({
+    subject: safeSingleText(3, 140, "Subject"),
+    message: safeMultiText(5, 2000, "Message"),
+    segment: z.enum(["all", "paid", "pending"]).default("paid"),
+  })
+  .strict();
+
+export const refundRequestSchema = z
+  .object({
+    paymentId: z.string().uuid(),
+    amountRupees: z.number().int().positive("Refund amount must be positive."),
+    reason: safeSingleText(3, 300, "Refund reason"),
+    cancelRegistration: z.boolean().default(false),
+  })
+  .strict();
+
+export const issueCertificatesSchema = z
+  .object({
+    eventId: z.string().uuid(),
+    kind: z.enum(["participation", "merit", "winner"]).default("participation"),
+  })
+  .strict();
+
+export const revokeCertificateSchema = z
+  .object({
+    certificateId: z.string().uuid(),
+    reason: safeSingleText(3, 300, "Revocation reason"),
+  })
+  .strict();

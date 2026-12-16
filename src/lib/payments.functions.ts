@@ -5,6 +5,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { AppError, SERVER_NOT_CONFIGURED_MESSAGE } from "@/lib/errors";
 import { assertServerEnv, getSupabaseAdminSafe, REQUIRED_RAZORPAY_ENV } from "@/lib/server-env";
 import { asExtendedParticipantsQuery } from "@/lib/supabase-extended";
+import { isValidCollegeName } from "@/lib/validation/profile";
 import { isConfirmedPayment, type GatewayOrder, type GatewayPayment } from "./payment-validation";
 
 function keys() {
@@ -34,7 +35,9 @@ export const createFeeOrder = createServerFn({ method: "POST" })
       }>();
     if (error || !me) throw new Error("Participant profile not found");
     if (me.payment_status === "paid") throw new Error("Fee already paid");
-    if (!me.profile_completed) throw new Error("Complete your profile first");
+    if (!me.profile_completed || !isValidCollegeName(me.college)) {
+      throw new Error("Complete your profile and enter your college name first");
+    }
 
     const { data: settings } = await supabase
       .from("settings")

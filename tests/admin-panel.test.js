@@ -1,0 +1,412 @@
+import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  buildCollegeEventBreakdown,
+  buildCollegeLeaderboard,
+  buildDailyRegistrationSeries,
+  buildEventPerformanceRows,
+  buildPaymentBreakdown,
+  extractDistinctColleges,
+} from "../src/lib/admin-analytics";
+import {
+  ADMIN_THEME_STORAGE_KEY,
+  DEFAULT_ADMIN_THEME,
+  normalizeAdminTheme,
+  persistAdminTheme,
+  readStoredAdminTheme,
+} from "../src/lib/admin-theme";
+import { decryptAndVerifyBackupPayload, encryptBackupPayload } from "../src/lib/backup-crypto";
+import {
+  couponSchema,
+  sponsorSchema,
+  staffInviteSchema,
+  teamMemberSchema,
+} from "../src/lib/validation/admin";
+
+const ROOT = path.resolve(import.meta.dir, "..");
+
+function makeParticipant(overrides = {}) {
+  return {
+    user_id: "00000000-0000-4000-8000-000000000001",
+    participant_code: "TK3-ABC2345",
+    full_name: "Aarav Sharma",
+    email: "aarav@kit.ac.in",
+    phone: "9810293847",
+    college: "Kashi Institute of Technology",
+    branch: "CSE",
+    year: "2nd Year",
+    payment_status: "paid",
+    amount_paid: 99,
+    razorpay_order_id: "order_123",
+    razorpay_payment_id: "pay_123",
+    paid_at: "2026-12-16T03:00:00.000Z", // 08:30 IST on 2026-12-16
+    notes: null,
+    created_at: "2026-12-16T02:00:00.000Z", // 07:30 IST on 2026-12-16
+    updated_at: "2026-12-16T03:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("admin theme preference helpers", () => {
+  test("defaults to light and normalizes invalid values safely", () => {
+    expect(DEFAULT_ADMIN_THEME).toBe("light");
+    expect(normalizeAdminTheme("dark")).toBe("dark");
+    expect(normalizeAdminTheme("light")).toBe("light");
+    expect(normalizeAdminTheme("neon")).toBe("light");
+    expect(readStoredAdminTheme(null)).toBe("light");
+  });
+
+  test("persists and reads theme from storage and tolerates storage exceptions", () => {
+    const store = new Map();
+    const storage = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+    };
+
+    persistAdminTheme("dark", storage);
+    expect(store.get(ADMIN_THEME_STORAGE_KEY)).toBe("dark");
+    expect(readStoredAdminTheme(storage)).toBe("dark");
+
+    persistAdminTheme("light", storage);
+    expect(readStoredAdminTheme(storage)).toBe("light");
+
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error("Blocked");
+      },
+      setItem: () => {
+        throw new Error("Quota");
+      },
+    };
+    expect(() => persistAdminTheme("dark", throwingStorage)).not.toThrow();
+    expect(readStoredAdminTheme(throwingStorage)).toBe("light");
+  });
+});
+
+describe("admin analytics aggregations (Asia/Kolkata)", () => {
+  test("computes payment breakdown and today signups accurately", () => {
+    const nowMs = Date.parse("2026-12-16T09:00:00+05:30");
+    const people = [
+      makeParticipant({
+        user_id: "u1",
+        payment_status: "paid",
+        amount_paid: 99,
+        razorpay_payment_id: "pay_1",
+      }),
+      makeParticipant({
+        user_id: "u2",
+        payment_status: "paid",
+        amount_paid: 149,
+        razorpay_payment_id: null,
+        created_at: "2026-12-15T20:00:00.000Z", // 01:30 IST on 2026-12-16!
+      }),
+      makeParticipant({
+        user_id: "u3",
+        payment_status: "pending",
+        amount_paid: 0,
+        razorpay_payment_id: null,
+        created_at: "2026-12-14T10:00:00.000Z",
+      }),
+      makeParticipant({
+        user_id: "u4",
+        payment_status: "refunded",
+        amount_paid: 0,
+        razorpay_payment_id: null,
+        created_at: "2026-12-13T10:00:00.000Z",
+      }),
+    ];
+
+    const summary = buildPaymentBreakdown(people, nowMs);
+    expect(summary).toEqual({
+      totalUsers: 4,
+      paidCount: 2,
+      pendingCount: 1,
+      refundedCount: 1,
+      onlinePaidCount: 1,
+      manualPaidCount: 1,
+      totalRevenue: 248,
+      todaySignups: 2,
+    });
+  });
+
+  test("groups daily registration series across UTC midnight in Asia/Kolkata", () => {
+    const nowMs = Date.parse("2026-12-16T12:00:00+05:30");
+    const people = [
+      // 2026-12-15T20:00Z = 2026-12-16 01:30 IST -> must land on 2026-12-16
+      makeParticipant({
+        user_id: "u1",
+        created_at: "2026-12-15T20:00:00.000Z",
+        paid_at: "2026-12-15T20:05:00.000Z",
+        amount_paid: 99,
+      }),
+    ];
+
+    const series = buildDailyRegistrationSeries(people, 3, nowMs);
+    expect(series.length).toBe(3);
+    expect(series.map((d) => d.dateKey)).toEqual(["2026-12-14", "2026-12-15", "2026-12-16"]);
+    expect(series[2]?.signups).toBe(1);
+    expect(series[2]?.paidCount).toBe(1);
+    expect(series[2]?.revenue).toBe(99);
+  });
+
+  test("computes event performance and college leaderboard accurately", () => {
+    const people = [
+      makeParticipant({
+        user_id: "u1",
+        college: "KIT Varanasi",
+        payment_status: "paid",
+        amount_paid: 99,
+      }),
+      makeParticipant({
+        user_id: "u2",
+        college: "kit varanasi",
+        payment_status: "pending",
+        amount_paid: 0,
+      }),
+      makeParticipant({
+        user_id: "u3",
+        college: "IIT BHU",
+        payment_status: "paid",
+        amount_paid: 199,
+      }),
+    ];
+    const eventsMeta = [
+      {
+        slug: "robo-wars",
+        title: "Robo Wars",
+        status: "published",
+        min_team: 2,
+        max_team: 4,
+        seats_total: 10,
+        sort_order: 1,
+      },
+      {
+        slug: "code-sprint",
+        title: "Code Sprint",
+        status: "draft",
+        min_team: 1,
+        max_team: 1,
+        seats_total: null,
+        sort_order: 2,
+      },
+    ];
+    const regs = [
+      {
+        id: "r1",
+        user_id: "u1",
+        event_slug: "robo-wars",
+        team_id: "t1",
+        created_at: "2026-12-16T03:00:00.000Z",
+      },
+      {
+        id: "r2",
+        user_id: "u2",
+        event_slug: "robo-wars",
+        team_id: "t1",
+        created_at: "2026-12-16T03:05:00.000Z",
+      },
+      {
+        id: "r3",
+        user_id: "u3",
+        event_slug: "code-sprint",
+        team_id: null,
+        created_at: "2026-12-16T03:10:00.000Z",
+      },
+    ];
+    const teams = [
+      {
+        id: "t1",
+        name: "MechBots",
+        event_slug: "robo-wars",
+        leader_id: "u1",
+        created_at: "2026-12-16T03:00:00.000Z",
+      },
+    ];
+
+    const eventRows = buildEventPerformanceRows(eventsMeta, regs, teams, people);
+    expect(eventRows[0]).toEqual({
+      slug: "robo-wars",
+      title: "Robo Wars",
+      status: "published",
+      registrations: 2,
+      paidRegistrations: 1,
+      teamsCount: 1,
+      seatsTotal: 10,
+      fillPercent: 20,
+      directFeeAmount: 0,
+      collectedRevenue: 99,
+      grossAttendeePaid: 99,
+      collegesCount: 1,
+    });
+    expect(eventRows[1]?.fillPercent).toBeNull();
+    expect(eventRows[1]?.collectedRevenue).toBe(199);
+
+    const colleges = buildCollegeLeaderboard(people);
+    expect(colleges[0]).toEqual({
+      college: "KIT Varanasi",
+      totalUsers: 2,
+      paidUsers: 1,
+      revenue: 99,
+    });
+    expect(colleges[1]).toEqual({
+      college: "IIT BHU",
+      totalUsers: 1,
+      paidUsers: 1,
+      revenue: 199,
+    });
+
+    expect(extractDistinctColleges(people)).toEqual(["IIT BHU", "KIT Varanasi"]);
+
+    const collegeEventRows = buildCollegeEventBreakdown(people, regs, eventsMeta);
+    expect(collegeEventRows).toEqual([
+      {
+        college: "IIT BHU",
+        eventSlug: "code-sprint",
+        eventTitle: "Code Sprint",
+        totalStudents: 1,
+        paidStudents: 1,
+        totalPaid: 199,
+        grossPaid: 199,
+      },
+      {
+        college: "KIT Varanasi",
+        eventSlug: "robo-wars",
+        eventTitle: "Robo Wars",
+        totalStudents: 2,
+        paidStudents: 1,
+        totalPaid: 99,
+        grossPaid: 99,
+      },
+    ]);
+  });
+});
+
+describe("admin session isolation & static security", () => {
+  test("admin auth middleware and server functions stay isolated from participant client", () => {
+    const middlewareSrc = fs.readFileSync(
+      path.join(ROOT, "src/lib/admin-auth-middleware.ts"),
+      "utf8",
+    );
+    const fnSrc = fs.readFileSync(path.join(ROOT, "src/lib/admin.functions.ts"), "utf8");
+
+    expect(middlewareSrc).toContain("X-Admin-Authorization");
+    expect(middlewareSrc).toContain("@/lib/admin-client");
+    expect(middlewareSrc).not.toContain("@/integrations/supabase/client");
+    expect(middlewareSrc).toContain("user_roles");
+    expect(middlewareSrc).toContain("role_permissions");
+
+    expect(fnSrc).toContain("attachAdminAuth");
+    expect(fnSrc).toContain("requireAdminAuth");
+    expect(fnSrc).toContain("isConfirmedPayment");
+    expect(fnSrc).not.toContain("requireSupabaseAuth");
+  });
+
+  test("all admin files avoid motion modules, dangerouslySetInnerHTML, and select('*')", () => {
+    const adminDir = path.join(ROOT, "src/components/admin");
+    const files = [
+      path.join(ROOT, "src/routes/admin.tsx"),
+      path.join(ROOT, "src/components/AdminLogin.tsx"),
+      ...fs.readdirSync(adminDir).map((name) => path.join(adminDir, name)),
+    ];
+
+    for (const filePath of files) {
+      const code = fs.readFileSync(filePath, "utf8");
+      expect(code).not.toMatch(/lib\/motion|components\/motion|components\/welcome/);
+      expect(code).not.toContain("dangerouslySetInnerHTML");
+      expect(code).not.toContain('.select("*")');
+    }
+  });
+
+  test("backup crypto round-trips AES-256-GCM payloads and rejects tampering or bad passphrases", async () => {
+    const payload = JSON.stringify({
+      schema: "techkriti-3.0",
+      participants: [{ code: "TK3-ABC" }],
+    });
+    const pass = "Techkriti-Strong-Passphrase-2027!";
+    const envelope = await encryptBackupPayload(payload, pass);
+
+    expect(envelope.format).toBe("tk3-backup-v1");
+    expect(envelope.alg).toBe("AES-256-GCM");
+
+    const verified = await decryptAndVerifyBackupPayload(envelope, pass);
+    expect(verified.verifiedChecksum).toBe(true);
+    expect(verified.plaintextJson).toBe(payload);
+
+    await expect(
+      decryptAndVerifyBackupPayload(envelope, "Wrong-Passphrase-2027!"),
+    ).rejects.toThrow();
+
+    await expect(
+      decryptAndVerifyBackupPayload({ ...envelope, plaintextSha256: "0".repeat(64) }, pass),
+    ).rejects.toThrow();
+  });
+
+  test("admin validation schemas normalize coupons, reject XSS in team/sponsors, and restrict staff roles", () => {
+    const coupon = couponSchema.parse({
+      code: " kit20 ",
+      discountType: "percentage",
+      discountValue: 20,
+    });
+    expect(coupon.code).toBe("KIT20");
+
+    expect(
+      couponSchema.safeParse({
+        code: "BAD",
+        discountType: "percentage",
+        discountValue: 150,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      teamMemberSchema.safeParse({
+        name: "<script>alert(1)</script>",
+        designation: "Lead",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      sponsorSchema.safeParse({
+        name: "Acme Corp",
+        category: "Platinum",
+        websiteUrl: "http://insecure.example.com",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      staffInviteSchema.safeParse({
+        email: "attacker@example.com",
+        role: "super_admin",
+      }).success,
+    ).toBe(false);
+  });
+
+  test("Razorpay webhook and admin ops enforce signature check and RBAC assertions", () => {
+    const webhookSrc = fs.readFileSync(
+      path.join(ROOT, "src/routes/api/webhooks/razorpay.ts"),
+      "utf8",
+    );
+    const opsSrc = fs.readFileSync(path.join(ROOT, "src/lib/admin-ops.functions.ts"), "utf8");
+
+    expect(webhookSrc).toContain("x-razorpay-signature");
+    expect(webhookSrc).toContain("timingSafeEqual");
+    expect(webhookSrc).toContain("RAZORPAY_WEBHOOK_SECRET");
+    expect(opsSrc).toContain("assertAdminPermission");
+    expect(opsSrc).toContain("requireAdminAuth");
+    expect(opsSrc).not.toContain("requireSupabaseAuth");
+  });
+
+  test("coordinator dual login card and helper use isolated adminClient without student client or motion", () => {
+    const helperSrc = fs.readFileSync(path.join(ROOT, "src/lib/admin-auth-client.ts"), "utf8");
+    const cardSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/CoordinatorAuthCard.tsx"),
+      "utf8",
+    );
+
+    expect(helperSrc).toContain("@/lib/admin-client");
+    expect(helperSrc).not.toContain("@/integrations/supabase/client");
+    expect(cardSrc).toContain("signInOrganiserWithPassword");
+    expect(cardSrc).not.toContain("@/integrations/supabase/client");
+    expect(cardSrc).not.toMatch(/lib\/motion|components\/motion|components\/welcome/);
+  });
+});

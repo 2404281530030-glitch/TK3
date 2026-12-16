@@ -232,6 +232,32 @@ export const eventFormSchema = z
       }),
     showCoordinatorContact: z.boolean().default(false),
     adminNotes: safeMultilineText(1000, "Admin notes").default(""),
+    kind: z.enum(["event", "workshop"]).default("event"),
+    instructorName: z
+      .string()
+      .nullable()
+      .optional()
+      .transform((v) => {
+        const trimmed = v?.trim() ?? "";
+        return trimmed ? trimmed : null;
+      })
+      .refine(
+        (v) => v === null || (!hasDisallowedChars(v, false) && v.length >= 2 && v.length <= 100),
+        {
+          message: "Instructor name must be 2–100 plain-text characters.",
+        },
+      ),
+    instructorBio: z
+      .string()
+      .nullable()
+      .optional()
+      .transform((v) => {
+        const trimmed = v?.trim() ?? "";
+        return trimmed ? trimmed : null;
+      })
+      .refine((v) => v === null || (!hasDisallowedChars(v, true) && v.length <= 800), {
+        message: "Instructor bio cannot exceed 800 characters or contain '<'/'>'.",
+      }),
     status: z.enum(["draft", "published", "archived"]).default("draft"),
     sortOrder: z.number().int().min(0).max(10000).default(100),
   })

@@ -122,14 +122,50 @@ export const mobileSchema = z
     return normalized;
   });
 
+const PLACEHOLDER_COLLEGE_NAMES = new Set([
+  "na",
+  "n/a",
+  "none",
+  "nil",
+  "null",
+  "unknown",
+  "not applicable",
+  "test",
+  "testing",
+  "abc",
+  "xyz",
+  "college",
+  "school",
+  "other",
+]);
+
+export function isValidCollegeName(raw: string): boolean {
+  if (typeof raw !== "string") return false;
+  if (hasDisallowedInvisibleOrControl(raw, true)) return false;
+  const normalized = collapseSingleSpaces(raw);
+  if (normalized.length < 3 || normalized.length > 120) return false;
+  if (!/\p{L}.*\p{L}/u.test(normalized)) return false;
+  const lowered = normalized.toLowerCase().replace(/\./g, "");
+  if (
+    PLACEHOLDER_COLLEGE_NAMES.has(normalized.toLowerCase()) ||
+    PLACEHOLDER_COLLEGE_NAMES.has(lowered)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export const collegeSchema = z
   .string()
   .refine((val) => !hasDisallowedInvisibleOrControl(val, true), {
     message: "College name contains disallowed characters.",
   })
   .transform(collapseSingleSpaces)
-  .refine((val) => val.length >= 2 && val.length <= 120, {
-    message: "College name must be between 2 and 120 characters.",
+  .refine((val) => val.length >= 3 && val.length <= 120, {
+    message: "College name must be between 3 and 120 characters.",
+  })
+  .refine(isValidCollegeName, {
+    message: "Please enter a valid college or institute name (not N/A, None, or placeholders).",
   });
 
 export const branchSchema = z

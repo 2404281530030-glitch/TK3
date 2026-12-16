@@ -385,3 +385,94 @@
     color: #0f172a !important;
   }
 }
+
+/*
+ * Scoped Admin Panel Theme Tokens (Dark + Light mode isolated to /admin).
+ * Applied on <html> only while /admin is mounted so public neon pages stay unchanged
+ * and Radix Portals (dialogs, popovers, selects) inherit the active admin theme.
+ */
+html.admin-theme-light {
+  color-scheme: light;
+  --background: oklch(0.978 0.005 245);
+  --foreground: oklch(0.185 0.028 255);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.185 0.028 255);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.185 0.028 255);
+  --sky: oklch(0.55 0.175 238);
+  --azure: oklch(0.49 0.16 242);
+  --crimson: oklch(0.56 0.21 15);
+  --amber: oklch(0.68 0.16 70);
+  --primary: oklch(0.53 0.175 238);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.945 0.01 245);
+  --secondary-foreground: oklch(0.24 0.028 255);
+  --muted: oklch(0.945 0.01 245);
+  --muted-foreground: oklch(0.46 0.022 252);
+  --accent: oklch(0.935 0.018 242);
+  --accent-foreground: oklch(0.22 0.03 255);
+  --destructive: oklch(0.55 0.215 24);
+  --destructive-foreground: oklch(0.99 0 0);
+  --success: oklch(0.54 0.16 155);
+  --warning: oklch(0.68 0.16 70);
+  --border: oklch(0.22 0.025 250 / 11%);
+  --input: oklch(0.22 0.025 250 / 16%);
+  --ring: oklch(0.53 0.175 238);
+  --chart-1: oklch(0.55 0.175 238);
+  --chart-2: oklch(0.54 0.16 155);
+  --chart-3: oklch(0.68 0.16 70);
+  --chart-4: oklch(0.56 0.21 15);
+  --chart-5: oklch(0.49 0.16 242);
+  --sidebar: oklch(0.995 0.002 245);
+  --sidebar-foreground: oklch(0.185 0.028 255);
+  --sidebar-primary: oklch(0.53 0.175 238);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.94 0.02 240);
+  --sidebar-accent-foreground: oklch(0.2 0.03 255);
+  --sidebar-border: oklch(0.22 0.025 250 / 10%);
+  --sidebar-ring: oklch(0.53 0.175 238);
+  --shadow-glow: 0 10px 30px -12px oklch(0.25 0.04 250 / 14%);
+}
+
+html.admin-theme-dark {
+  color-scheme: dark;
+  --background: oklch(0.13 0.022 258);
+  --foreground: oklch(0.97 0.008 250);
+  --card: oklch(0.172 0.025 256);
+  --card-foreground: oklch(0.97 0.008 250);
+  --popover: oklch(0.175 0.026 256);
+  --popover-foreground: oklch(0.97 0.008 250);
+  --sky: oklch(0.71 0.17 236);
+  --azure: oklch(0.6 0.155 240);
+  --crimson: oklch(0.64 0.22 14);
+  --amber: oklch(0.77 0.165 74);
+  --primary: oklch(0.71 0.17 236);
+  --primary-foreground: oklch(0.13 0.022 258);
+  --secondary: oklch(0.22 0.028 256);
+  --secondary-foreground: oklch(0.96 0.008 250);
+  --muted: oklch(0.215 0.025 256);
+  --muted-foreground: oklch(0.74 0.022 250);
+  --accent: oklch(0.24 0.032 254);
+  --accent-foreground: oklch(0.97 0.008 250);
+  --destructive: oklch(0.63 0.22 25);
+  --destructive-foreground: oklch(0.99 0 0);
+  --success: oklch(0.75 0.17 155);
+  --warning: oklch(0.77 0.165 74);
+  --border: oklch(0.95 0.02 245 / 11%);
+  --input: oklch(0.95 0.02 245 / 16%);
+  --ring: oklch(0.71 0.17 236);
+  --chart-1: oklch(0.71 0.17 236);
+  --chart-2: oklch(0.75 0.17 155);
+  --chart-3: oklch(0.77 0.165 74);
+  --chart-4: oklch(0.64 0.22 14);
+  --chart-5: oklch(0.6 0.155 240);
+  --sidebar: oklch(0.15 0.024 258);
+  --sidebar-foreground: oklch(0.97 0.008 250);
+  --sidebar-primary: oklch(0.71 0.17 236);
+  --sidebar-primary-foreground: oklch(0.13 0.022 258);
+  --sidebar-accent: oklch(0.22 0.03 256);
+  --sidebar-accent-foreground: oklch(0.97 0.008 250);
+  --sidebar-border: oklch(0.95 0.02 245 / 10%);
+  --sidebar-ring: oklch(0.71 0.17 236);
+  --shadow-glow: 0 14px 36px -14px oklch(0.05 0.02 258 / 65%);
+}
