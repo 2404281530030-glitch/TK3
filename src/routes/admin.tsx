@@ -19,7 +19,9 @@ import {
 } from "lucide-react";
 import { adminClient as supabase } from "@/lib/admin-client";
 import { fromExtendedTable } from "@/lib/admin-extended";
+import { completeFirstLoginPasswordChange } from "@/lib/admin-ops.functions";
 import { verifyAdminServerSession } from "@/lib/admin.functions";
+import { evaluatePasswordStrength } from "@/lib/rbac";
 import {
   ADMIN_PARTICIPANT_COLUMNS,
   ADMIN_REGISTRATION_COLUMNS,
@@ -123,11 +125,128 @@ function AdminTabFallback() {
   );
 }
 
+function ForcePasswordChangeCard({
+  email,
+  onCompleted,
+  onSignOut,
+}: {
+  email: string;
+  onCompleted: () => void;
+  onSignOut: () => Promise<void>;
+}) {
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const strength = evaluatePasswordStrength(password);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (password.length < 12) {
+      setError("Password must be at least 12 characters.");
+      return;
+    }
+    if (password !== confirm) {
+      setError("Passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const res = await completeFirstLoginPasswordChange({ data: { password } });
+      if (!res.ok) {
+        setError(res.message);
+        return;
+      }
+      await supabase.auth.refreshSession();
+      toast.success(res.message);
+      onCompleted();
+    } catch {
+      setError("Could not update password. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12 text-foreground">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8"
+      >
+        <div>
+          <p className="section-eyebrow">First-Login Security</p>
+          <h1 className="font-display mt-2 text-2xl font-bold">Set your personal password</h1>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Signed in as <strong>{email}</strong>. Replace your temporary password before accessing
+            the console.
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor="first-login-pass" className="text-xs font-medium">
+            New Password (min 12 characters)
+          </label>
+          <input
+            id="first-login-pass"
+            type="password"
+            required
+            minLength={12}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+          />
+          {password.length > 0 && (
+            <p className="mb-0 text-[11px] text-muted-foreground">
+              Strength: <strong>{strength.label}</strong>
+            </p>
+          )}
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor="first-login-confirm" className="text-xs font-medium">
+            Confirm New Password
+          </label>
+          <input
+            id="first-login-confirm"
+            type="password"
+            required
+            minLength={12}
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+          />
+        </div>
+        {error && (
+          <p role="alert" className="mb-0 text-xs text-destructive">
+            {error}
+          </p>
+        )}
+        <div className="flex items-center gap-2">
+          <button
+            type="submit"
+            disabled={busy || password.length < 12 || password !== confirm}
+            className="inline-flex h-10 flex-1 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+          >
+            {busy ? "Saving…" : "Save Password & Continue"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void onSignOut()}
+            className="inline-flex h-10 items-center justify-center rounded-xl border border-border px-3 text-xs"
+          >
+            Sign out
+          </button>
+        </div>
+      </form>
+    </main>
+  );
+}
+
 function AdminGate() {
   const [status, setStatus] = useState<"loading" | "out" | "ok">("loading");
   const [email, setEmail] = useState("");
   const [roles, setRoles] = useState<string[]>(["admin"]);
   const [permissions, setPermissions] = useState<string[]>([]);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
   const [theme, setTheme] = useState<AdminTheme>(() => readStoredAdminTheme());
 
   useEffect(() => {
@@ -176,6 +295,8 @@ function AdminGate() {
       setPermissions([]);
     }
 
+    const appMeta = (data.user.app_metadata ?? {}) as Record<string, unknown>;
+    setMustChangePassword(appMeta["must_change_password"] === true);
     setEmail(data.user.email ?? "");
     setStatus("ok");
   }, []);
@@ -204,6 +325,20 @@ function AdminGate() {
   if (status === "out") {
     return (
       <AdminLogin onSignedIn={() => void verify()} theme={theme} onToggleTheme={toggleTheme} />
+    );
+  }
+
+  if (mustChangePassword) {
+    return (
+      <ForcePasswordChangeCard
+        email={email}
+        onCompleted={() => setMustChangePassword(false)}
+        onSignOut={async () => {
+          await supabase.auth.signOut();
+          setMustChangePassword(false);
+          setStatus("out");
+        }}
+      />
     );
   }
 
