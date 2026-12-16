@@ -157,13 +157,13 @@ export const citySchema = z
     message: "City may contain letters, spaces, dots, hyphens, and apostrophes.",
   });
 
-const baseProfileSchema = z
-  .object({
+const baseProfileSchema = z.strictObject(
+  {
     fullName: fullNameSchema,
     mobile: mobileSchema,
     college: collegeSchema,
     course: z.enum(COURSE_OPTIONS, {
-      errorMap: () => ({ message: "Select a valid course." }),
+      error: "Select a valid course.",
     }),
     courseOther: z
       .string()
@@ -175,7 +175,7 @@ const baseProfileSchema = z
       .transform(collapseSingleSpaces),
     branch: branchSchema,
     year: z.enum(YEAR_OPTIONS, {
-      errorMap: () => ({ message: "Select a valid academic year or semester." }),
+      error: "Select a valid academic year or semester.",
     }),
     gender: z
       .union([z.literal(""), z.enum(GENDER_VALUES)])
@@ -183,13 +183,19 @@ const baseProfileSchema = z
       .transform((val) => (val ? val : undefined)),
     city: citySchema,
     state: z.enum(INDIAN_STATES, {
-      errorMap: () => ({ message: "Select a valid Indian state or union territory." }),
+      error: "Select a valid Indian state or union territory.",
     }),
-  })
-  .strict("Unknown fields are not permitted.");
+  },
+  {
+    error: (iss) =>
+      iss.code === "unrecognized_keys" ? "Unknown fields are not permitted." : undefined,
+  },
+);
 
-function withCourseOtherRule<T extends z.ZodTypeAny>(schema: T) {
-  return schema.superRefine((data: { course: string; courseOther: string }, ctx) => {
+function withCourseOtherRule<T extends z.ZodType<{ course: string; courseOther: string }>>(
+  schema: T,
+) {
+  return schema.superRefine((data, ctx) => {
     if (data.course === "Other") {
       if (data.courseOther.length < 2 || data.courseOther.length > 60) {
         ctx.addIssue({
@@ -205,11 +211,9 @@ function withCourseOtherRule<T extends z.ZodTypeAny>(schema: T) {
 export const profileSchema = withCourseOtherRule(baseProfileSchema);
 
 export const saveProfileRequestSchema = withCourseOtherRule(
-  baseProfileSchema
-    .extend({
-      expectedVersion: z.number().int().min(0).max(1_000_000),
-    })
-    .strict("Unknown fields are not permitted."),
+  baseProfileSchema.extend({
+    expectedVersion: z.number().int().min(0).max(1_000_000),
+  }),
 );
 
 export type ProfileInput = z.input<typeof baseProfileSchema>;
