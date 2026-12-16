@@ -44,8 +44,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import {
+  CoordinatorAssignmentDialog,
+  type CoordinatorAssignmentTarget,
+} from "@/components/admin/CoordinatorAssignmentDialog";
 
 interface StaffMemberRow {
   userId: string;
@@ -61,11 +76,15 @@ interface CoordinatorRow {
   email: string;
   fullName: string;
   phone: string | null;
+  publicContactPhone?: string | null;
+  showContactToEntered?: boolean;
   status: string;
   userId: string | null;
   activatedAt: string | null;
   notes: string;
   eventIds: string[];
+  canScanEventIds?: string[];
+  canSeeContactEventIds?: string[];
 }
 
 interface StaffInviteRow {
@@ -134,7 +153,13 @@ export function StaffRbacManager({
   const [accPhone, setAccPhone] = useState("");
   const [accRole, setAccRole] = useState<SelectableStaffRole | "">("");
   const [accEventIds, setAccEventIds] = useState<string[]>([]);
+  const [accVerifierEnabled, setAccVerifierEnabled] = useState(false);
+  const [accIdentityVerified, setAccIdentityVerified] = useState(false);
+  const [accCanSeeContact, setAccCanSeeContact] = useState(false);
+  const [accPublicPhone, setAccPublicPhone] = useState("");
   const [eventSearch, setEventSearch] = useState("");
+  const [assignTarget, setAssignTarget] = useState<CoordinatorAssignmentTarget | null>(null);
+  const [disableTarget, setDisableTarget] = useState<CoordinatorRow | null>(null);
   const [accNote, setAccNote] = useState("");
   const [creatingAccount, setCreatingAccount] = useState(false);
   const [lastCreatedCreds, setLastCreatedCreds] = useState<{
@@ -226,6 +251,10 @@ export function StaffRbacManager({
       toast.error("Select at least one event for an Event Coordinator.");
       return;
     }
+    if (accRole === "coordinator" && accVerifierEnabled && !accIdentityVerified) {
+      toast.error("Confirm identity verification before enabling Entry Verifier.");
+      return;
+    }
     setCreatingAccount(true);
     try {
       const submittedEmail = accEmail.trim().toLowerCase();
@@ -239,6 +268,10 @@ export function StaffRbacManager({
           phone: accPhone,
           role: submittedRole,
           eventIds: submittedRole === "coordinator" ? accEventIds : [],
+          enableEntryVerifier: submittedRole === "coordinator" ? accVerifierEnabled : false,
+          identityVerified: submittedRole === "coordinator" ? accIdentityVerified : false,
+          canSeeContact: submittedRole === "coordinator" ? accCanSeeContact : false,
+          publicContactPhone: submittedRole === "coordinator" ? accPublicPhone : "",
           note: accNote,
         },
       });
@@ -259,6 +292,10 @@ export function StaffRbacManager({
       setAccPhone("");
       setAccRole("");
       setAccEventIds([]);
+      setAccVerifierEnabled(false);
+      setAccIdentityVerified(false);
+      setAccCanSeeContact(false);
+      setAccPublicPhone("");
       setEventSearch("");
       setAccNote("");
       await load();
@@ -545,6 +582,46 @@ export function StaffRbacManager({
                       })}
                     </div>
                   )}
+
+                  <div className="grid gap-3 border-t border-border/60 pt-3 md:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="coord-acc-pub-phone" className="text-xs">
+                        Public Contact Phone (shown to entered students)
+                      </Label>
+                      <Input
+                        id="coord-acc-pub-phone"
+                        value={accPublicPhone}
+                        onChange={(e) => setAccPublicPhone(e.target.value)}
+                        placeholder="Optional 10-digit mobile"
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium">Entry verifier (gate duty)</span>
+                        <Switch
+                          checked={accVerifierEnabled}
+                          onCheckedChange={setAccVerifierEnabled}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground">
+                          Can see participant mobile
+                        </span>
+                        <Switch checked={accCanSeeContact} onCheckedChange={setAccCanSeeContact} />
+                      </div>
+                    </div>
+                  </div>
+                  {accVerifierEnabled && (
+                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 p-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={accIdentityVerified}
+                        onChange={(e) => setAccIdentityVerified(e.target.checked)}
+                      />
+                      <span>I have verified this person&apos;s identity for gate QR scanning.</span>
+                    </label>
+                  )}
                 </div>
               )}
 
@@ -555,7 +632,8 @@ export function StaffRbacManager({
                     creatingAccount ||
                     !accRole ||
                     accPassword.length < 12 ||
-                    (accRole === "coordinator" && accEventIds.length === 0)
+                    (accRole === "coordinator" &&
+                      (accEventIds.length === 0 || (accVerifierEnabled && !accIdentityVerified)))
                   }
                 >
                   <Plus className="mr-1.5 h-4 w-4" />
@@ -661,6 +739,14 @@ export function StaffRbacManager({
                     </div>
                     {canCreateCoordinators && (
                       <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setAssignTarget(coord)}
+                        >
+                          Edit events / desk
+                        </Button>
                         {coord.userId && (
                           <Button
                             type="button"
@@ -682,7 +768,13 @@ export function StaffRbacManager({
                           type="button"
                           size="sm"
                           variant={coord.status === "active" ? "outline" : "default"}
-                          onClick={() => void handleToggleCoordinator(coord)}
+                          onClick={() => {
+                            if (coord.status === "active") {
+                              setDisableTarget(coord);
+                            } else {
+                              void handleToggleCoordinator(coord);
+                            }
+                          }}
                         >
                           {coord.status === "active" ? (
                             <>
@@ -945,6 +1037,42 @@ export function StaffRbacManager({
           </form>
         </DialogContent>
       </Dialog>
+      {/* Edit Coordinator Events & Desk Dialog */}
+      <CoordinatorAssignmentDialog
+        target={assignTarget}
+        events={events}
+        onClose={() => setAssignTarget(null)}
+        onSaved={() => void load()}
+      />
+
+      {/* Confirm Disable Coordinator */}
+      <AlertDialog
+        open={Boolean(disableTarget)}
+        onOpenChange={(open) => !open && setDisableTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disable coordinator access?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {disableTarget?.fullName} ({disableTarget?.email}) will immediately lose access to
+              event portals and entry QR scanning on their very next request.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (disableTarget) {
+                  void handleToggleCoordinator(disableTarget);
+                  setDisableTarget(null);
+                }
+              }}
+            >
+              Disable coordinator
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

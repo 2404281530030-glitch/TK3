@@ -83,7 +83,7 @@ interface DynamicRpcClient {
     upsert: (
       vals: Record<string, unknown> | Record<string, unknown>[],
       opts?: { onConflict?: string; ignoreDuplicates?: boolean },
-    ) => {
+    ) => Promise<{ error: { message: string } | null }> & {
       select: (cols: string) => {
         single: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
       };
@@ -850,10 +850,15 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
         context.supabaseAdmin.from("user_roles").select("user_id, role"),
         db
           .from("coordinators")
-          .select("id, email, full_name, phone, status, user_id, activated_at, notes, created_at")
+          .select(
+            "id, email, full_name, phone, public_contact_phone, show_contact_to_entered, status, user_id, activated_at, notes, created_at",
+          )
           .order("created_at", { ascending: false })
           .limit(300),
-        db.from("coordinator_events").select("coordinator_id, event_id").limit(1000),
+        db
+          .from("coordinator_events")
+          .select("coordinator_id, event_id, can_scan_entry, can_see_contact")
+          .limit(1000),
         db
           .from("staff_invites")
           .select("id, email, role, status, note, created_at")
@@ -878,6 +883,8 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
     }
 
     const eventsByCoord = new Map<string, string[]>();
+    const scanEventsByCoord = new Map<string, string[]>();
+    const contactEventsByCoord = new Map<string, string[]>();
     for (const row of coordEventsRes.data ?? []) {
       const cid = String(row["coordinator_id"] ?? "");
       const eid = String(row["event_id"] ?? "");
@@ -885,6 +892,16 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
       const list = eventsByCoord.get(cid);
       if (list) list.push(eid);
       else eventsByCoord.set(cid, [eid]);
+      if (row["can_scan_entry"] === true) {
+        const sl = scanEventsByCoord.get(cid);
+        if (sl) sl.push(eid);
+        else scanEventsByCoord.set(cid, [eid]);
+      }
+      if (row["can_see_contact"] === true) {
+        const cl = contactEventsByCoord.get(cid);
+        if (cl) cl.push(eid);
+        else contactEventsByCoord.set(cid, [eid]);
+      }
     }
 
     const coordinators = (coordsRes.data ?? []).map((c) => {
@@ -894,11 +911,15 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
         email: String(c["email"] ?? ""),
         fullName: String(c["full_name"] ?? ""),
         phone: c["phone"] ? String(c["phone"]) : null,
+        publicContactPhone: c["public_contact_phone"] ? String(c["public_contact_phone"]) : null,
+        showContactToEntered: c["show_contact_to_entered"] !== false,
         status: String(c["status"] ?? "invited"),
         userId: c["user_id"] ? String(c["user_id"]) : null,
         activatedAt: c["activated_at"] ? String(c["activated_at"]) : null,
         notes: String(c["notes"] ?? ""),
         eventIds: eventsByCoord.get(id) ?? [],
+        canScanEventIds: scanEventsByCoord.get(id) ?? [],
+        canSeeContactEventIds: contactEventsByCoord.get(id) ?? [],
       };
     });
 
@@ -1106,6 +1127,7 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
             email: v.email,
             full_name: v.fullName,
             phone: v.phone || null,
+            public_contact_phone: v.publicContactPhone || null,
             status: "active",
             user_id: targetUserId,
             invited_by: context.adminUserId,
@@ -1127,11 +1149,17 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
       const coordinatorId = String(coordUpsert.data["id"]);
       await db.from("coordinator_events").delete().eq("coordinator_id", coordinatorId);
       if (v.eventIds.length > 0) {
-        const assignRes = await context.supabaseAdmin.from("coordinator_events").upsert(
+        const nowIso = new Date().toISOString();
+        const canScan = Boolean(v.enableEntryVerifier && v.identityVerified);
+        const assignRes = await db.from("coordinator_events").upsert(
           v.eventIds.map((eventId) => ({
             coordinator_id: coordinatorId,
             event_id: eventId,
             assigned_by: context.adminUserId,
+            can_scan_entry: canScan,
+            entry_approved_by: canScan ? context.adminUserId : null,
+            entry_approved_at: canScan ? nowIso : null,
+            can_see_contact: Boolean(v.canSeeContact),
           })),
           { onConflict: "coordinator_id,event_id", ignoreDuplicates: true },
         );

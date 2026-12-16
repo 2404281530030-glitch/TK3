@@ -212,6 +212,17 @@ export const createStaffAccountSchema = z
       }),
     role: z.enum(COORDINATOR_AND_STAFF_ROLES),
     eventIds: z.array(z.string().uuid()).max(25).optional().default([]),
+    enableEntryVerifier: z.boolean().optional().default(false),
+    identityVerified: z.boolean().optional().default(false),
+    canSeeContact: z.boolean().optional().default(false),
+    publicContactPhone: z
+      .string()
+      .trim()
+      .optional()
+      .default("")
+      .refine((v) => v === "" || /^[6-9][0-9]{9}$/.test(v), {
+        message: "Public contact phone must be a 10-digit Indian mobile number or left blank.",
+      }),
     note: safeSingleText(0, 300, "Note").default(""),
   })
   .strict()
@@ -221,6 +232,13 @@ export const createStaffAccountSchema = z
         code: z.ZodIssueCode.custom,
         path: ["eventIds"],
         message: "Select at least one event for an Event Coordinator.",
+      });
+    }
+    if (data.role === "coordinator" && data.enableEntryVerifier && !data.identityVerified) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["identityVerified"],
+        message: "Confirm identity verification before enabling Entry Verifier access.",
       });
     }
   });

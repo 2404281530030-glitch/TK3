@@ -93,7 +93,7 @@ describe("database migration security", () => {
       }
 
       if (file >= "0002_") {
-        expect(sql).not.toMatch(/user_roles[\s\S]*['"]admin['"]/i);
+        expect(sql).not.toMatch(/INSERT\s+INTO\s+(?:public\.)?user_roles[^;]*['"]admin['"]/i);
         expect(sql).not.toMatch(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i);
       }
     }

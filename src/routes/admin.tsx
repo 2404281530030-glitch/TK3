@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Outlet, createFileRoute, useMatchRoute, useNavigate } from "@tanstack/react-router";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   KeyRound,
   LayoutDashboard,
+  QrCode,
   Settings2,
   ShieldCheck,
   TicketPercent,
@@ -95,6 +96,12 @@ const LazyBackupManager = lazy(() =>
 );
 const LazyAuditTrailPanel = lazy(() =>
   import("@/components/admin/AuditTrailPanel").then((m) => ({ default: m.AuditTrailPanel })),
+);
+const LazyEventPortalView = lazy(() =>
+  import("@/components/admin/EventPortalView").then((m) => ({ default: m.EventPortalView })),
+);
+const LazyEntryScanView = lazy(() =>
+  import("@/components/admin/EntryScanView").then((m) => ({ default: m.EntryScanView })),
 );
 
 export const Route = createFileRoute("/admin")({
@@ -372,6 +379,11 @@ function AdminConsole({
   onToggleTheme: () => void;
   onSignOut: () => Promise<void>;
 }) {
+  const navigate = useNavigate();
+  const matchRoute = useMatchRoute();
+  const isPortalRoute = Boolean(matchRoute({ to: "/admin/portal" }));
+  const isScanRoute = Boolean(matchRoute({ to: "/admin/scan" }));
+  const isChildRoute = isPortalRoute || isScanRoute;
   const [tab, setTab] = useState("overview");
   const [people, setPeople] = useState<AdminParticipantRecord[]>([]);
   const [regs, setRegs] = useState<AdminRegistrationRecord[]>([]);
@@ -446,6 +458,22 @@ function AdminConsole({
         group: "workspace",
         icon: LayoutDashboard,
         visible: true,
+      },
+      {
+        value: "portal",
+        label: "Event Portal",
+        description: "Assigned event rosters, entry status, and stats",
+        group: "workspace",
+        icon: CalendarDays,
+        visible: isCoordinatorOnly || can("events.view"),
+      },
+      {
+        value: "scan",
+        label: "Entry Scan Desk",
+        description: "Verify participant Entry QRs and confirm gate check-in",
+        group: "workspace",
+        icon: QrCode,
+        visible: isCoordinatorOnly || can("attendance.mark") || can("events.view"),
       },
       {
         value: "participants",
@@ -566,11 +594,28 @@ function AdminConsole({
     return all.filter((item) => item.visible);
   }, [people.length, eventsMeta.length, teams.length, permissions, isCoordinatorOnly, roles]);
 
+  const activeTab = isPortalRoute ? "portal" : isScanRoute ? "scan" : tab;
+
+  const handleTabChange = (nextTab: string) => {
+    setTab(nextTab);
+    if (nextTab === "portal") {
+      void navigate({ to: "/admin/portal" });
+      return;
+    }
+    if (nextTab === "scan") {
+      void navigate({ to: "/admin/scan" });
+      return;
+    }
+    if (isChildRoute) {
+      void navigate({ to: "/admin" });
+    }
+  };
+
   return (
     <AdminShell
       navItems={navItems}
-      activeTab={tab}
-      onTabChange={setTab}
+      activeTab={activeTab}
+      onTabChange={handleTabChange}
       email={email}
       theme={theme}
       onToggleTheme={onToggleTheme}
@@ -578,61 +623,61 @@ function AdminConsole({
       onRefresh={() => void load()}
       onSignOut={onSignOut}
     >
-      <Suspense fallback={<AdminTabFallback />}>
-        {tab === "overview" && isCoordinatorOnly && (
-          <div className="rounded-2xl border border-primary/30 bg-card p-6 shadow-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-primary" />
-              <h2 className="font-display mb-0 text-lg font-bold">Coordinator Account Verified</h2>
-            </div>
-            <p className="mb-0 mt-2 text-sm text-muted-foreground">
-              You are signed in as an authorised Event Coordinator ({email}). Your dedicated
-              Coordinator workspace (assigned events, attendance &amp; student lists) will appear
-              here once enabled by the organising team.
-            </p>
-          </div>
-        )}
-        {tab === "overview" && !isCoordinatorOnly && (
-          <LazyAdminOverview
-            people={people}
-            regs={regs}
-            teams={teams}
-            eventsMeta={eventsMeta}
-            loading={busy}
-            onNavigate={setTab}
-          />
-        )}
-        {tab === "participants" && (
-          <LazyUsersManager
-            people={people}
-            regs={regs}
-            teams={teams}
-            eventsMeta={eventsMeta}
-            onChange={() => void load()}
-          />
-        )}
-        {tab === "payments" && <LazyPaymentsManager people={people} onChange={() => void load()} />}
-        {tab === "events" && (
-          <LazyEventsManager regs={regs} teams={teams} onCatalogChange={() => void load()} />
-        )}
-        {tab === "teams" && (
-          <LazyTeamsManager people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
-        )}
-        {tab === "coupons" && <LazyCouponsManager />}
-        {tab === "certificates" && <LazyCertificatesManager events={eventsMeta} />}
-        {tab === "notifications" && <LazyNotificationsManager />}
-        {tab === "team_sponsors" && <LazyTeamSponsorsManager />}
-        {tab === "reports" && (
-          <LazyReportsManager people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
-        )}
-        {tab === "settings" && <LazySiteSettingsManager onChanged={() => void load()} />}
-        {tab === "rbac" && (
-          <LazyStaffRbacManager myRoles={roles} myPermissions={permissions} events={eventsMeta} />
-        )}
-        {tab === "security" && <LazyAdminSecurityPanel />}
-        {tab === "backups" && <LazyBackupManager />}
-        {tab === "audit" && <LazyAuditTrailPanel refreshToken={auditRefreshToken} />}
-      </Suspense>
+      {isChildRoute ? (
+        <Outlet />
+      ) : (
+        <Suspense fallback={<AdminTabFallback />}>
+          {tab === "portal" && (
+            <LazyEventPortalView onOpenScanner={() => handleTabChange("scan")} />
+          )}
+          {tab === "scan" && <LazyEntryScanView />}
+          {tab === "overview" && isCoordinatorOnly && (
+            <LazyEventPortalView onOpenScanner={() => handleTabChange("scan")} />
+          )}
+          {tab === "overview" && !isCoordinatorOnly && (
+            <LazyAdminOverview
+              people={people}
+              regs={regs}
+              teams={teams}
+              eventsMeta={eventsMeta}
+              loading={busy}
+              onNavigate={setTab}
+            />
+          )}
+          {tab === "participants" && (
+            <LazyUsersManager
+              people={people}
+              regs={regs}
+              teams={teams}
+              eventsMeta={eventsMeta}
+              onChange={() => void load()}
+            />
+          )}
+          {tab === "payments" && (
+            <LazyPaymentsManager people={people} onChange={() => void load()} />
+          )}
+          {tab === "events" && (
+            <LazyEventsManager regs={regs} teams={teams} onCatalogChange={() => void load()} />
+          )}
+          {tab === "teams" && (
+            <LazyTeamsManager people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
+          )}
+          {tab === "coupons" && <LazyCouponsManager />}
+          {tab === "certificates" && <LazyCertificatesManager events={eventsMeta} />}
+          {tab === "notifications" && <LazyNotificationsManager />}
+          {tab === "team_sponsors" && <LazyTeamSponsorsManager />}
+          {tab === "reports" && (
+            <LazyReportsManager people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
+          )}
+          {tab === "settings" && <LazySiteSettingsManager onChanged={() => void load()} />}
+          {tab === "rbac" && (
+            <LazyStaffRbacManager myRoles={roles} myPermissions={permissions} events={eventsMeta} />
+          )}
+          {tab === "security" && <LazyAdminSecurityPanel />}
+          {tab === "backups" && <LazyBackupManager />}
+          {tab === "audit" && <LazyAuditTrailPanel refreshToken={auditRefreshToken} />}
+        </Suspense>
+      )}
     </AdminShell>
   );
 }
