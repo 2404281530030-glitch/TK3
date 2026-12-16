@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, Eye, Pencil, Search, Trash2, Users } from "lucide-react";
+import { Ban, Download, Eye, Pencil, Search, ShieldOff, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { adminClient as supabase } from "@/lib/admin-client";
 import type {
@@ -10,6 +10,7 @@ import type {
   AdminTeamRecord,
 } from "@/lib/admin-analytics";
 import { removeEventRegistrationAdmin } from "@/lib/admin.functions";
+import { setParticipantBlockedAdmin, softDeleteParticipantAdmin } from "@/lib/admin-ops.functions";
 import { downloadCsv } from "@/lib/csv";
 import { formatKolkataDateTime } from "@/lib/date-utils";
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +54,8 @@ export function UsersManager({
   onChange: () => void;
 }) {
   const removeRegFn = useServerFn(removeEventRegistrationAdmin);
+  const blockFn = useServerFn(setParticipantBlockedAdmin);
+  const softDeleteFn = useServerFn(softDeleteParticipantAdmin);
   const titleMap = useMemo(() => new Map(eventsMeta.map((e) => [e.slug, e.title])), [eventsMeta]);
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t.name])), [teams]);
   const eventTitle = (slug: string) => titleMap.get(slug) ?? slug;
@@ -65,6 +68,12 @@ export function UsersManager({
   const [editingUser, setEditingUser] = useState<AdminParticipantRecord | null>(null);
   const [removingReg, setRemovingReg] = useState<AdminRegistrationRecord | null>(null);
   const [removingBusy, setRemovingBusy] = useState(false);
+  const [moderationTarget, setModerationTarget] = useState<{
+    user: AdminParticipantRecord;
+    action: "block" | "unblock" | "delete";
+  } | null>(null);
+  const [moderationReason, setModerationReason] = useState("");
+  const [moderationBusy, setModerationBusy] = useState(false);
 
   useEffect(() => {
     setPage(0);
@@ -383,19 +392,59 @@ export function UsersManager({
               )}
             </div>
 
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setSelectedUser(null)}>
-                Close
-              </Button>
-              <Button
-                onClick={() => {
-                  const target = selectedUser;
-                  setSelectedUser(null);
-                  setEditingUser(target);
-                }}
-              >
-                Edit profile
-              </Button>
+            <DialogFooter className="flex-wrap justify-between gap-2 sm:justify-between">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setModerationReason("");
+                    setModerationTarget({ user: selectedUser, action: "block" });
+                  }}
+                >
+                  <Ban className="mr-1.5 h-3.5 w-3.5" />
+                  Block
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setModerationReason("");
+                    setModerationTarget({ user: selectedUser, action: "unblock" });
+                  }}
+                >
+                  Unblock
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive hover:text-destructive"
+                  onClick={() => {
+                    setModerationReason("");
+                    setModerationTarget({ user: selectedUser, action: "delete" });
+                  }}
+                >
+                  <ShieldOff className="mr-1.5 h-3.5 w-3.5" />
+                  Deactivate
+                </Button>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={() => setSelectedUser(null)}>
+                  Close
+                </Button>
+                <Button
+                  onClick={() => {
+                    const target = selectedUser;
+                    setSelectedUser(null);
+                    setEditingUser(target);
+                  }}
+                >
+                  Edit profile
+                </Button>
+              </div>
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -435,6 +484,83 @@ export function UsersManager({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Moderation confirm dialog */}
+      <Dialog
+        open={Boolean(moderationTarget)}
+        onOpenChange={(o) => !o && setModerationTarget(null)}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {moderationTarget?.action === "delete"
+                ? `Deactivate ${moderationTarget.user.participant_code}?`
+                : moderationTarget?.action === "block"
+                  ? `Block ${moderationTarget.user.participant_code}?`
+                  : `Unblock ${moderationTarget?.user.participant_code}?`}
+            </DialogTitle>
+            <DialogDescription>
+              {moderationTarget?.action === "delete"
+                ? "Soft-deletes and anonymizes personal details while preserving payment & audit history (requires migration 0023)."
+                : "Updates participant access state via audit-logged admin RPC (requires migration 0023)."}
+            </DialogDescription>
+          </DialogHeader>
+          {moderationTarget?.action !== "unblock" && (
+            <div>
+              <Label>Reason (optional)</Label>
+              <Input
+                value={moderationReason}
+                onChange={(e) => setModerationReason(e.target.value)}
+                placeholder="Duplicate account / policy violation"
+              />
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setModerationTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant={moderationTarget?.action === "delete" ? "destructive" : "default"}
+              disabled={moderationBusy}
+              onClick={async () => {
+                if (!moderationTarget) return;
+                setModerationBusy(true);
+                try {
+                  const res =
+                    moderationTarget.action === "delete"
+                      ? await softDeleteFn({
+                          data: {
+                            userId: moderationTarget.user.user_id,
+                            reason: moderationReason || null,
+                          },
+                        })
+                      : await blockFn({
+                          data: {
+                            userId: moderationTarget.user.user_id,
+                            blocked: moderationTarget.action === "block",
+                            reason: moderationReason || null,
+                          },
+                        });
+                  if (!res.ok) {
+                    toast.error(res.message);
+                    return;
+                  }
+                  toast.success(res.message);
+                  setModerationTarget(null);
+                  setSelectedUser(null);
+                  onChange();
+                } catch {
+                  toast.error("Action failed. Verify migration 0023 is applied.");
+                } finally {
+                  setModerationBusy(false);
+                }
+              }}
+            >
+              {moderationBusy ? "Applying…" : "Confirm"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

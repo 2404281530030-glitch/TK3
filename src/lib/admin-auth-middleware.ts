@@ -8,6 +8,36 @@ import type { Database } from "@/integrations/supabase/types";
 
 export const ADMIN_AUTH_HEADER = "X-Admin-Authorization";
 
+const LEGACY_ADMIN_FALLBACK_PERMS = [
+  "dashboard.view",
+  "events.view",
+  "events.manage",
+  "students.view",
+  "students.edit",
+  "students.export",
+  "payments.view",
+  "payments.manage",
+  "refunds.manage",
+  "attendance.view",
+  "attendance.mark",
+  "attendance.edit",
+  "coordinators.manage",
+  "team.manage",
+  "queries.view",
+  "queries.manage",
+  "announcements.manage",
+  "reports.export",
+  "audit.view",
+  "settings.manage",
+  "tokens.manage",
+  "tokens.scan",
+  "certificates.manage",
+  "results.manage",
+  "coupons.manage",
+  "backups.view",
+  "backups.manage",
+] as const;
+
 function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith("sb_publishable_") || value.startsWith("sb_secret_");
 }
@@ -34,6 +64,16 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
+export function hasAdminPermission(permissions: readonly string[], permission: string): boolean {
+  return permissions.includes(permission);
+}
+
+export function assertAdminPermission(permissions: readonly string[], permission: string): void {
+  if (!hasAdminPermission(permissions, permission)) {
+    throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
+  }
+}
+
 /**
  * Attaches the isolated organiser session token (`techkriti-organiser-session`)
  * on a dedicated header so participant sessions can never unlock admin endpoints.
@@ -47,7 +87,7 @@ export const attachAdminAuth = createMiddleware({ type: "function" }).client(asy
 });
 
 /**
- * Verifies the organiser JWT and checks `public.has_role(user_id, 'admin')`
+ * Verifies the organiser JWT and resolves operational RBAC roles & permissions
  * on the server before running any admin server function.
  */
 export const requireAdminAuth = createMiddleware({ type: "function" }).server(async ({ next }) => {
@@ -90,18 +130,52 @@ export const requireAdminAuth = createMiddleware({ type: "function" }).server(as
   }
 
   const supabaseAdmin = await getSupabaseAdminSafe();
-  const { data: hasAdminRole, error: roleError } = await supabaseAdmin.rpc("has_role", {
-    _user_id: adminUserId,
-    _role: "admin",
-  });
 
-  if (roleError || !hasAdminRole) {
+  const { data: roleRows, error: rolesErr } = await supabaseAdmin
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", adminUserId);
+
+  const staffRoles = (roleRows ?? []).map((r) => String(r.role)).filter((role) => role !== "user");
+
+  if (rolesErr || staffRoles.length === 0) {
+    throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
+  }
+
+  let permissions: string[] = [];
+  const { data: permRows, error: permErr } = await (
+    supabaseAdmin as unknown as {
+      from: (t: string) => {
+        select: (cols: string) => {
+          in: (
+            col: string,
+            vals: string[],
+          ) => Promise<{
+            data: Array<{ permission: string }> | null;
+            error: { message: string } | null;
+          }>;
+        };
+      };
+    }
+  )
+    .from("role_permissions")
+    .select("permission")
+    .in("role", staffRoles);
+
+  if (!permErr && permRows) {
+    permissions = [...new Set(permRows.map((row) => row.permission))];
+  } else if (staffRoles.includes("admin") || staffRoles.includes("super_admin")) {
+    // Graceful compatibility before 0012_roles_helpers_and_permissions.sql is applied on staging.
+    permissions = [...LEGACY_ADMIN_FALLBACK_PERMS];
+  } else {
     throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
   }
 
   return next({
     context: {
       adminUserId,
+      roles: staffRoles,
+      permissions,
       supabaseAdmin,
     },
   });

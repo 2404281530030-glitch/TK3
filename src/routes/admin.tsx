@@ -2,17 +2,24 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
+  Award,
+  Bell,
   CalendarDays,
   CreditCard,
+  Database,
   FileSpreadsheet,
+  KeyRound,
   LayoutDashboard,
   Settings2,
   ShieldCheck,
+  TicketPercent,
   Users,
   UsersRound,
+  UserCog,
 } from "lucide-react";
 import { adminClient as supabase } from "@/lib/admin-client";
 import { fromExtendedTable } from "@/lib/admin-extended";
+import { verifyAdminServerSession } from "@/lib/admin.functions";
 import {
   ADMIN_PARTICIPANT_COLUMNS,
   ADMIN_REGISTRATION_COLUMNS,
@@ -47,6 +54,24 @@ const LazyEventsManager = lazy(() =>
 const LazyTeamsManager = lazy(() =>
   import("@/components/admin/TeamsManager").then((m) => ({ default: m.TeamsManager })),
 );
+const LazyTeamSponsorsManager = lazy(() =>
+  import("@/components/admin/TeamSponsorsManager").then((m) => ({
+    default: m.TeamSponsorsManager,
+  })),
+);
+const LazyCouponsManager = lazy(() =>
+  import("@/components/admin/CouponsManager").then((m) => ({ default: m.CouponsManager })),
+);
+const LazyCertificatesManager = lazy(() =>
+  import("@/components/admin/CertificatesManager").then((m) => ({
+    default: m.CertificatesManager,
+  })),
+);
+const LazyNotificationsManager = lazy(() =>
+  import("@/components/admin/NotificationsManager").then((m) => ({
+    default: m.NotificationsManager,
+  })),
+);
 const LazyReportsManager = lazy(() =>
   import("@/components/admin/ReportsManager").then((m) => ({ default: m.ReportsManager })),
 );
@@ -54,6 +79,17 @@ const LazySiteSettingsManager = lazy(() =>
   import("@/components/admin/SiteSettingsManager").then((m) => ({
     default: m.SiteSettingsManager,
   })),
+);
+const LazyStaffRbacManager = lazy(() =>
+  import("@/components/admin/StaffRbacManager").then((m) => ({ default: m.StaffRbacManager })),
+);
+const LazyAdminSecurityPanel = lazy(() =>
+  import("@/components/admin/AdminSecurityPanel").then((m) => ({
+    default: m.AdminSecurityPanel,
+  })),
+);
+const LazyBackupManager = lazy(() =>
+  import("@/components/admin/BackupManager").then((m) => ({ default: m.BackupManager })),
 );
 const LazyAuditTrailPanel = lazy(() =>
   import("@/components/admin/AuditTrailPanel").then((m) => ({ default: m.AuditTrailPanel })),
@@ -90,6 +126,8 @@ function AdminTabFallback() {
 function AdminGate() {
   const [status, setStatus] = useState<"loading" | "out" | "ok">("loading");
   const [email, setEmail] = useState("");
+  const [roles, setRoles] = useState<string[]>(["admin"]);
+  const [permissions, setPermissions] = useState<string[]>([]);
   const [theme, setTheme] = useState<AdminTheme>(() => readStoredAdminTheme());
 
   useEffect(() => {
@@ -110,12 +148,34 @@ function AdminGate() {
       setStatus("out");
       return;
     }
+
     const role = await supabase.rpc("has_role", { _user_id: data.user.id, _role: "admin" });
-    if (role.error || !role.data) {
+    const staff = role.data
+      ? { data: true }
+      : await (
+          supabase as unknown as {
+            rpc: (fn: string) => Promise<{ data: boolean | null }>;
+          }
+        ).rpc("is_staff");
+
+    if (!role.data && !staff.data) {
       await supabase.auth.signOut();
       setStatus("out");
       return;
     }
+
+    try {
+      const serverSession = await verifyAdminServerSession();
+      if (serverSession?.ok) {
+        setRoles(serverSession.roles ?? ["admin"]);
+        setPermissions(serverSession.permissions ?? []);
+      }
+    } catch {
+      // Fallback safely if server secrets are temporarily missing; DB RLS still enforces access.
+      setRoles(["admin"]);
+      setPermissions([]);
+    }
+
     setEmail(data.user.email ?? "");
     setStatus("ok");
   }, []);
@@ -126,6 +186,8 @@ function AdminGate() {
       if (event === "SIGNED_OUT") {
         setStatus("out");
         setEmail("");
+        setRoles(["admin"]);
+        setPermissions([]);
       }
     });
     return () => data.subscription.unsubscribe();
@@ -148,6 +210,8 @@ function AdminGate() {
   return (
     <AdminConsole
       email={email}
+      roles={roles}
+      permissions={permissions}
       theme={theme}
       onToggleTheme={toggleTheme}
       onSignOut={async () => {
@@ -160,11 +224,15 @@ function AdminGate() {
 
 function AdminConsole({
   email,
+  roles,
+  permissions,
   theme,
   onToggleTheme,
   onSignOut,
 }: {
   email: string;
+  roles: readonly string[];
+  permissions: readonly string[];
   theme: AdminTheme;
   onToggleTheme: () => void;
   onSignOut: () => Promise<void>;
@@ -188,7 +256,7 @@ function AdminConsole({
       supabase.from("teams").select(ADMIN_TEAM_COLUMNS),
       fromExtendedTable(supabase as never, "events")
         .select(
-          "slug, title, department, type_label, min_team, max_team, fee_amount, seats_total, status, sort_order",
+          "id, slug, title, department, type_label, min_team, max_team, fee_amount, seats_total, status, sort_order",
         )
         .order("sort_order", { ascending: true })
         .order("slug", { ascending: true }),
@@ -210,45 +278,83 @@ function AdminConsole({
     void load();
   }, [load]);
 
-  const navItems: AdminNavItem[] = useMemo(
-    () => [
+  const navItems: AdminNavItem[] = useMemo(() => {
+    const can = (perm: string) => permissions.length === 0 || permissions.includes(perm);
+    const all: Array<AdminNavItem & { visible: boolean }> = [
       {
         value: "overview",
         label: "Overview",
         description: "Live sign-ups, revenue trends, and event performance",
         group: "workspace",
         icon: LayoutDashboard,
+        visible: true,
       },
       {
         value: "participants",
         label: "Users",
-        description: "Participant directory, profiles, registration history and edits",
+        description: "Participant directory, profiles, moderation, registrations and CSV exports",
         group: "workspace",
         icon: Users,
         badge: people.length,
+        visible: can("students.view"),
       },
       {
         value: "payments",
         label: "Payments",
-        description: "Gateway transactions, order verification and Razorpay reconciliation",
+        description: "Gateway transactions, Razorpay verification and refunds",
         group: "workspace",
         icon: CreditCard,
+        visible: can("payments.view"),
       },
       {
         value: "events",
-        label: "Events",
-        description: "Create, edit, publish, archive and export festival events",
+        label: "Events & Workshops",
+        description: "Create, edit, publish, archive and export events & workshops",
         group: "workspace",
         icon: CalendarDays,
         badge: eventsMeta.length,
+        visible: can("events.view"),
       },
       {
         value: "teams",
-        label: "Teams",
-        description: "Team rosters, leaders and readiness checks",
+        label: "Participant Teams",
+        description: "Student team rosters, leaders and readiness checks",
         group: "workspace",
         icon: UsersRound,
         badge: teams.length,
+        visible: can("events.view"),
+      },
+      {
+        value: "coupons",
+        label: "Coupons",
+        description: "Discount codes, caps, usage limits and expiry dates",
+        group: "cms",
+        icon: TicketPercent,
+        visible: can("coupons.manage") || can("payments.view"),
+      },
+      {
+        value: "certificates",
+        label: "Certificates",
+        description: "Serial certificate issuance, revocation and QR verification",
+        group: "cms",
+        icon: Award,
+        visible: can("certificates.manage"),
+      },
+      {
+        value: "notifications",
+        label: "Notifications",
+        description: "Dashboard announcements and email outbox broadcasts",
+        group: "cms",
+        icon: Bell,
+        visible: can("announcements.manage"),
+      },
+      {
+        value: "team_sponsors",
+        label: "Team & Sponsors",
+        description: "Organising committee members and fest sponsors CMS",
+        group: "cms",
+        icon: UsersRound,
+        visible: can("settings.manage") || can("team.manage"),
       },
       {
         value: "reports",
@@ -256,6 +362,7 @@ function AdminConsole({
         description: "Download CSV exports for registrations, colleges and payments",
         group: "cms",
         icon: FileSpreadsheet,
+        visible: can("reports.export") || can("students.export"),
       },
       {
         value: "settings",
@@ -263,6 +370,31 @@ function AdminConsole({
         description: "Manage banners, about section, FAQs, pricing, contacts and social links",
         group: "cms",
         icon: Settings2,
+        visible: can("settings.manage"),
+      },
+      {
+        value: "rbac",
+        label: "RBAC & Staff",
+        description: "Role-based access control matrix, staff roles and invitations",
+        group: "cms",
+        icon: UserCog,
+        visible: can("team.manage") || can("dashboard.view"),
+      },
+      {
+        value: "security",
+        label: "Security & 2FA",
+        description: "Manage TOTP two-factor authentication for your organiser login",
+        group: "cms",
+        icon: KeyRound,
+        visible: true,
+      },
+      {
+        value: "backups",
+        label: "Backups",
+        description: "AES-256-GCM encrypted snapshots, R2 status and restore integrity verifier",
+        group: "cms",
+        icon: Database,
+        visible: can("backups.view"),
       },
       {
         value: "audit",
@@ -270,10 +402,11 @@ function AdminConsole({
         description: "Immutable log of database and CMS mutations",
         group: "cms",
         icon: ShieldCheck,
+        visible: can("audit.view"),
       },
-    ],
-    [people.length, eventsMeta.length, teams.length],
-  );
+    ];
+    return all.filter((item) => item.visible);
+  }, [people.length, eventsMeta.length, teams.length, permissions]);
 
   return (
     <AdminShell
@@ -314,10 +447,17 @@ function AdminConsole({
         {tab === "teams" && (
           <LazyTeamsManager people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
         )}
+        {tab === "coupons" && <LazyCouponsManager />}
+        {tab === "certificates" && <LazyCertificatesManager events={eventsMeta} />}
+        {tab === "notifications" && <LazyNotificationsManager />}
+        {tab === "team_sponsors" && <LazyTeamSponsorsManager />}
         {tab === "reports" && (
           <LazyReportsManager people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
         )}
         {tab === "settings" && <LazySiteSettingsManager onChanged={() => void load()} />}
+        {tab === "rbac" && <LazyStaffRbacManager myRoles={roles} myPermissions={permissions} />}
+        {tab === "security" && <LazyAdminSecurityPanel />}
+        {tab === "backups" && <LazyBackupManager />}
         {tab === "audit" && <LazyAuditTrailPanel refreshToken={auditRefreshToken} />}
       </Suspense>
     </AdminShell>

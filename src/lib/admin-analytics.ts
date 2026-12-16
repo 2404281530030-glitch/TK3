@@ -67,6 +67,7 @@ export interface AdminTeamRecord {
 }
 
 export interface AdminEventMetaRecord {
+  id?: string;
   slug: string;
   title: string;
   department?: string;

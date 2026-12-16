@@ -14,6 +14,13 @@ import {
   persistAdminTheme,
   readStoredAdminTheme,
 } from "../src/lib/admin-theme";
+import { decryptAndVerifyBackupPayload, encryptBackupPayload } from "../src/lib/backup-crypto";
+import {
+  couponSchema,
+  sponsorSchema,
+  staffInviteSchema,
+  teamMemberSchema,
+} from "../src/lib/validation/admin";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 
@@ -255,7 +262,8 @@ describe("admin session isolation & static security", () => {
     expect(middlewareSrc).toContain("X-Admin-Authorization");
     expect(middlewareSrc).toContain("@/lib/admin-client");
     expect(middlewareSrc).not.toContain("@/integrations/supabase/client");
-    expect(middlewareSrc).toContain("has_role");
+    expect(middlewareSrc).toContain("user_roles");
+    expect(middlewareSrc).toContain("role_permissions");
 
     expect(fnSrc).toContain("attachAdminAuth");
     expect(fnSrc).toContain("requireAdminAuth");
@@ -277,5 +285,83 @@ describe("admin session isolation & static security", () => {
       expect(code).not.toContain("dangerouslySetInnerHTML");
       expect(code).not.toContain('.select("*")');
     }
+  });
+
+  test("backup crypto round-trips AES-256-GCM payloads and rejects tampering or bad passphrases", async () => {
+    const payload = JSON.stringify({
+      schema: "techkriti-3.0",
+      participants: [{ code: "TK3-ABC" }],
+    });
+    const pass = "Techkriti-Strong-Passphrase-2027!";
+    const envelope = await encryptBackupPayload(payload, pass);
+
+    expect(envelope.format).toBe("tk3-backup-v1");
+    expect(envelope.alg).toBe("AES-256-GCM");
+
+    const verified = await decryptAndVerifyBackupPayload(envelope, pass);
+    expect(verified.verifiedChecksum).toBe(true);
+    expect(verified.plaintextJson).toBe(payload);
+
+    await expect(
+      decryptAndVerifyBackupPayload(envelope, "Wrong-Passphrase-2027!"),
+    ).rejects.toThrow();
+
+    await expect(
+      decryptAndVerifyBackupPayload({ ...envelope, plaintextSha256: "0".repeat(64) }, pass),
+    ).rejects.toThrow();
+  });
+
+  test("admin validation schemas normalize coupons, reject XSS in team/sponsors, and restrict staff roles", () => {
+    const coupon = couponSchema.parse({
+      code: " kit20 ",
+      discountType: "percentage",
+      discountValue: 20,
+    });
+    expect(coupon.code).toBe("KIT20");
+
+    expect(
+      couponSchema.safeParse({
+        code: "BAD",
+        discountType: "percentage",
+        discountValue: 150,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      teamMemberSchema.safeParse({
+        name: "<script>alert(1)</script>",
+        designation: "Lead",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      sponsorSchema.safeParse({
+        name: "Acme Corp",
+        category: "Platinum",
+        websiteUrl: "http://insecure.example.com",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      staffInviteSchema.safeParse({
+        email: "attacker@example.com",
+        role: "super_admin",
+      }).success,
+    ).toBe(false);
+  });
+
+  test("Razorpay webhook and admin ops enforce signature check and RBAC assertions", () => {
+    const webhookSrc = fs.readFileSync(
+      path.join(ROOT, "src/routes/api/webhooks/razorpay.ts"),
+      "utf8",
+    );
+    const opsSrc = fs.readFileSync(path.join(ROOT, "src/lib/admin-ops.functions.ts"), "utf8");
+
+    expect(webhookSrc).toContain("x-razorpay-signature");
+    expect(webhookSrc).toContain("timingSafeEqual");
+    expect(webhookSrc).toContain("RAZORPAY_WEBHOOK_SECRET");
+    expect(opsSrc).toContain("assertAdminPermission");
+    expect(opsSrc).toContain("requireAdminAuth");
+    expect(opsSrc).not.toContain("requireSupabaseAuth");
   });
 });

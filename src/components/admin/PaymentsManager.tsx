@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
   CheckCircle2,
@@ -6,18 +6,40 @@ import {
   Download,
   IndianRupee,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { buildPaymentBreakdown, type AdminParticipantRecord } from "@/lib/admin-analytics";
 import { reconcileParticipantOrder } from "@/lib/admin.functions";
+import { issueRefundAdmin, listPaymentLedgerAdmin } from "@/lib/admin-ops.functions";
 import { downloadCsv } from "@/lib/csv";
 import { formatKolkataDateTime } from "@/lib/date-utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+interface LedgerPaymentRow {
+  id: string;
+  participant_name?: string;
+  participant_code?: string;
+  gateway_payment_id?: string | null;
+  amount_paise: number;
+  status: string;
+  created_at: string;
+}
 
 export function PaymentsManager({
   people,
@@ -27,9 +49,31 @@ export function PaymentsManager({
   onChange: () => void;
 }) {
   const reconcileFn = useServerFn(reconcileParticipantOrder);
+  const ledgerFn = useServerFn(listPaymentLedgerAdmin);
+  const refundFn = useServerFn(issueRefundAdmin);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [ledgerRows, setLedgerRows] = useState<LedgerPaymentRow[]>([]);
+  const [refundTarget, setRefundTarget] = useState<LedgerPaymentRow | null>(null);
+  const [refundAmountRupees, setRefundAmountRupees] = useState(0);
+  const [refundReason, setRefundReason] = useState("");
+  const [cancelReg, setCancelReg] = useState(false);
+  const [refundBusy, setRefundBusy] = useState(false);
+
+  const loadLedger = useCallback(async () => {
+    try {
+      const res = await ledgerFn();
+      const raw = res.ledger as { rows?: LedgerPaymentRow[] } | null;
+      if (raw?.rows) setLedgerRows(raw.rows);
+    } catch {
+      // Pre-0015 schemas gracefully use participants payment columns above.
+    }
+  }, [ledgerFn]);
+
+  useEffect(() => {
+    void loadLedger();
+  }, [loadLedger]);
 
   const summary = useMemo(() => buildPaymentBreakdown(people), [people]);
 
@@ -257,6 +301,137 @@ export function PaymentsManager({
           </table>
         </div>
       </Card>
+
+      {ledgerRows.length > 0 && (
+        <Card className="border-border/80 bg-card shadow-xs">
+          <CardHeader>
+            <CardTitle className="font-display text-base">
+              Verified Payments &amp; Refund Ledger
+            </CardTitle>
+            <CardDescription>
+              Direct gateway ledger (supports partial &amp; full Razorpay refunds)
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="overflow-x-auto">
+            <table className="w-full text-left text-xs sm:text-sm">
+              <thead className="bg-muted/60 text-xs uppercase tracking-wider text-muted-foreground">
+                <tr className="border-b border-border">
+                  <th className="p-3">Participant</th>
+                  <th className="p-3">Payment ID</th>
+                  <th className="p-3">Amount</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3 text-right">Refund</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ledgerRows.map((row) => (
+                  <tr key={row.id} className="border-t border-border/60">
+                    <td className="p-3">
+                      <div className="font-medium">{row.participant_name ?? "—"}</div>
+                      <div className="font-mono text-xs text-muted-foreground">
+                        {row.participant_code ?? ""}
+                      </div>
+                    </td>
+                    <td className="p-3 font-mono text-xs">{row.gateway_payment_id ?? "—"}</td>
+                    <td className="p-3 font-mono">₹{Math.round(row.amount_paise / 100)}</td>
+                    <td className="p-3 capitalize">{row.status}</td>
+                    <td className="p-3 text-right">
+                      {row.status === "captured" && row.gateway_payment_id ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setRefundTarget(row);
+                            setRefundAmountRupees(Math.round(row.amount_paise / 100));
+                            setRefundReason("");
+                            setCancelReg(false);
+                          }}
+                          className="h-8 gap-1 text-xs"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Refund
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      )}
+
+      {refundTarget && (
+        <Dialog open onOpenChange={(o) => !o && setRefundTarget(null)}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Issue Razorpay Refund</DialogTitle>
+              <DialogDescription className="font-mono text-xs">
+                {refundTarget.gateway_payment_id}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div>
+                <Label>Refund amount (₹ INR)</Label>
+                <Input
+                  type="number"
+                  value={refundAmountRupees}
+                  onChange={(e) => setRefundAmountRupees(Number(e.target.value) || 0)}
+                />
+              </div>
+              <div>
+                <Label>Reason</Label>
+                <Input
+                  value={refundReason}
+                  onChange={(e) => setRefundReason(e.target.value)}
+                  placeholder="Duplicate payment / cancellation"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <Switch checked={cancelReg} onCheckedChange={setCancelReg} id="cancel-reg-switch" />
+                <Label htmlFor="cancel-reg-switch">Also cancel linked registration</Label>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setRefundTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={refundBusy}
+                onClick={async () => {
+                  setRefundBusy(true);
+                  try {
+                    const res = await refundFn({
+                      data: {
+                        paymentId: refundTarget.id,
+                        amountRupees: refundAmountRupees,
+                        reason: refundReason,
+                        cancelRegistration: cancelReg,
+                      },
+                    });
+                    if (!res.ok) {
+                      toast.error(res.message);
+                      return;
+                    }
+                    toast.success(res.message);
+                    setRefundTarget(null);
+                    onChange();
+                    await loadLedger();
+                  } finally {
+                    setRefundBusy(false);
+                  }
+                }}
+              >
+                {refundBusy ? "Processing…" : "Confirm Razorpay refund"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

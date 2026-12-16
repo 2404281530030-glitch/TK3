@@ -45,6 +45,8 @@ export const verifyAdminServerSession = createServerFn({ method: "POST" })
     return {
       ok: true as const,
       adminUserId: context.adminUserId,
+      roles: context.roles,
+      permissions: context.permissions,
     };
   });
 

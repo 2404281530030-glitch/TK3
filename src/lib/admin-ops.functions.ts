@@ -1,0 +1,910 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import {
+  assertAdminPermission,
+  attachAdminAuth,
+  requireAdminAuth,
+} from "@/lib/admin-auth-middleware";
+import {
+  decryptAndVerifyBackupPayload,
+  encryptBackupPayload,
+  type EncryptedBackupEnvelope,
+} from "@/lib/backup-crypto";
+import { AppError, SERVER_NOT_CONFIGURED_MESSAGE, serializeServerError } from "@/lib/errors";
+import { assertServerEnv, getServerEnv, REQUIRED_RAZORPAY_ENV } from "@/lib/server-env";
+import {
+  announcementSchema,
+  blockParticipantSchema,
+  couponSchema,
+  issueCertificatesSchema,
+  notificationBroadcastSchema,
+  refundRequestSchema,
+  revokeCertificateSchema,
+  softDeleteParticipantSchema,
+  sponsorSchema,
+  staffInviteSchema,
+  teamMemberSchema,
+} from "@/lib/validation/admin";
+
+type JsonPrimitive = string | number | boolean | null;
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+type JsonObject = { [key: string]: JsonValue };
+
+interface DynamicRpcClient {
+  rpc: (
+    fn: string,
+    args?: Record<string, unknown>,
+  ) => Promise<{ data: JsonValue; error: { message: string; code?: string } | null }>;
+  from: (table: string) => {
+    select: (cols: string) => {
+      eq: (
+        col: string,
+        val: unknown,
+      ) => {
+        maybeSingle: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
+        single: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
+      };
+      in: (
+        col: string,
+        vals: readonly unknown[],
+      ) => {
+        limit: (
+          n: number,
+        ) => Promise<{ data: JsonObject[] | null; error: { message: string } | null }>;
+      };
+      order: (
+        col: string,
+        opts?: { ascending?: boolean },
+      ) => {
+        limit: (
+          n: number,
+        ) => Promise<{ data: JsonObject[] | null; error: { message: string } | null }>;
+      };
+      limit: (
+        n: number,
+      ) => Promise<{ data: JsonObject[] | null; error: { message: string } | null }>;
+    };
+    insert: (vals: Record<string, unknown> | Record<string, unknown>[]) => {
+      select: (cols: string) => {
+        single: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
+      };
+    };
+    update: (vals: Record<string, unknown>) => {
+      eq: (
+        col: string,
+        val: unknown,
+      ) => {
+        select: (cols: string) => {
+          single: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
+        };
+      };
+    };
+    delete: () => {
+      eq: (col: string, val: unknown) => Promise<{ error: { message: string } | null }>;
+    };
+  };
+}
+
+function asDyn(client: unknown): DynamicRpcClient {
+  return client as DynamicRpcClient;
+}
+
+function formatOpError(err: unknown, fallback: string): string {
+  if (err instanceof AppError && err.code === "SERVER_NOT_CONFIGURED") {
+    return SERVER_NOT_CONFIGURED_MESSAGE;
+  }
+  return serializeServerError(err, fallback).message;
+}
+
+// ---------------------------------------------------------------------------
+// 1. User Moderation (Block / Unblock & Soft Delete)
+// ---------------------------------------------------------------------------
+export const setParticipantBlockedAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => blockParticipantSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "students.edit");
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid input." };
+    }
+    const { userId, blocked, reason } = data.data;
+    const { error } = await asDyn(context.supabaseAdmin).rpc("admin_set_participant_blocked", {
+      _actor: context.adminUserId,
+      _target: userId,
+      _blocked: blocked,
+      _reason: reason,
+    });
+    if (error) {
+      return { ok: false as const, message: error.message || "Could not update block status." };
+    }
+    return {
+      ok: true as const,
+      message: blocked ? "Participant blocked." : "Participant unblocked.",
+    };
+  });
+
+export const softDeleteParticipantAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => softDeleteParticipantSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "students.edit");
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid input." };
+    }
+    const { error } = await asDyn(context.supabaseAdmin).rpc("admin_soft_delete_participant", {
+      _actor: context.adminUserId,
+      _target: data.data.userId,
+      _reason: data.data.reason,
+    });
+    if (error) {
+      return { ok: false as const, message: error.message || "Could not deactivate account." };
+    }
+    return { ok: true as const, message: "Participant account deactivated and anonymized." };
+  });
+
+// ---------------------------------------------------------------------------
+// 2. Team Members & Sponsors CMS
+// ---------------------------------------------------------------------------
+export const listTeamAndSponsorsAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    assertAdminPermission(context.permissions, "dashboard.view");
+    const db = asDyn(context.supabaseAdmin);
+    const [teamRes, sponsorRes] = await Promise.all([
+      db
+        .from("team_members")
+        .select(
+          "id, name, designation, department, bio, photo_url, social, sort_order, is_active, version, updated_at",
+        )
+        .order("sort_order", { ascending: true })
+        .limit(200),
+      db
+        .from("sponsors")
+        .select(
+          "id, name, category, logo_url, website_url, sort_order, is_active, version, updated_at",
+        )
+        .order("sort_order", { ascending: true })
+        .limit(200),
+    ]);
+    return {
+      ok: true as const,
+      migrationRequired: Boolean(teamRes.error || sponsorRes.error),
+      teamMembers: teamRes.data ?? [],
+      sponsors: sponsorRes.data ?? [],
+    };
+  });
+
+export const upsertTeamMemberAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => teamMemberSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    if (
+      !context.permissions.includes("team.manage") &&
+      !context.permissions.includes("settings.manage")
+    ) {
+      throw new AppError("UNAUTHENTICATED", "Insufficient permissions.", 403);
+    }
+    if (!data.success) {
+      return {
+        ok: false as const,
+        message: data.error.issues[0]?.message ?? "Invalid team member.",
+      };
+    }
+    const v = data.data;
+    const payload = {
+      name: v.name,
+      designation: v.designation,
+      department: v.department,
+      bio: v.bio,
+      photo_url: v.photoUrl ?? null,
+      social: v.linkedinUrl ? { linkedin: v.linkedinUrl } : {},
+      sort_order: v.sortOrder,
+      is_active: v.isActive,
+    };
+    const db = asDyn(context.supabaseAdmin).from("team_members");
+    const res = v.id
+      ? await db.update(payload).eq("id", v.id).select("id").single()
+      : await db.insert(payload).select("id").single();
+
+    if (res.error) {
+      return { ok: false as const, message: res.error.message };
+    }
+    return { ok: true as const, message: v.id ? "Team member updated." : "Team member added." };
+  });
+
+export const deleteTeamMemberAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => z.object({ id: z.string().uuid() }).safeParse(raw))
+  .handler(async ({ data, context }) => {
+    if (
+      !context.permissions.includes("team.manage") &&
+      !context.permissions.includes("settings.manage")
+    ) {
+      throw new AppError("UNAUTHENTICATED", "Insufficient permissions.", 403);
+    }
+    if (!data.success) return { ok: false as const, message: "Invalid ID." };
+    const { error } = await asDyn(context.supabaseAdmin)
+      .from("team_members")
+      .delete()
+      .eq("id", data.data.id);
+    if (error) return { ok: false as const, message: error.message };
+    return { ok: true as const, message: "Team member removed." };
+  });
+
+export const upsertSponsorAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => sponsorSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "settings.manage");
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid sponsor." };
+    }
+    const v = data.data;
+    const payload = {
+      name: v.name,
+      category: v.category,
+      logo_url: v.logoUrl ?? null,
+      website_url: v.websiteUrl ?? null,
+      sort_order: v.sortOrder,
+      is_active: v.isActive,
+    };
+    const db = asDyn(context.supabaseAdmin).from("sponsors");
+    const res = v.id
+      ? await db.update(payload).eq("id", v.id).select("id").single()
+      : await db.insert(payload).select("id").single();
+
+    if (res.error) return { ok: false as const, message: res.error.message };
+    return { ok: true as const, message: v.id ? "Sponsor updated." : "Sponsor added." };
+  });
+
+export const deleteSponsorAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => z.object({ id: z.string().uuid() }).safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "settings.manage");
+    if (!data.success) return { ok: false as const, message: "Invalid ID." };
+    const { error } = await asDyn(context.supabaseAdmin)
+      .from("sponsors")
+      .delete()
+      .eq("id", data.data.id);
+    if (error) return { ok: false as const, message: error.message };
+    return { ok: true as const, message: "Sponsor deleted." };
+  });
+
+// ---------------------------------------------------------------------------
+// 3. Coupons CRUD
+// ---------------------------------------------------------------------------
+export const listCouponsAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    if (
+      !context.permissions.includes("coupons.manage") &&
+      !context.permissions.includes("payments.view")
+    ) {
+      throw new AppError("UNAUTHENTICATED", "Insufficient permissions.", 403);
+    }
+    const res = await asDyn(context.supabaseAdmin)
+      .from("coupons")
+      .select(
+        "id, code, description, discount_type, discount_value, max_discount_paise, min_order_paise, max_uses, used_count, expires_at, is_active, created_at",
+      )
+      .order("created_at", { ascending: false })
+      .limit(200);
+    return {
+      ok: true as const,
+      migrationRequired: Boolean(res.error),
+      coupons: res.data ?? [],
+    };
+  });
+
+export const upsertCouponAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => couponSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "coupons.manage");
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid coupon." };
+    }
+    const v = data.data;
+    const payload = {
+      code: v.code,
+      description: v.description,
+      discount_type: v.discountType,
+      discount_value: v.discountValue,
+      max_discount_paise: v.maxDiscountPaise ?? null,
+      min_order_paise: v.minOrderPaise,
+      max_uses: v.maxUses ?? null,
+      expires_at: v.expiresAt ?? null,
+      is_active: v.isActive,
+      created_by: context.adminUserId,
+    };
+    const db = asDyn(context.supabaseAdmin).from("coupons");
+    const res = v.id
+      ? await db.update(payload).eq("id", v.id).select("id").single()
+      : await db.insert(payload).select("id").single();
+
+    if (res.error) return { ok: false as const, message: res.error.message };
+    return { ok: true as const, message: v.id ? "Coupon updated." : "Coupon created." };
+  });
+
+export const toggleCouponAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) =>
+    z.object({ id: z.string().uuid(), isActive: z.boolean() }).safeParse(raw),
+  )
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "coupons.manage");
+    if (!data.success) return { ok: false as const, message: "Invalid input." };
+    const { error } = await asDyn(context.supabaseAdmin)
+      .from("coupons")
+      .update({ is_active: data.data.isActive })
+      .eq("id", data.data.id)
+      .select("id")
+      .single();
+    if (error) return { ok: false as const, message: error.message };
+    return {
+      ok: true as const,
+      message: data.data.isActive ? "Coupon enabled." : "Coupon paused.",
+    };
+  });
+
+// ---------------------------------------------------------------------------
+// 4. Refunds (Razorpay API + request_refund / set_refund_status)
+// ---------------------------------------------------------------------------
+export const listPaymentLedgerAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    assertAdminPermission(context.permissions, "payments.view");
+    const res = await asDyn(context.supabaseAdmin).rpc("admin_list_payments", {
+      _filters: {},
+      _page: 1,
+      _page_size: 50,
+      _sort: "created_at",
+      _dir: "desc",
+    });
+    return {
+      ok: true as const,
+      migrationRequired: Boolean(res.error),
+      ledger: res.data ?? null,
+    };
+  });
+
+export const issueRefundAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => refundRequestSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "refunds.manage");
+    if (!data.success) {
+      return {
+        ok: false as const,
+        message: data.error.issues[0]?.message ?? "Invalid refund input.",
+      };
+    }
+    let razorpay: { id: string; secret: string };
+    try {
+      const env = assertServerEnv(REQUIRED_RAZORPAY_ENV);
+      razorpay = { id: env.RAZORPAY_KEY_ID, secret: env.RAZORPAY_KEY_SECRET };
+    } catch (err) {
+      return { ok: false as const, message: formatOpError(err, "Razorpay credentials missing.") };
+    }
+
+    const v = data.data;
+    const amountPaise = v.amountRupees * 100;
+    const db = asDyn(context.supabaseAdmin);
+
+    const payRes = await db
+      .from("payments")
+      .select("id, gateway_payment_id, amount_paise, status")
+      .eq("id", v.paymentId)
+      .single();
+    const payRow = payRes.data as {
+      id: string;
+      gateway_payment_id: string | null;
+      amount_paise: number;
+      status: string;
+    } | null;
+
+    if (payRes.error || !payRow || !payRow.gateway_payment_id) {
+      return { ok: false as const, message: "Captured Razorpay payment record not found." };
+    }
+
+    const reqRes = await db.rpc("request_refund", {
+      _actor: context.adminUserId,
+      _payment: payRow.id,
+      _registration: null,
+      _amount_paise: amountPaise,
+      _reason: v.reason,
+      _idempotency_key: `refund:${payRow.id}:${Date.now()}`,
+    });
+
+    if (reqRes.error || !reqRes.data) {
+      return { ok: false as const, message: reqRes.error?.message ?? "Refund request rejected." };
+    }
+
+    const refundId = String(reqRes.data);
+    const rzResp = await fetch(
+      `https://api.razorpay.com/v1/payments/${encodeURIComponent(payRow.gateway_payment_id)}/refund`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization:
+            "Basic " + Buffer.from(`${razorpay.id}:${razorpay.secret}`).toString("base64"),
+        },
+        body: JSON.stringify({
+          amount: amountPaise,
+          notes: { reason: v.reason, admin_user_id: context.adminUserId },
+        }),
+      },
+    );
+
+    if (!rzResp.ok) {
+      const errBody = await rzResp.text();
+      console.error(`[admin] Razorpay refund failed [${rzResp.status}]: ${errBody}`);
+      await db.rpc("set_refund_status", {
+        _gateway_refund_id: null,
+        _status: "failed",
+        _failure_reason: `Gateway HTTP ${rzResp.status}`,
+        _cancel_registration: false,
+        _refund_id: refundId,
+      });
+      return { ok: false as const, message: "Razorpay rejected the refund request." };
+    }
+
+    const rzData = (await rzResp.json()) as { id: string; status?: string };
+    await db.rpc("set_refund_status", {
+      _gateway_refund_id: rzData.id,
+      _status: rzData.status === "processed" ? "processed" : "pending",
+      _failure_reason: null,
+      _cancel_registration: v.cancelRegistration,
+      _refund_id: refundId,
+    });
+
+    return { ok: true as const, message: `Refund submitted (${rzData.id}).` };
+  });
+
+// ---------------------------------------------------------------------------
+// 5. Certificates
+// ---------------------------------------------------------------------------
+export const listCertificatesAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    assertAdminPermission(context.permissions, "certificates.manage");
+    const res = await asDyn(context.supabaseAdmin)
+      .from("certificates")
+      .select(
+        "id, serial_no, verify_code, user_id, event_id, kind, status, issued_at, revoked_reason",
+      )
+      .order("issued_at", { ascending: false })
+      .limit(200);
+    return {
+      ok: true as const,
+      migrationRequired: Boolean(res.error),
+      certificates: res.data ?? [],
+    };
+  });
+
+export const issueCertificatesAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => issueCertificatesSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "certificates.manage");
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid input." };
+    }
+    const res = await asDyn(context.supabaseAdmin).rpc("issue_certificates", {
+      _actor: context.adminUserId,
+      _event: data.data.eventId,
+      _kind: data.data.kind,
+    });
+    if (res.error) return { ok: false as const, message: res.error.message };
+    return { ok: true as const, message: "Certificates issued cleanly." };
+  });
+
+export const revokeCertificateAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => revokeCertificateSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "certificates.manage");
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid input." };
+    }
+    const res = await asDyn(context.supabaseAdmin).rpc("revoke_certificate", {
+      _actor: context.adminUserId,
+      _cert_id: data.data.certificateId,
+      _reason: data.data.reason,
+    });
+    if (res.error) return { ok: false as const, message: res.error.message };
+    return { ok: true as const, message: "Certificate revoked." };
+  });
+
+// ---------------------------------------------------------------------------
+// 6. Announcements & Email Notifications
+// ---------------------------------------------------------------------------
+export const listAnnouncementsAndNotificationsAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    assertAdminPermission(context.permissions, "announcements.manage");
+    const db = asDyn(context.supabaseAdmin);
+    const [annRes, notifRes] = await Promise.all([
+      db
+        .from("announcements")
+        .select("id, title, body, audience, is_active, expires_at, created_at")
+        .order("created_at", { ascending: false })
+        .limit(50),
+      db
+        .from("notifications")
+        .select(
+          "id, channel, kind, status, subject, recipient_email, attempts, last_error, created_at, sent_at",
+        )
+        .order("created_at", { ascending: false })
+        .limit(50),
+    ]);
+    return {
+      ok: true as const,
+      migrationRequired: Boolean(annRes.error || notifRes.error),
+      emailProviderConfigured: Boolean(getServerEnv("RESEND_API_KEY")),
+      announcements: annRes.data ?? [],
+      notifications: notifRes.data ?? [],
+    };
+  });
+
+export const createAnnouncementAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => announcementSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "announcements.manage");
+    if (!data.success) {
+      return {
+        ok: false as const,
+        message: data.error.issues[0]?.message ?? "Invalid announcement.",
+      };
+    }
+    const v = data.data;
+    const { error } = await asDyn(context.supabaseAdmin)
+      .from("announcements")
+      .insert({
+        title: v.title,
+        body: v.body,
+        audience: v.audience,
+        event_id: v.eventId ?? null,
+        is_active: v.isActive,
+        expires_at: v.expiresAt ?? null,
+        created_by: context.adminUserId,
+      })
+      .select("id")
+      .single();
+    if (error) return { ok: false as const, message: error.message };
+    return { ok: true as const, message: "Announcement published." };
+  });
+
+export const sendNotificationBroadcastAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => notificationBroadcastSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "announcements.manage");
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid broadcast." };
+    }
+    const v = data.data;
+    const resendKey = getServerEnv("RESEND_API_KEY");
+    const fromEmail =
+      getServerEnv("NOTIFICATION_FROM_EMAIL") ?? "Techkriti 3.0 <noreply@kashiit.ac.in>";
+
+    const { data: targetUsers, error: qErr } = await context.supabaseAdmin
+      .from("participants")
+      .select("user_id, email, full_name, payment_status")
+      .limit(500);
+
+    if (qErr || !targetUsers) {
+      return { ok: false as const, message: "Could not load recipient list." };
+    }
+
+    const recipients = targetUsers.filter((u) => {
+      if (!u.email) return false;
+      if (v.segment === "paid") return u.payment_status === "paid";
+      if (v.segment === "pending") return u.payment_status === "pending";
+      return true;
+    });
+
+    if (recipients.length === 0) {
+      return { ok: false as const, message: "No recipients matched this audience segment." };
+    }
+
+    const db = asDyn(context.supabaseAdmin);
+    let sentCount = 0;
+    let queuedCount = 0;
+
+    for (const r of recipients) {
+      let delivered = false;
+      let errText: string | null = resendKey ? null : "RESEND_API_KEY not configured";
+
+      if (resendKey) {
+        const mailResp = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${resendKey}`,
+          },
+          body: JSON.stringify({
+            from: fromEmail,
+            to: [r.email],
+            subject: v.subject,
+            text: v.message,
+          }),
+        });
+        if (mailResp.ok) {
+          delivered = true;
+          sentCount += 1;
+        } else {
+          errText = `Resend HTTP ${mailResp.status}`;
+        }
+      }
+
+      if (!delivered) queuedCount += 1;
+
+      await db
+        .from("notifications")
+        .insert({
+          user_id: r.user_id,
+          channel: "email",
+          kind: "broadcast",
+          recipient_email: r.email,
+          subject: v.subject,
+          payload: { message: v.message, segment: v.segment },
+          status: delivered ? "sent" : "pending",
+          sent_at: delivered ? new Date().toISOString() : null,
+          last_error: errText,
+        })
+        .select("id")
+        .single()
+        .catch(() => {});
+    }
+
+    if (!resendKey) {
+      return {
+        ok: true as const,
+        message: `Queued ${queuedCount} emails in notifications outbox. Configure RESEND_API_KEY secret to send live emails.`,
+      };
+    }
+
+    return {
+      ok: true as const,
+      message: `Delivered ${sentCount} emails (${queuedCount} failed/queued).`,
+    };
+  });
+
+// ---------------------------------------------------------------------------
+// 7. Staff & RBAC Management
+// ---------------------------------------------------------------------------
+export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    const db = asDyn(context.supabaseAdmin);
+    const [staffRes, permsRes] = await Promise.all([
+      db.rpc("admin_list_staff", {}),
+      db.from("role_permissions").select("role, permission").limit(500),
+    ]);
+    return {
+      ok: true as const,
+      migrationRequired: Boolean(staffRes.error && permsRes.error),
+      staff: staffRes.data ?? null,
+      rolePermissions: permsRes.data ?? [],
+    };
+  });
+
+export const inviteStaffAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => staffInviteSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "team.manage");
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid invite." };
+    }
+    const v = data.data;
+    const { error } = await asDyn(context.supabaseAdmin)
+      .from("staff_invites")
+      .insert({
+        email: v.email,
+        role: v.role,
+        note: v.note,
+        invited_by: context.adminUserId,
+      })
+      .select("id")
+      .single();
+
+    if (error) return { ok: false as const, message: error.message };
+    return { ok: true as const, message: `Invite created for ${v.email} (${v.role}).` };
+  });
+
+export const revokeStaffRoleAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => z.object({ userId: z.string().uuid() }).safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "team.manage");
+    if (!data.success) return { ok: false as const, message: "Invalid user ID." };
+    if (data.data.userId === context.adminUserId) {
+      return { ok: false as const, message: "You cannot deactivate your own active session." };
+    }
+    const { error } = await asDyn(context.supabaseAdmin).rpc("deactivate_staff", {
+      _actor: context.adminUserId,
+      _target: data.data.userId,
+    });
+    if (error) return { ok: false as const, message: error.message };
+    return { ok: true as const, message: "Staff access deactivated." };
+  });
+
+// ---------------------------------------------------------------------------
+// 8. Encrypted Backups & Restore Verification
+// ---------------------------------------------------------------------------
+export const listBackupsAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    assertAdminPermission(context.permissions, "backups.view");
+    const res = await asDyn(context.supabaseAdmin)
+      .from("backup_logs")
+      .select(
+        "id, started_at, completed_at, status, provider, storage_key, size_bytes, sha256_checksum, row_counts, error_message",
+      )
+      .order("started_at", { ascending: false })
+      .limit(30);
+
+    return {
+      ok: true as const,
+      migrationRequired: Boolean(res.error),
+      r2Configured: Boolean(
+        getServerEnv("BACKUP_R2_S3_ENDPOINT") &&
+        getServerEnv("BACKUP_R2_BUCKET") &&
+        getServerEnv("BACKUP_R2_ACCESS_KEY_ID") &&
+        getServerEnv("BACKUP_R2_SECRET_ACCESS_KEY"),
+      ),
+      encryptionKeyConfigured: Boolean(getServerEnv("BACKUP_ENCRYPTION_KEY")),
+      logs: res.data ?? [],
+    };
+  });
+
+const createBackupSchema = z.object({
+  passphrase: z.string().min(16, "Use a passphrase of at least 16 characters.").max(128).optional(),
+});
+
+export const createEncryptedBackupAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => createBackupSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "backups.manage");
+    if (!data.success) {
+      return {
+        ok: false as const,
+        message: data.error.issues[0]?.message ?? "Invalid passphrase.",
+      };
+    }
+    const effectivePassphrase = data.data.passphrase ?? getServerEnv("BACKUP_ENCRYPTION_KEY");
+    if (!effectivePassphrase || effectivePassphrase.trim().length < 16) {
+      return {
+        ok: false as const,
+        message:
+          "Provide a 16+ character passphrase or configure BACKUP_ENCRYPTION_KEY on the server.",
+      };
+    }
+
+    const db = context.supabaseAdmin;
+    const dyn = asDyn(db);
+    const [p, ev, regs, teams, settings, faqs] = await Promise.all([
+      db
+        .from("participants")
+        .select(
+          "user_id, participant_code, full_name, college, payment_status, amount_paid, paid_at, created_at",
+        )
+        .limit(5000),
+      dyn
+        .from("events")
+        .select("id, slug, title, department, status, fee_amount, seats_total")
+        .limit(500),
+      db
+        .from("event_registrations")
+        .select("id, user_id, event_slug, team_id, created_at")
+        .limit(10000),
+      db.from("teams").select("id, name, event_slug, leader_id, created_at").limit(5000),
+      db
+        .from("settings")
+        .select("id, fee_amount, max_events, registrations_open")
+        .eq("id", 1)
+        .maybeSingle(),
+      dyn.from("faqs").select("id, question, answer, sort_order, is_active").limit(200),
+    ]);
+
+    const snapshot = {
+      exportedAt: new Date().toISOString(),
+      schema: "techkriti-3.0",
+      tables: {
+        participants: p.data ?? [],
+        events: ev.data ?? [],
+        event_registrations: regs.data ?? [],
+        teams: teams.data ?? [],
+        settings: settings.data ?? null,
+        faqs: faqs.data ?? [],
+      },
+    };
+
+    const plaintextJson = JSON.stringify(snapshot);
+    const envelope = await encryptBackupPayload(plaintextJson, effectivePassphrase);
+    const serializedEnvelope = JSON.stringify(envelope);
+    const sizeBytes = new TextEncoder().encode(serializedEnvelope).byteLength;
+    const storageKey = `backups/techkriti-snapshot-${new Date().toISOString().replace(/[:.]/g, "-")}.tk3bak`;
+
+    const rowCounts = {
+      participants: snapshot.tables.participants.length,
+      events: snapshot.tables.events.length,
+      registrations: snapshot.tables.event_registrations.length,
+      teams: snapshot.tables.teams.length,
+      faqs: snapshot.tables.faqs.length,
+    };
+
+    await dyn
+      .from("backup_logs")
+      .insert({
+        completed_at: new Date().toISOString(),
+        status: "completed",
+        provider: "manual_export",
+        storage_key: storageKey,
+        size_bytes: sizeBytes,
+        sha256_checksum: envelope.plaintextSha256,
+        row_counts: rowCounts,
+        triggered_by: context.adminUserId,
+      })
+      .select("id")
+      .single()
+      .catch(() => {});
+
+    return {
+      ok: true as const,
+      filename: storageKey.split("/").pop() ?? "backup.tk3bak",
+      sizeBytes,
+      sha256Checksum: envelope.plaintextSha256,
+      rowCounts,
+      envelopeJson: serializedEnvelope,
+    };
+  });
+
+export const verifyEncryptedBackupAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) =>
+    z.object({ envelopeJson: z.string().min(20), passphrase: z.string().min(16) }).safeParse(raw),
+  )
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "backups.view");
+    if (!data.success) {
+      return {
+        ok: false as const,
+        message: "Provide both the backup file contents and passphrase.",
+      };
+    }
+    try {
+      const parsedEnvelope = JSON.parse(data.data.envelopeJson) as EncryptedBackupEnvelope;
+      const { plaintextJson } = await decryptAndVerifyBackupPayload(
+        parsedEnvelope,
+        data.data.passphrase,
+      );
+      const snapshot = JSON.parse(plaintextJson) as {
+        exportedAt?: string;
+        tables?: Record<string, unknown[] | unknown>;
+      };
+      const counts = Object.fromEntries(
+        Object.entries(snapshot.tables ?? {}).map(([key, val]) => [
+          key,
+          Array.isArray(val) ? val.length : val ? 1 : 0,
+        ]),
+      );
+      return {
+        ok: true as const,
+        exportedAt: snapshot.exportedAt ?? "Unknown",
+        sha256Checksum: parsedEnvelope.plaintextSha256,
+        counts,
+      };
+    } catch (err) {
+      return {
+        ok: false as const,
+        message: err instanceof Error ? err.message : "Could not decrypt or verify backup.",
+      };
+    }
+  });
