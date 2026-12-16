@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, KeyRound, ShieldCheck } from "lucide-react";
 import { signInOrganiserWithPassword, verifyOrganiserMfaFactor } from "@/lib/admin-auth-client";
 import { adminClient } from "@/lib/admin-client";
+import { TurnstileWidget } from "@/components/TurnstileWidget";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+
+const TURNSTILE_SITE_KEY = (
+  import.meta.env["VITE_TURNSTILE_SITE_KEY"] as string | undefined
+)?.trim();
 
 /**
  * Coordinator & team-member email/password login card shown cleanly on `/auth`.
@@ -20,11 +24,16 @@ export function CoordinatorAuthCard() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [humanChecked, setHumanChecked] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetSignal, setTurnstileResetSignal] = useState(0);
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [mfaChallenge, setMfaChallenge] = useState<{ factorId: string } | null>(null);
   const [mfaCode, setMfaCode] = useState("");
+
+  const handleTokenChange = useCallback((token: string | null) => {
+    setTurnstileToken(token);
+  }, []);
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
@@ -38,8 +47,8 @@ export function CoordinatorAuthCard() {
     event.preventDefault();
     if (busy || cooldownSeconds > 0) return;
 
-    if (!humanChecked) {
-      setError("Please tick the verification checkbox before signing in.");
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setError("Complete the security verification check before signing in.");
       return;
     }
 
@@ -49,6 +58,7 @@ export function CoordinatorAuthCard() {
       const outcome = await signInOrganiserWithPassword({
         email,
         password,
+        turnstileToken,
       });
       if (outcome.status === "mfa_required") {
         setPassword("");
@@ -65,7 +75,7 @@ export function CoordinatorAuthCard() {
       if (nextFailures >= 2) {
         setCooldownSeconds(Math.min(30, 2 ** (nextFailures - 1)));
       }
-      setHumanChecked(false);
+      setTurnstileResetSignal((n) => n + 1);
       setError(
         err instanceof Error
           ? err.message
@@ -200,16 +210,12 @@ export function CoordinatorAuthCard() {
                 />
               </div>
 
-              <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/40 px-3 py-2.5">
-                <Checkbox
-                  id="coord-human-check"
-                  checked={humanChecked}
-                  onCheckedChange={(checked) => setHumanChecked(checked === true)}
-                />
-                <Label htmlFor="coord-human-check" className="cursor-pointer text-xs font-medium">
-                  I am not a robot
-                </Label>
-              </div>
+              <TurnstileWidget
+                siteKey={TURNSTILE_SITE_KEY}
+                theme="dark"
+                onTokenChange={handleTokenChange}
+                resetSignal={turnstileResetSignal}
+              />
 
               {error && (
                 <p role="alert" className="mb-0 text-xs text-destructive">
@@ -225,7 +231,9 @@ export function CoordinatorAuthCard() {
               <Button
                 type="submit"
                 variant="outline"
-                disabled={busy || cooldownSeconds > 0 || !humanChecked}
+                disabled={
+                  busy || cooldownSeconds > 0 || (Boolean(TURNSTILE_SITE_KEY) && !turnstileToken)
+                }
                 className="min-h-10 w-full rounded-xl font-semibold"
               >
                 {busy

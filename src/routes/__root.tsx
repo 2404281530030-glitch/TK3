@@ -207,9 +207,9 @@ function OrganizationJsonLdHead({
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const initialSettings = Route.useLoaderData();
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const isAdmin = pathname.startsWith("/admin");
-  const isDashboard = pathname.startsWith("/dashboard");
+  const pathname = useRouterState({ select: (s) => s.location.pathname }).toLowerCase();
+  const isAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
+  const isDashboard = pathname === "/dashboard" || pathname.startsWith("/dashboard/");
   const isPrivateWorkspace = isAdmin || isDashboard;
 
   return (

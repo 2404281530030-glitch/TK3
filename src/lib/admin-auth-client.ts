@@ -21,7 +21,7 @@ export async function signInOrganiserWithPassword(params: {
     email: params.email.trim(),
     password: params.password,
   };
-  if (params.turnstileToken) {
+  if (params.turnstileToken && params.turnstileToken !== "__manual_tick__") {
     payload.options = { captchaToken: params.turnstileToken };
   }
 
