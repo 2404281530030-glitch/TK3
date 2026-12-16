@@ -245,8 +245,26 @@ function AdminConsole({
   const [busy, setBusy] = useState(true);
   const [auditRefreshToken, setAuditRefreshToken] = useState(0);
 
+  const isCoordinatorOnly =
+    roles.includes("coordinator") &&
+    !permissions.includes("dashboard.view") &&
+    !roles.includes("admin") &&
+    !roles.includes("super_admin");
+
   const load = useCallback(async () => {
     setBusy(true);
+    if (isCoordinatorOnly) {
+      const ev = await fromExtendedTable(supabase as never, "events")
+        .select(
+          "id, slug, title, department, type_label, min_team, max_team, fee_amount, seats_total, status, sort_order",
+        )
+        .order("sort_order", { ascending: true })
+        .order("slug", { ascending: true });
+      setEventsMeta((ev.data ?? []) as AdminEventMetaRecord[]);
+      setBusy(false);
+      return;
+    }
+
     const [p, r, t, ev] = await Promise.all([
       supabase
         .from("participants")
@@ -272,14 +290,19 @@ function AdminConsole({
     setEventsMeta((ev.data ?? []) as AdminEventMetaRecord[]);
     setAuditRefreshToken((n) => n + 1);
     setBusy(false);
-  }, []);
+  }, [isCoordinatorOnly]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const navItems: AdminNavItem[] = useMemo(() => {
-    const can = (perm: string) => permissions.length === 0 || permissions.includes(perm);
+    const can = (perm: string) =>
+      isCoordinatorOnly
+        ? permissions.includes(perm)
+        : (permissions.length === 0 &&
+            (roles.includes("admin") || roles.includes("super_admin"))) ||
+          permissions.includes(perm);
     const all: Array<AdminNavItem & { visible: boolean }> = [
       {
         value: "overview",
@@ -406,7 +429,7 @@ function AdminConsole({
       },
     ];
     return all.filter((item) => item.visible);
-  }, [people.length, eventsMeta.length, teams.length, permissions]);
+  }, [people.length, eventsMeta.length, teams.length, permissions, isCoordinatorOnly, roles]);
 
   return (
     <AdminShell
@@ -421,7 +444,20 @@ function AdminConsole({
       onSignOut={onSignOut}
     >
       <Suspense fallback={<AdminTabFallback />}>
-        {tab === "overview" && (
+        {tab === "overview" && isCoordinatorOnly && (
+          <div className="rounded-2xl border border-primary/30 bg-card p-6 shadow-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-primary" />
+              <h2 className="font-display mb-0 text-lg font-bold">Coordinator Account Verified</h2>
+            </div>
+            <p className="mb-0 mt-2 text-sm text-muted-foreground">
+              You are signed in as an authorised Event Coordinator ({email}). Your dedicated
+              Coordinator workspace (assigned events, attendance &amp; student lists) will appear
+              here once enabled by the organising team.
+            </p>
+          </div>
+        )}
+        {tab === "overview" && !isCoordinatorOnly && (
           <LazyAdminOverview
             people={people}
             regs={regs}
@@ -455,7 +491,9 @@ function AdminConsole({
           <LazyReportsManager people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
         )}
         {tab === "settings" && <LazySiteSettingsManager onChanged={() => void load()} />}
-        {tab === "rbac" && <LazyStaffRbacManager myRoles={roles} myPermissions={permissions} />}
+        {tab === "rbac" && (
+          <LazyStaffRbacManager myRoles={roles} myPermissions={permissions} events={eventsMeta} />
+        )}
         {tab === "security" && <LazyAdminSecurityPanel />}
         {tab === "backups" && <LazyBackupManager />}
         {tab === "audit" && <LazyAuditTrailPanel refreshToken={auditRefreshToken} />}

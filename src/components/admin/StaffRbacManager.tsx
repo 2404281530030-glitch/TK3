@@ -1,22 +1,78 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { AlertCircle, Plus, ShieldCheck, UserX } from "lucide-react";
-import { toast } from "sonner";
 import {
+  AlertCircle,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  UserCheck,
+  UserPlus,
+  UserX,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { AdminEventMetaRecord } from "@/lib/admin-analytics";
+import {
+  createCoordinatorAccountAdmin,
   inviteStaffAdmin,
   listStaffAndInvitesAdmin,
+  resetStaffPasswordAdmin,
   revokeStaffRoleAdmin,
+  toggleCoordinatorStatusAdmin,
 } from "@/lib/admin-ops.functions";
-import { OPERATIONAL_STAFF_ROLES } from "@/lib/validation/admin";
+import { formatKolkataDateTime } from "@/lib/date-utils";
+import { COORDINATOR_AND_STAFF_ROLES, OPERATIONAL_STAFF_ROLES } from "@/lib/validation/admin";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
+interface StaffMemberRow {
+  userId: string;
+  role: string;
+  email: string;
+  fullName: string;
+  lastSignInAt: string | null;
+  coordinatorStatus: string | null;
+}
+
+interface CoordinatorRow {
+  id: string;
+  email: string;
+  fullName: string;
+  phone: string | null;
+  status: string;
+  userId: string | null;
+  activatedAt: string | null;
+  notes: string;
+  eventIds: string[];
+}
+
+interface StaffInviteRow {
+  id: string;
+  email: string;
+  role: string;
+  status: string;
+  note: string;
+}
+
 interface StaffPayload {
-  staff?: Array<{ user_id: string; email_masked?: string; full_name?: string; role: string }>;
-  invites?: Array<{ id: string; email: string; role: string; status: string }>;
+  members?: StaffMemberRow[];
+  coordinators?: CoordinatorRow[];
+  invites?: StaffInviteRow[];
 }
 
 const ROLE_LABELS: Record<string, string> = {
@@ -28,18 +84,46 @@ const ROLE_LABELS: Record<string, string> = {
   content_manager: "Content Manager",
   team_manager: "Team Manager",
   support_admin: "Support Admin",
-  coordinator: "Coordinator",
+  coordinator: "Event Coordinator",
   viewer: "Viewer (Read-only)",
 };
+
+function generateStrongPassword(length = 14): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "@#$%&*!";
+  const all = upper + lower + digits + symbols;
+  const pick = (pool: string) => {
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const buf = new Uint32Array(1);
+      crypto.getRandomValues(buf);
+      const val = buf[0] ?? 0;
+      return pool[val % pool.length] ?? pool[0] ?? "X";
+    }
+    return pool[Math.floor(Math.random() * pool.length)] ?? pool[0]!;
+  };
+
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  while (chars.length < length) {
+    chars.push(pick(all));
+  }
+  return chars.sort(() => Math.random() - 0.5).join("");
+}
 
 export function StaffRbacManager({
   myRoles,
   myPermissions,
+  events = [],
 }: {
   myRoles: readonly string[];
   myPermissions: readonly string[];
+  events?: readonly AdminEventMetaRecord[];
 }) {
   const listFn = useServerFn(listStaffAndInvitesAdmin);
+  const createAccountFn = useServerFn(createCoordinatorAccountAdmin);
+  const resetPasswordFn = useServerFn(resetStaffPasswordAdmin);
+  const toggleCoordFn = useServerFn(toggleCoordinatorStatusAdmin);
   const inviteFn = useServerFn(inviteStaffAdmin);
   const revokeFn = useServerFn(revokeStaffRoleAdmin);
 
@@ -48,12 +132,45 @@ export function StaffRbacManager({
   const [staffData, setStaffData] = useState<StaffPayload | null>(null);
   const [permRows, setPermRows] = useState<Array<{ role: string; permission: string }>>([]);
 
+  // Direct account creator state (Email ID + Password)
+  const [accFullName, setAccFullName] = useState("");
+  const [accEmail, setAccEmail] = useState("");
+  const [accPassword, setAccPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [accPhone, setAccPhone] = useState("");
+  const [accRole, setAccRole] =
+    useState<(typeof COORDINATOR_AND_STAFF_ROLES)[number]>("coordinator");
+  const [accEventIds, setAccEventIds] = useState<string[]>([]);
+  const [accNote, setAccNote] = useState("");
+  const [creatingAccount, setCreatingAccount] = useState(false);
+  const [lastCreatedCreds, setLastCreatedCreds] = useState<{
+    email: string;
+    password: string;
+    role: string;
+  } | null>(null);
+  const [copiedCreds, setCopiedCreds] = useState(false);
+
+  // Reset password dialog state
+  const [resetTarget, setResetTarget] = useState<{ userId: string; email: string } | null>(null);
+  const [resetNewPass, setResetNewPass] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+
+  // Legacy email invite state
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<(typeof OPERATIONAL_STAFF_ROLES)[number]>("event_manager");
   const [note, setNote] = useState("");
   const [inviting, setInviting] = useState(false);
 
   const canManageTeam = myPermissions.includes("team.manage");
+  const canCreateCoordinators = canManageTeam || myPermissions.includes("coordinators.manage");
+
+  const eventTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ev of events) {
+      if (ev.id) map.set(ev.id, ev.title);
+    }
+    return map;
+  }, [events]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -63,7 +180,7 @@ export function StaffRbacManager({
       setStaffData((res.staff as StaffPayload | null) ?? null);
       setPermRows((res.rolePermissions ?? []) as Array<{ role: string; permission: string }>);
     } catch {
-      toast.error("Could not load RBAC staff list.");
+      toast.error("Could not load RBAC staff & coordinator list.");
     } finally {
       setLoading(false);
     }
@@ -82,6 +199,102 @@ export function StaffRbacManager({
     }
     return Array.from(map.entries());
   }, [permRows]);
+
+  const toggleEventSelection = (eventId: string) => {
+    setAccEventIds((prev) =>
+      prev.includes(eventId) ? prev.filter((id) => id !== eventId) : [...prev, eventId],
+    );
+  };
+
+  const handleCreateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingAccount(true);
+    try {
+      const submittedEmail = accEmail.trim().toLowerCase();
+      const submittedPassword = accPassword;
+      const submittedRole = accRole;
+      const res = await createAccountFn({
+        data: {
+          fullName: accFullName,
+          email: submittedEmail,
+          password: submittedPassword,
+          phone: accPhone,
+          role: submittedRole,
+          eventIds: submittedRole === "coordinator" ? accEventIds : [],
+          note: accNote,
+        },
+      });
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      toast.success(res.message);
+      setLastCreatedCreds({
+        email: submittedEmail,
+        password: submittedPassword,
+        role: submittedRole,
+      });
+      setCopiedCreds(false);
+      setAccFullName("");
+      setAccEmail("");
+      setAccPassword("");
+      setAccPhone("");
+      setAccEventIds([]);
+      setAccNote("");
+      await load();
+    } catch {
+      toast.error("Could not create coordinator/staff login account.");
+    } finally {
+      setCreatingAccount(false);
+    }
+  };
+
+  const copyCreatedCredentials = async () => {
+    if (!lastCreatedCreds) return;
+    const text = `Techkriti 3.0 (${ROLE_LABELS[lastCreatedCreds.role] ?? lastCreatedCreds.role})\nLogin URL: ${window.location.origin}/auth\nEmail ID: ${lastCreatedCreds.email}\nPassword: ${lastCreatedCreds.password}`;
+    try {
+      await window.navigator.clipboard.writeText(text);
+      setCopiedCreds(true);
+      toast.success("Login credentials copied to clipboard");
+    } catch {
+      toast.error("Could not copy automatically. Copy from the box above.");
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setResetBusy(true);
+    try {
+      const res = await resetPasswordFn({
+        data: { userId: resetTarget.userId, password: resetNewPass },
+      });
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      toast.success(`Password updated for ${resetTarget.email}`);
+      setResetTarget(null);
+      setResetNewPass("");
+    } catch {
+      toast.error("Could not update password.");
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleToggleCoordinator = async (coord: CoordinatorRow) => {
+    const nextStatus = coord.status === "active" ? "disabled" : "active";
+    const res = await toggleCoordFn({
+      data: { coordinatorId: coord.id, status: nextStatus },
+    });
+    if (!res.ok) {
+      toast.error(res.message);
+      return;
+    }
+    toast.success(res.message);
+    await load();
+  };
 
   const sendInvite = async () => {
     setInviting(true);
@@ -112,6 +325,9 @@ export function StaffRbacManager({
     await load();
   };
 
+  const coordinators = staffData?.coordinators ?? [];
+  const members = staffData?.members ?? [];
+
   return (
     <div className="space-y-6">
       {migrationRequired && (
@@ -124,11 +340,289 @@ export function StaffRbacManager({
             <p className="mb-0 font-semibold">RBAC migrations 0011–0023 pending on database</p>
             <p className="mb-0 mt-1 text-xs text-muted-foreground">
               Currently using legacy <code>admin</code> role fallback. Apply migrations{" "}
-              <code>0011</code>–<code>0023</code> to activate granular roles (`event_manager`,
-              `finance_admin`, `content_manager`, `team_manager`, `support_admin`).
+              <code>0011</code>–<code>0023</code> to activate granular roles.
             </p>
           </div>
         </div>
+      )}
+
+      {/* Direct Coordinator / Staff Login Account Creator */}
+      {canCreateCoordinators && !migrationRequired && (
+        <Card className="border-primary/25 bg-card shadow-xs">
+          <CardHeader>
+            <CardTitle className="font-display flex items-center gap-2 text-base">
+              <UserPlus className="h-4 w-4 text-primary" />
+              Add Coordinator / Team Member (Email ID &amp; Password)
+            </CardTitle>
+            <CardDescription>
+              Creates an immediately usable email + password login. Coordinators &amp; team members
+              can sign in directly from <code>/auth</code> or <code>/admin</code>.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <form onSubmit={handleCreateAccount} className="space-y-4">
+              <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="coord-acc-name">Full Name</Label>
+                  <Input
+                    id="coord-acc-name"
+                    required
+                    value={accFullName}
+                    onChange={(e) => setAccFullName(e.target.value)}
+                    placeholder="e.g. Raushan Kumar"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="coord-acc-email">Login Email ID</Label>
+                  <Input
+                    id="coord-acc-email"
+                    type="email"
+                    required
+                    value={accEmail}
+                    onChange={(e) => setAccEmail(e.target.value)}
+                    placeholder="coordinator@kashiit.ac.in"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="coord-acc-password">Password (min 10 chars)</Label>
+                  <div className="flex gap-1.5">
+                    <div className="relative flex-1">
+                      <Input
+                        id="coord-acc-password"
+                        type={showPassword ? "text" : "password"}
+                        required
+                        minLength={10}
+                        value={accPassword}
+                        onChange={(e) => setAccPassword(e.target.value)}
+                        placeholder="Set strong password"
+                        className="pr-9"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((s) => !s)}
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setAccPassword(generateStrongPassword());
+                        setShowPassword(true);
+                      }}
+                      className="shrink-0"
+                    >
+                      <RefreshCw className="mr-1 h-3.5 w-3.5" />
+                      Generate
+                    </Button>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="coord-acc-role">Role</Label>
+                  <select
+                    id="coord-acc-role"
+                    value={accRole}
+                    onChange={(e) =>
+                      setAccRole(e.target.value as (typeof COORDINATOR_AND_STAFF_ROLES)[number])
+                    }
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  >
+                    {COORDINATOR_AND_STAFF_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_LABELS[r] ?? r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="coord-acc-phone">Mobile Number (optional)</Label>
+                  <Input
+                    id="coord-acc-phone"
+                    value={accPhone}
+                    onChange={(e) => setAccPhone(e.target.value)}
+                    placeholder="9876543210"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="coord-acc-note">Committee / Note (optional)</Label>
+                  <Input
+                    id="coord-acc-note"
+                    value={accNote}
+                    onChange={(e) => setAccNote(e.target.value)}
+                    placeholder="e.g. Robotics / Hackathon"
+                  />
+                </div>
+              </div>
+
+              {accRole === "coordinator" && events.length > 0 && (
+                <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-3">
+                  <Label className="text-xs font-semibold">
+                    Assign Events (optional — {accEventIds.length} selected)
+                  </Label>
+                  <div className="flex flex-wrap gap-2">
+                    {events.map((ev) => {
+                      if (!ev.id) return null;
+                      const checked = accEventIds.includes(ev.id);
+                      return (
+                        <button
+                          key={ev.id}
+                          type="button"
+                          onClick={() => toggleEventSelection(ev.id as string)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                            checked
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-background text-foreground hover:border-primary/40"
+                          }`}
+                        >
+                          {ev.title}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="submit" disabled={creatingAccount}>
+                  <Plus className="mr-1.5 h-4 w-4" />
+                  {creatingAccount ? "Creating account…" : "Create Login Account"}
+                </Button>
+              </div>
+            </form>
+
+            {lastCreatedCreds && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-success/40 bg-success/10 p-3.5 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <p className="mb-0 font-semibold text-foreground">
+                    Account ready — share these login details safely:
+                  </p>
+                  <p className="mb-0 font-mono text-muted-foreground">
+                    ID: <strong className="text-foreground">{lastCreatedCreds.email}</strong> ·
+                    Password:{" "}
+                    <strong className="text-foreground">{lastCreatedCreds.password}</strong>
+                  </p>
+                </div>
+                <Button type="button" size="sm" variant="outline" onClick={copyCreatedCredentials}>
+                  {copiedCreds ? (
+                    <Check className="mr-1 h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="mr-1 h-3.5 w-3.5" />
+                  )}
+                  {copiedCreds ? "Copied" : "Copy details"}
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Coordinators Directory */}
+      {!migrationRequired && (
+        <Card className="border-border/80 bg-card shadow-xs">
+          <CardHeader>
+            <CardTitle className="font-display flex items-center justify-between text-base">
+              <span>Coordinators ({coordinators.length})</span>
+            </CardTitle>
+            <CardDescription>
+              Manage active/disabled status and password resets for event coordinators.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <p className="mb-0 text-sm text-muted-foreground">Loading…</p>
+            ) : coordinators.length === 0 ? (
+              <p className="mb-0 text-sm text-muted-foreground">
+                No coordinators created yet. Use the form above to add coordinator IDs &amp;
+                passwords.
+              </p>
+            ) : (
+              <div className="divide-y divide-border">
+                {coordinators.map((coord) => (
+                  <div
+                    key={coord.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{coord.fullName}</span>
+                        <Badge
+                          variant={coord.status === "active" ? "default" : "outline"}
+                          className="text-[10px] capitalize"
+                        >
+                          {coord.status}
+                        </Badge>
+                      </div>
+                      <p className="mb-0 text-xs text-muted-foreground">
+                        {coord.email}
+                        {coord.phone ? ` · ${coord.phone}` : ""}
+                        {coord.notes ? ` · ${coord.notes}` : ""}
+                      </p>
+                      {coord.eventIds.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {coord.eventIds.map((eid) => (
+                            <Badge key={eid} variant="secondary" className="text-[10px]">
+                              {eventTitleById.get(eid) ?? eid.slice(0, 8)}
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    {canCreateCoordinators && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {coord.userId && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setResetTarget({
+                                userId: coord.userId as string,
+                                email: coord.email,
+                              });
+                              setResetNewPass("");
+                            }}
+                          >
+                            <KeyRound className="mr-1 h-3.5 w-3.5" />
+                            Reset password
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={coord.status === "active" ? "outline" : "default"}
+                          onClick={() => void handleToggleCoordinator(coord)}
+                        >
+                          {coord.status === "active" ? (
+                            <>
+                              <UserX className="mr-1 h-3.5 w-3.5 text-destructive" />
+                              Disable
+                            </>
+                          ) : (
+                            <>
+                              <UserCheck className="mr-1 h-3.5 w-3.5" />
+                              Enable
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {/* Current Session Capabilities */}
@@ -165,10 +659,12 @@ export function StaffRbacManager({
       {canManageTeam && !migrationRequired && (
         <Card className="border-border/80 bg-card shadow-xs">
           <CardHeader>
-            <CardTitle className="font-display text-base">Invite Organiser / Staff</CardTitle>
+            <CardTitle className="font-display text-base">
+              Invite Organiser / Staff (Pre-approve Email)
+            </CardTitle>
             <CardDescription>
-              Invited users claim their operational role on Google/organiser sign-in (`super_admin`
-              remains CLI-only via <code>scripts/grant-staff.ts</code>).
+              Pre-approves an email so they receive their role automatically after signing in
+              (`super_admin` remains CLI-only).
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap items-end gap-3">
@@ -218,38 +714,60 @@ export function StaffRbacManager({
         <div className="grid gap-6 lg:grid-cols-2">
           <Card className="border-border/80 bg-card shadow-xs">
             <CardHeader>
-              <CardTitle className="font-display text-base">Staff Members</CardTitle>
+              <CardTitle className="font-display text-base">
+                All Staff &amp; Role Holders ({members.length})
+              </CardTitle>
             </CardHeader>
             <CardContent>
               {loading ? (
                 <p className="mb-0 text-sm text-muted-foreground">Loading…</p>
-              ) : !staffData?.staff?.length ? (
+              ) : members.length === 0 ? (
                 <p className="mb-0 text-sm text-muted-foreground">No staff rows returned.</p>
               ) : (
                 <ul className="divide-y divide-border">
-                  {staffData.staff.map((s) => (
+                  {members.map((s) => (
                     <li
-                      key={`${s.user_id}-${s.role}`}
+                      key={`${s.userId}-${s.role}`}
                       className="flex items-center justify-between gap-2 py-2.5 text-sm"
                     >
-                      <div>
-                        <p className="mb-0 font-medium">
-                          {s.full_name || s.email_masked || s.user_id}
+                      <div className="min-w-0">
+                        <p className="mb-0 truncate font-medium">
+                          {s.fullName || s.email || s.userId}
                         </p>
-                        <p className="mb-0 text-xs text-muted-foreground">
+                        <p className="mb-0 truncate text-xs text-muted-foreground">
                           {ROLE_LABELS[s.role] ?? s.role}
+                          {s.email ? ` · ${s.email}` : ""}
+                          {s.lastSignInAt
+                            ? ` · Last login: ${formatKolkataDateTime(s.lastSignInAt)}`
+                            : " · Never signed in"}
                         </p>
                       </div>
-                      {canManageTeam && s.role !== "super_admin" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-destructive"
-                          onClick={() => void revoke(s.user_id)}
-                        >
-                          <UserX className="h-4 w-4" />
-                        </Button>
-                      )}
+                      <div className="flex shrink-0 items-center gap-1">
+                        {canCreateCoordinators && s.role !== "super_admin" && s.email && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Reset password for ${s.email}`}
+                            onClick={() => {
+                              setResetTarget({ userId: s.userId, email: s.email });
+                              setResetNewPass("");
+                            }}
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {canManageTeam && s.role !== "super_admin" && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-destructive"
+                            aria-label={`Revoke staff role for ${s.email || s.userId}`}
+                            onClick={() => void revoke(s.userId)}
+                          >
+                            <UserX className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -288,6 +806,51 @@ export function StaffRbacManager({
           </Card>
         </div>
       )}
+
+      {/* Password Reset Dialog */}
+      <Dialog open={Boolean(resetTarget)} onOpenChange={(open) => !open && setResetTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reset Password</DialogTitle>
+            <DialogDescription>
+              Set a new login password for {resetTarget?.email}. They can sign in immediately with
+              the new password.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleResetPassword} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="reset-staff-pass">New Password (min 10 characters)</Label>
+              <div className="flex gap-2">
+                <Input
+                  id="reset-staff-pass"
+                  type="text"
+                  required
+                  minLength={10}
+                  value={resetNewPass}
+                  onChange={(e) => setResetNewPass(e.target.value)}
+                  placeholder="Enter new strong password"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setResetNewPass(generateStrongPassword())}
+                >
+                  Generate
+                </Button>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setResetTarget(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={resetBusy || resetNewPass.length < 10}>
+                {resetBusy ? "Saving…" : "Update Password"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

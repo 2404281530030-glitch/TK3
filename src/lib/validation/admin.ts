@@ -184,11 +184,52 @@ export const OPERATIONAL_STAFF_ROLES = [
   "viewer",
 ] as const;
 
+export const COORDINATOR_AND_STAFF_ROLES = ["coordinator", ...OPERATIONAL_STAFF_ROLES] as const;
+
 export const staffInviteSchema = z
   .object({
     email: z.string().trim().toLowerCase().email("Enter a valid staff email address.").max(254),
     role: z.enum(OPERATIONAL_STAFF_ROLES),
     note: safeSingleText(0, 300, "Note").default(""),
+  })
+  .strict();
+
+export const createStaffAccountSchema = z
+  .object({
+    fullName: safeSingleText(2, 80, "Full name"),
+    email: z.string().trim().toLowerCase().email("Enter a valid login email ID.").max(254),
+    password: z
+      .string()
+      .min(10, "Password must be at least 10 characters.")
+      .max(72, "Password cannot exceed 72 characters."),
+    phone: z
+      .string()
+      .trim()
+      .optional()
+      .default("")
+      .refine((v) => v === "" || /^[6-9][0-9]{9}$/.test(v), {
+        message: "Phone must be a 10-digit Indian mobile number or left blank.",
+      }),
+    role: z.enum(COORDINATOR_AND_STAFF_ROLES).default("coordinator"),
+    eventIds: z.array(z.string().uuid()).max(25).optional().default([]),
+    note: safeSingleText(0, 300, "Note").default(""),
+  })
+  .strict();
+
+export const resetStaffPasswordSchema = z
+  .object({
+    userId: z.string().uuid(),
+    password: z
+      .string()
+      .min(10, "Password must be at least 10 characters.")
+      .max(72, "Password cannot exceed 72 characters."),
+  })
+  .strict();
+
+export const toggleCoordinatorStatusSchema = z
+  .object({
+    coordinatorId: z.string().uuid(),
+    status: z.enum(["active", "disabled"]),
   })
   .strict();
 

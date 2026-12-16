@@ -19,9 +19,12 @@ import {
 import { decryptAndVerifyBackupPayload, encryptBackupPayload } from "../src/lib/backup-crypto";
 import {
   couponSchema,
+  createStaffAccountSchema,
+  resetStaffPasswordSchema,
   sponsorSchema,
   staffInviteSchema,
   teamMemberSchema,
+  toggleCoordinatorStatusSchema,
 } from "../src/lib/validation/admin";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -408,5 +411,51 @@ describe("admin session isolation & static security", () => {
     expect(cardSrc).toContain("signInOrganiserWithPassword");
     expect(cardSrc).not.toContain("@/integrations/supabase/client");
     expect(cardSrc).not.toMatch(/lib\/motion|components\/motion|components\/welcome/);
+  });
+
+  test("coordinator account creation schema enforces strong passwords and rejects super_admin", () => {
+    const valid = createStaffAccountSchema.safeParse({
+      fullName: "Raushan Kumar",
+      email: "  RAUSHAN@KashiIT.ac.in ",
+      password: "StrongCoord#2027",
+      phone: "9876543210",
+      role: "coordinator",
+    });
+    expect(valid.success).toBe(true);
+    if (valid.success) {
+      expect(valid.data.email).toBe("raushan@kashiit.ac.in");
+    }
+
+    expect(
+      createStaffAccountSchema.safeParse({
+        fullName: "Attacker",
+        email: "x@example.com",
+        password: "StrongCoord#2027",
+        role: "super_admin",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createStaffAccountSchema.safeParse({
+        fullName: "Weak",
+        email: "coord@kashiit.ac.in",
+        password: "short",
+        role: "coordinator",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      resetStaffPasswordSchema.safeParse({
+        userId: "00000000-0000-4000-8000-000000000001",
+        password: "NewStrongPassword#2027",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      toggleCoordinatorStatusSchema.safeParse({
+        coordinatorId: "00000000-0000-4000-8000-000000000001",
+        status: "disabled",
+      }).success,
+    ).toBe(true);
   });
 });

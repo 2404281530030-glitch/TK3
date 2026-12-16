@@ -142,6 +142,36 @@ export const requireAdminAuth = createMiddleware({ type: "function" }).server(as
     throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
   }
 
+  // If the account only has `coordinator`, verify it is still marked `active` in public.coordinators.
+  if (staffRoles.length === 1 && staffRoles[0] === "coordinator") {
+    const { data: coordRow } = await (
+      supabaseAdmin as unknown as {
+        from: (t: string) => {
+          select: (cols: string) => {
+            eq: (
+              col: string,
+              val: string,
+            ) => {
+              maybeSingle: () => Promise<{ data: { status: string } | null }>;
+            };
+          };
+        };
+      }
+    )
+      .from("coordinators")
+      .select("status")
+      .eq("user_id", adminUserId)
+      .maybeSingle();
+
+    if (!coordRow || coordRow.status !== "active") {
+      throw new AppError(
+        "UNAUTHENTICATED",
+        "Your coordinator account is disabled or not yet active.",
+        403,
+      );
+    }
+  }
+
   let permissions: string[] = [];
   const { data: permRows, error: permErr } = await (
     supabaseAdmin as unknown as {

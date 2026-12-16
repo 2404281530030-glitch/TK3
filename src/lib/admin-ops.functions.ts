@@ -16,14 +16,17 @@ import {
   announcementSchema,
   blockParticipantSchema,
   couponSchema,
+  createStaffAccountSchema,
   issueCertificatesSchema,
   notificationBroadcastSchema,
   refundRequestSchema,
+  resetStaffPasswordSchema,
   revokeCertificateSchema,
   softDeleteParticipantSchema,
   sponsorSchema,
   staffInviteSchema,
   teamMemberSchema,
+  toggleCoordinatorStatusSchema,
 } from "@/lib/validation/admin";
 
 type JsonPrimitive = string | number | boolean | null;
@@ -65,6 +68,14 @@ interface DynamicRpcClient {
       ) => Promise<{ data: JsonObject[] | null; error: { message: string } | null }>;
     };
     insert: (vals: Record<string, unknown> | Record<string, unknown>[]) => {
+      select: (cols: string) => {
+        single: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
+      };
+    };
+    upsert: (
+      vals: Record<string, unknown> | Record<string, unknown>[],
+      opts?: { onConflict?: string; ignoreDuplicates?: boolean },
+    ) => {
       select: (cols: string) => {
         single: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
       };
@@ -675,21 +686,357 @@ export const sendNotificationBroadcastAdmin = createServerFn({ method: "POST" })
   });
 
 // ---------------------------------------------------------------------------
-// 7. Staff & RBAC Management
+// 7. Staff, Coordinators & RBAC Management
 // ---------------------------------------------------------------------------
+async function findAuthUserByEmail(
+  supabaseAdmin: {
+    auth: {
+      admin: {
+        listUsers: (params?: { page?: number; perPage?: number }) => Promise<{
+          data: {
+            users: Array<{
+              id: string;
+              email?: string;
+              last_sign_in_at?: string | null;
+              user_metadata?: Record<string, unknown>;
+            }>;
+          };
+          error: { message: string } | null;
+        }>;
+      };
+    };
+  },
+  email: string,
+) {
+  const normalized = email.trim().toLowerCase();
+  const { data: partRow } = await asDyn(supabaseAdmin)
+    .from("participants")
+    .select("user_id")
+    .eq("email", normalized)
+    .maybeSingle();
+  const partUserId = partRow?.["user_id"] ? String(partRow["user_id"]) : null;
+
+  for (let page = 1; page <= 10; page += 1) {
+    const res = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 200 });
+    const users = res.data?.users ?? [];
+    const found = users.find(
+      (u) => u.email?.toLowerCase() === normalized || (partUserId && u.id === partUserId),
+    );
+    if (found) return found;
+    if (users.length < 200) break;
+  }
+  return null;
+}
+
 export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
   .handler(async ({ context }) => {
+    const canViewStaff =
+      context.permissions.includes("team.manage") ||
+      context.permissions.includes("coordinators.manage") ||
+      context.permissions.includes("dashboard.view");
+    if (!canViewStaff) {
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
+    }
+
     const db = asDyn(context.supabaseAdmin);
-    const [staffRes, permsRes] = await Promise.all([
-      db.rpc("admin_list_staff", {}),
-      db.from("role_permissions").select("role, permission").limit(500),
-    ]);
+    const [rolesRes, coordsRes, coordEventsRes, invitesRes, permsRes, authUsersRes, partsRes] =
+      await Promise.all([
+        context.supabaseAdmin.from("user_roles").select("user_id, role"),
+        db
+          .from("coordinators")
+          .select("id, email, full_name, phone, status, user_id, activated_at, notes, created_at")
+          .order("created_at", { ascending: false })
+          .limit(300),
+        db.from("coordinator_events").select("coordinator_id, event_id").limit(1000),
+        db
+          .from("staff_invites")
+          .select("id, email, role, status, note, created_at")
+          .order("created_at", { ascending: false })
+          .limit(200),
+        db.from("role_permissions").select("role, permission").limit(500),
+        context.supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 500 }),
+        context.supabaseAdmin.from("participants").select("user_id, full_name").limit(1000),
+      ]);
+
+    const authMap = new Map<string, { email: string; lastSignInAt: string | null }>();
+    for (const u of authUsersRes.data?.users ?? []) {
+      authMap.set(u.id, {
+        email: u.email ?? "",
+        lastSignInAt: u.last_sign_in_at ?? null,
+      });
+    }
+
+    const nameMap = new Map<string, string>();
+    for (const p of partsRes.data ?? []) {
+      if (p.user_id && p.full_name) nameMap.set(p.user_id, p.full_name);
+    }
+
+    const eventsByCoord = new Map<string, string[]>();
+    for (const row of coordEventsRes.data ?? []) {
+      const cid = String(row["coordinator_id"] ?? "");
+      const eid = String(row["event_id"] ?? "");
+      if (!cid || !eid) continue;
+      const list = eventsByCoord.get(cid);
+      if (list) list.push(eid);
+      else eventsByCoord.set(cid, [eid]);
+    }
+
+    const coordinators = (coordsRes.data ?? []).map((c) => {
+      const id = String(c["id"] ?? "");
+      return {
+        id,
+        email: String(c["email"] ?? ""),
+        fullName: String(c["full_name"] ?? ""),
+        phone: c["phone"] ? String(c["phone"]) : null,
+        status: String(c["status"] ?? "invited"),
+        userId: c["user_id"] ? String(c["user_id"]) : null,
+        activatedAt: c["activated_at"] ? String(c["activated_at"]) : null,
+        notes: String(c["notes"] ?? ""),
+        eventIds: eventsByCoord.get(id) ?? [],
+      };
+    });
+
+    const coordByUserId = new Map(
+      coordinators.filter((c) => c.userId).map((c) => [c.userId as string, c]),
+    );
+
+    const members = (rolesRes.data ?? [])
+      .filter((r) => String(r.role) !== "user")
+      .map((r) => {
+        const authUser = authMap.get(r.user_id);
+        const coord = coordByUserId.get(r.user_id);
+        return {
+          userId: r.user_id,
+          role: String(r.role),
+          email: authUser?.email || coord?.email || "",
+          fullName: coord?.fullName || nameMap.get(r.user_id) || "",
+          lastSignInAt: authUser?.lastSignInAt ?? null,
+          coordinatorStatus: coord?.status ?? null,
+        };
+      });
+
+    const migrationRequired = Boolean(coordsRes.error && permsRes.error);
+
     return {
       ok: true as const,
-      migrationRequired: Boolean(staffRes.error && permsRes.error),
-      staff: staffRes.data ?? null,
+      migrationRequired,
+      staff: {
+        members,
+        coordinators,
+        invites: (invitesRes.data ?? []).map((i) => ({
+          id: String(i["id"] ?? ""),
+          email: String(i["email"] ?? ""),
+          role: String(i["role"] ?? ""),
+          status: String(i["status"] ?? ""),
+          note: String(i["note"] ?? ""),
+        })),
+      },
       rolePermissions: permsRes.data ?? [],
+    };
+  });
+
+export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => createStaffAccountSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    const canCreate =
+      context.permissions.includes("coordinators.manage") ||
+      context.permissions.includes("team.manage");
+    if (!canCreate) {
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
+    }
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid input." };
+    }
+
+    const v = data.data;
+    const db = asDyn(context.supabaseAdmin);
+
+    // Ensure 0003 password-signup DB trigger permits email+password Auth account creation
+    const allowRes = await db
+      .from("signup_allowlist")
+      .upsert(
+        { email: v.email, note: v.note || `Admin-created ${v.role}` },
+        { onConflict: "email" },
+      )
+      .select("email")
+      .single();
+
+    if (allowRes.error) {
+      return { ok: false as const, message: "Could not authorize email sign-in allowlist." };
+    }
+
+    const existingAuth = await findAuthUserByEmail(context.supabaseAdmin, v.email);
+    let targetUserId = existingAuth?.id ?? "";
+    let createdNewUser = false;
+
+    if (existingAuth) {
+      const updRes = await context.supabaseAdmin.auth.admin.updateUserById(existingAuth.id, {
+        password: v.password,
+        email_confirm: true,
+        user_metadata: {
+          ...(existingAuth.user_metadata ?? {}),
+          full_name: v.fullName,
+        },
+      });
+      if (updRes.error || !updRes.data.user) {
+        return {
+          ok: false as const,
+          message: updRes.error?.message ?? "Could not update account password.",
+        };
+      }
+      targetUserId = updRes.data.user.id;
+    } else {
+      const createRes = await context.supabaseAdmin.auth.admin.createUser({
+        email: v.email,
+        password: v.password,
+        email_confirm: true,
+        user_metadata: { full_name: v.fullName },
+      });
+      if (createRes.error || !createRes.data.user) {
+        return {
+          ok: false as const,
+          message: createRes.error?.message ?? "Could not create login account.",
+        };
+      }
+      targetUserId = createRes.data.user.id;
+      createdNewUser = true;
+    }
+
+    // Grant requested operational role (schema already excludes super_admin)
+    const roleUpsert = await context.supabaseAdmin
+      .from("user_roles")
+      .upsert(
+        { user_id: targetUserId, role: v.role as never },
+        { onConflict: "user_id,role", ignoreDuplicates: true },
+      );
+    if (roleUpsert.error) {
+      return { ok: false as const, message: "Login created, but role assignment failed." };
+    }
+
+    // Keep public.coordinators + event assignments synced when role is coordinator
+    if (v.role === "coordinator") {
+      const coordUpsert = await db
+        .from("coordinators")
+        .upsert(
+          {
+            email: v.email,
+            full_name: v.fullName,
+            phone: v.phone || null,
+            status: "active",
+            user_id: targetUserId,
+            invited_by: context.adminUserId,
+            activated_at: new Date().toISOString(),
+            notes: v.note,
+          },
+          { onConflict: "email" },
+        )
+        .select("id")
+        .single();
+
+      if (coordUpsert.error || !coordUpsert.data?.["id"]) {
+        return {
+          ok: false as const,
+          message: coordUpsert.error?.message ?? "Could not save coordinator profile.",
+        };
+      }
+
+      const coordinatorId = String(coordUpsert.data["id"]);
+      await db.from("coordinator_events").delete().eq("coordinator_id", coordinatorId);
+      if (v.eventIds.length > 0) {
+        const assignRes = await context.supabaseAdmin.from("coordinator_events").upsert(
+          v.eventIds.map((eventId) => ({
+            coordinator_id: coordinatorId,
+            event_id: eventId,
+            assigned_by: context.adminUserId,
+          })),
+          { onConflict: "coordinator_id,event_id", ignoreDuplicates: true },
+        );
+        if (assignRes.error) {
+          return {
+            ok: false as const,
+            message: assignRes.error.message,
+          };
+        }
+      }
+    }
+
+    return {
+      ok: true as const,
+      created: createdNewUser,
+      userId: targetUserId,
+      email: v.email,
+      role: v.role,
+      message: createdNewUser
+        ? `Account created for ${v.fullName} (${v.email}). They can now sign in with email & password.`
+        : `Password & ${v.role} access updated for ${v.email}.`,
+    };
+  });
+
+export const resetStaffPasswordAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => resetStaffPasswordSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    const canManage =
+      context.permissions.includes("team.manage") ||
+      context.permissions.includes("coordinators.manage");
+    if (!canManage) {
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
+    }
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid password." };
+    }
+
+    const { userId, password } = data.data;
+    const { data: targetRoles } = await context.supabaseAdmin
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", userId);
+    const isTargetSuperAdmin = (targetRoles ?? []).some((r) => r.role === "super_admin");
+    if (isTargetSuperAdmin && !context.roles.includes("super_admin")) {
+      return {
+        ok: false as const,
+        message: "Only a Super Admin can reset another Super Admin password.",
+      };
+    }
+
+    const res = await context.supabaseAdmin.auth.admin.updateUserById(userId, {
+      password,
+      email_confirm: true,
+    });
+    if (res.error) return { ok: false as const, message: res.error.message };
+    return { ok: true as const, message: "Password updated cleanly." };
+  });
+
+export const toggleCoordinatorStatusAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => toggleCoordinatorStatusSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    const canManage =
+      context.permissions.includes("coordinators.manage") ||
+      context.permissions.includes("team.manage");
+    if (!canManage) {
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
+    }
+    if (!data.success) {
+      return { ok: false as const, message: "Invalid status input." };
+    }
+
+    const { error } = await asDyn(context.supabaseAdmin)
+      .from("coordinators")
+      .update({ status: data.data.status })
+      .eq("id", data.data.coordinatorId)
+      .select("id")
+      .single();
+
+    if (error) return { ok: false as const, message: error.message };
+    return {
+      ok: true as const,
+      message:
+        data.data.status === "active"
+          ? "Coordinator access enabled."
+          : "Coordinator access disabled.",
     };
   });
 
