@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SELECTABLE_STAFF_ROLES } from "@/lib/rbac";
 import { isAllowedPublicAssetUrl } from "@/lib/validation/event";
 
 const CTRL_OR_ANGLE_RE = /[<>]|[\p{Cc}\p{Cf}]/u;
@@ -174,17 +175,16 @@ export const couponSchema = z
   });
 
 export const OPERATIONAL_STAFF_ROLES = [
-  "admin",
-  "event_manager",
-  "finance_admin",
-  "finance",
-  "content_manager",
-  "team_manager",
-  "support_admin",
   "viewer",
+  "support_admin",
+  "content_manager",
+  "event_manager",
+  "team_manager",
+  "finance_admin",
+  "admin",
 ] as const;
 
-export const COORDINATOR_AND_STAFF_ROLES = ["coordinator", ...OPERATIONAL_STAFF_ROLES] as const;
+export const COORDINATOR_AND_STAFF_ROLES = SELECTABLE_STAFF_ROLES;
 
 export const staffInviteSchema = z
   .object({
@@ -200,7 +200,7 @@ export const createStaffAccountSchema = z
     email: z.string().trim().toLowerCase().email("Enter a valid login email ID.").max(254),
     password: z
       .string()
-      .min(10, "Password must be at least 10 characters.")
+      .min(12, "Password must be at least 12 characters.")
       .max(72, "Password cannot exceed 72 characters."),
     phone: z
       .string()
@@ -210,18 +210,54 @@ export const createStaffAccountSchema = z
       .refine((v) => v === "" || /^[6-9][0-9]{9}$/.test(v), {
         message: "Phone must be a 10-digit Indian mobile number or left blank.",
       }),
-    role: z.enum(COORDINATOR_AND_STAFF_ROLES).default("coordinator"),
+    role: z.enum(COORDINATOR_AND_STAFF_ROLES),
     eventIds: z.array(z.string().uuid()).max(25).optional().default([]),
+    enableEntryVerifier: z.boolean().optional().default(false),
+    identityVerified: z.boolean().optional().default(false),
+    canSeeContact: z.boolean().optional().default(false),
+    publicContactPhone: z
+      .string()
+      .trim()
+      .optional()
+      .default("")
+      .refine((v) => v === "" || /^[6-9][0-9]{9}$/.test(v), {
+        message: "Public contact phone must be a 10-digit Indian mobile number or left blank.",
+      }),
     note: safeSingleText(0, 300, "Note").default(""),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.role === "coordinator" && data.eventIds.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["eventIds"],
+        message: "Select at least one event for an Event Coordinator.",
+      });
+    }
+    if (data.role === "coordinator" && data.enableEntryVerifier && !data.identityVerified) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["identityVerified"],
+        message: "Confirm identity verification before enabling Entry Verifier access.",
+      });
+    }
+  });
 
 export const resetStaffPasswordSchema = z
   .object({
     userId: z.string().uuid(),
     password: z
       .string()
-      .min(10, "Password must be at least 10 characters.")
+      .min(12, "Password must be at least 12 characters.")
+      .max(72, "Password cannot exceed 72 characters."),
+  })
+  .strict();
+
+export const completeFirstLoginPasswordSchema = z
+  .object({
+    password: z
+      .string()
+      .min(12, "Password must be at least 12 characters.")
       .max(72, "Password cannot exceed 72 characters."),
   })
   .strict();

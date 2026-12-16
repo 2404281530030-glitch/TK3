@@ -20,6 +20,7 @@ import {
   DashboardEmptyState,
 } from "@/components/dashboard/CardStateShell";
 import { DashboardHeaderCard } from "@/components/dashboard/DashboardHeaderCard";
+import { EntryPassCard } from "@/components/dashboard/EntryPassCard";
 import { FestivalPassCard } from "@/components/dashboard/FestivalPassCard";
 import { MyEvent } from "@/components/dashboard/MyEvent";
 import { NextStepBanner } from "@/components/dashboard/NextStepBanner";
@@ -503,6 +504,13 @@ function Dashboard() {
               aria-label="Festival pass and account controls"
               className="min-w-0 space-y-6 lg:col-span-4"
             >
+              <EntryPassCard
+                me={me}
+                paid={paid}
+                confirmedEventsCount={regs.length}
+                isDevPreview={import.meta.env.DEV && devPreview}
+              />
+
               <FestivalPassCard
                 me={me}
                 paid={paid}

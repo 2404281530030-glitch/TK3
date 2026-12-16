@@ -3,6 +3,7 @@ import { createMiddleware } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { adminClient } from "@/lib/admin-client";
 import { AppError, SERVER_NOT_CONFIGURED_MESSAGE } from "@/lib/errors";
+import { expandRolesForPermissionLookup } from "@/lib/rbac";
 import { getServerEnv, getSupabaseAdminSafe } from "@/lib/server-env";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -173,6 +174,7 @@ export const requireAdminAuth = createMiddleware({ type: "function" }).server(as
   }
 
   let permissions: string[] = [];
+  const lookupRoles = expandRolesForPermissionLookup(staffRoles);
   const { data: permRows, error: permErr } = await (
     supabaseAdmin as unknown as {
       from: (t: string) => {
@@ -190,7 +192,7 @@ export const requireAdminAuth = createMiddleware({ type: "function" }).server(as
   )
     .from("role_permissions")
     .select("permission")
-    .in("role", staffRoles);
+    .in("role", lookupRoles);
 
   if (!permErr && permRows) {
     permissions = [...new Set(permRows.map((row) => row.permission))];

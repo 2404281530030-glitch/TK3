@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { AlertCircle, Pencil, Plus, TicketPercent } from "lucide-react";
+import { Pencil, Plus, TicketPercent } from "lucide-react";
 import { toast } from "sonner";
 import { listCouponsAdmin, toggleCouponAdmin, upsertCouponAdmin } from "@/lib/admin-ops.functions";
 import {
@@ -8,6 +8,7 @@ import {
   fromKolkataDateTimeLocalInput,
   toKolkataDateTimeLocalInput,
 } from "@/lib/date-utils";
+import { MigrationSetupBanner } from "@/components/admin/MigrationSetupBanner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -155,19 +156,10 @@ export function CouponsManager() {
   return (
     <div className="space-y-5">
       {migrationRequired && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-amber/40 bg-amber/10 p-4 text-sm"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" />
-          <div>
-            <p className="mb-0 font-semibold">Database migration 0024 required</p>
-            <p className="mb-0 mt-1 text-xs text-muted-foreground">
-              Apply <code>0024_team_sponsors_coupons_backups.sql</code> to enable server-validated
-              coupons.
-            </p>
-          </div>
-        </div>
+        <MigrationSetupBanner
+          migrationFile="0024_team_sponsors_coupons_backups.sql"
+          featureSummary="enable server-validated coupons"
+        />
       )}
 
       <Card className="border-border/80 bg-card shadow-xs">

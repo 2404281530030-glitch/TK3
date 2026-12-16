@@ -6,15 +6,23 @@ import {
   requireAdminAuth,
 } from "@/lib/admin-auth-middleware";
 import {
+  canSeeEmailSecretDetails,
+  checkSchemaReadiness,
+  isSuperAdminRole,
+  shouldShowMigrationBanner,
+} from "@/lib/admin-setup-status";
+import {
   decryptAndVerifyBackupPayload,
   encryptBackupPayload,
   type EncryptedBackupEnvelope,
 } from "@/lib/backup-crypto";
 import { AppError, SERVER_NOT_CONFIGURED_MESSAGE, serializeServerError } from "@/lib/errors";
+import { checkRoleMutationAllowed } from "@/lib/rbac";
 import { assertServerEnv, getServerEnv, REQUIRED_RAZORPAY_ENV } from "@/lib/server-env";
 import {
   announcementSchema,
   blockParticipantSchema,
+  completeFirstLoginPasswordSchema,
   couponSchema,
   createStaffAccountSchema,
   issueCertificatesSchema,
@@ -75,7 +83,7 @@ interface DynamicRpcClient {
     upsert: (
       vals: Record<string, unknown> | Record<string, unknown>[],
       opts?: { onConflict?: string; ignoreDuplicates?: boolean },
-    ) => {
+    ) => Promise<{ error: { message: string } | null }> & {
       select: (cols: string) => {
         single: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
       };
@@ -177,9 +185,10 @@ export const listTeamAndSponsorsAdmin = createServerFn({ method: "POST" })
         .order("sort_order", { ascending: true })
         .limit(200),
     ]);
+    const schemaReady = await checkSchemaReadiness(context.supabaseAdmin, "team_sponsors");
     return {
       ok: true as const,
-      migrationRequired: Boolean(teamRes.error || sponsorRes.error),
+      migrationRequired: shouldShowMigrationBanner(context.roles, schemaReady),
       teamMembers: teamRes.data ?? [],
       sponsors: sponsorRes.data ?? [],
     };
@@ -301,9 +310,10 @@ export const listCouponsAdmin = createServerFn({ method: "POST" })
       )
       .order("created_at", { ascending: false })
       .limit(200);
+    const schemaReady = await checkSchemaReadiness(context.supabaseAdmin, "coupons");
     return {
       ok: true as const,
-      migrationRequired: Boolean(res.error),
+      migrationRequired: shouldShowMigrationBanner(context.roles, schemaReady),
       coupons: res.data ?? [],
     };
   });
@@ -488,9 +498,10 @@ export const listCertificatesAdmin = createServerFn({ method: "POST" })
       )
       .order("issued_at", { ascending: false })
       .limit(200);
+    const schemaReady = await checkSchemaReadiness(context.supabaseAdmin, "certificates");
     return {
       ok: true as const,
-      migrationRequired: Boolean(res.error),
+      migrationRequired: shouldShowMigrationBanner(context.roles, schemaReady),
       certificates: res.data ?? [],
     };
   });
@@ -551,10 +562,14 @@ export const listAnnouncementsAndNotificationsAdmin = createServerFn({ method: "
         .order("created_at", { ascending: false })
         .limit(50),
     ]);
+    const schemaReady = await checkSchemaReadiness(context.supabaseAdmin, "notifications");
+    const allowEmailSecrets = canSeeEmailSecretDetails(context.roles);
     return {
       ok: true as const,
-      migrationRequired: Boolean(annRes.error || notifRes.error),
+      migrationRequired: shouldShowMigrationBanner(context.roles, schemaReady),
       emailProviderConfigured: Boolean(getServerEnv("RESEND_API_KEY")),
+      canSeeEmailSecretDetails: allowEmailSecrets,
+      canTestEmail: allowEmailSecrets,
       announcements: annRes.data ?? [],
       notifications: notifRes.data ?? [],
     };
@@ -675,13 +690,103 @@ export const sendNotificationBroadcastAdmin = createServerFn({ method: "POST" })
     if (!resendKey) {
       return {
         ok: true as const,
-        message: `Queued ${queuedCount} emails in notifications outbox. Configure RESEND_API_KEY secret to send live emails.`,
+        message: canSeeEmailSecretDetails(context.roles)
+          ? `Queued ${queuedCount} emails in notifications outbox. Configure RESEND_API_KEY to send live emails.`
+          : `Queued ${queuedCount} emails in notifications outbox. Email provider is not configured.`,
       };
     }
 
     return {
       ok: true as const,
       message: `Delivered ${sentCount} emails (${queuedCount} failed/queued).`,
+    };
+  });
+
+export const sendTestEmailAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    if (!isSuperAdminRole(context.roles)) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: "email.test",
+        reason: "super_admin_required",
+      });
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
+    }
+
+    const db = asDyn(context.supabaseAdmin);
+    const rateRes = await db.rpc("check_rate_limit", {
+      _key: `test_email:${context.adminUserId}`,
+      _max: 3,
+      _window_seconds: 3600,
+    });
+    if (!rateRes.error && typeof rateRes.data === "number" && rateRes.data > 0) {
+      return {
+        ok: false as const,
+        message: `Test email limit reached (3 per hour). Try again in ${rateRes.data}s.`,
+      };
+    }
+
+    const resendKey = getServerEnv("RESEND_API_KEY");
+    if (!resendKey) {
+      return { ok: false as const, message: "Email provider is not configured." };
+    }
+
+    const userRes = await context.supabaseAdmin.auth.admin.getUserById(context.adminUserId);
+    const targetEmail = userRes.data?.user?.email?.trim() ?? "";
+    if (!targetEmail) {
+      return { ok: false as const, message: "Could not resolve your Super Admin email address." };
+    }
+
+    const fromEmail =
+      getServerEnv("NOTIFICATION_FROM_EMAIL") ?? "Techkriti 3.0 <onboarding@resend.dev>";
+    const subject = "Techkriti 3.0 — Email Delivery Test";
+    const text =
+      "This is a verification email from the Techkriti 3.0 Admin Control Room confirming your email provider is active.";
+
+    const mailResp = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${resendKey}`,
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [targetEmail],
+        subject,
+        text,
+      }),
+    });
+
+    const delivered = mailResp.ok;
+    const statusText = delivered ? "sent" : "failed";
+    await db
+      .from("notifications")
+      .insert({
+        user_id: context.adminUserId,
+        channel: "email",
+        kind: "test",
+        recipient_email: targetEmail,
+        subject,
+        payload: { test: true },
+        status: statusText,
+        sent_at: delivered ? new Date().toISOString() : null,
+        last_error: delivered ? null : `Provider HTTP ${mailResp.status}`,
+      })
+      .select("id")
+      .single()
+      .catch(() => {});
+
+    if (!delivered) {
+      return {
+        ok: false as const,
+        message: `Email provider returned HTTP ${mailResp.status}. Check your verified domain and sender address in docs/OWNER_SETUP.md.`,
+      };
+    }
+
+    return {
+      ok: true as const,
+      message: `Test email sent to ${targetEmail}.`,
     };
   });
 
@@ -745,10 +850,15 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
         context.supabaseAdmin.from("user_roles").select("user_id, role"),
         db
           .from("coordinators")
-          .select("id, email, full_name, phone, status, user_id, activated_at, notes, created_at")
+          .select(
+            "id, email, full_name, phone, public_contact_phone, show_contact_to_entered, status, user_id, activated_at, notes, created_at",
+          )
           .order("created_at", { ascending: false })
           .limit(300),
-        db.from("coordinator_events").select("coordinator_id, event_id").limit(1000),
+        db
+          .from("coordinator_events")
+          .select("coordinator_id, event_id, can_scan_entry, can_see_contact")
+          .limit(1000),
         db
           .from("staff_invites")
           .select("id, email, role, status, note, created_at")
@@ -773,6 +883,8 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
     }
 
     const eventsByCoord = new Map<string, string[]>();
+    const scanEventsByCoord = new Map<string, string[]>();
+    const contactEventsByCoord = new Map<string, string[]>();
     for (const row of coordEventsRes.data ?? []) {
       const cid = String(row["coordinator_id"] ?? "");
       const eid = String(row["event_id"] ?? "");
@@ -780,6 +892,16 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
       const list = eventsByCoord.get(cid);
       if (list) list.push(eid);
       else eventsByCoord.set(cid, [eid]);
+      if (row["can_scan_entry"] === true) {
+        const sl = scanEventsByCoord.get(cid);
+        if (sl) sl.push(eid);
+        else scanEventsByCoord.set(cid, [eid]);
+      }
+      if (row["can_see_contact"] === true) {
+        const cl = contactEventsByCoord.get(cid);
+        if (cl) cl.push(eid);
+        else contactEventsByCoord.set(cid, [eid]);
+      }
     }
 
     const coordinators = (coordsRes.data ?? []).map((c) => {
@@ -789,11 +911,15 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
         email: String(c["email"] ?? ""),
         fullName: String(c["full_name"] ?? ""),
         phone: c["phone"] ? String(c["phone"]) : null,
+        publicContactPhone: c["public_contact_phone"] ? String(c["public_contact_phone"]) : null,
+        showContactToEntered: c["show_contact_to_entered"] !== false,
         status: String(c["status"] ?? "invited"),
         userId: c["user_id"] ? String(c["user_id"]) : null,
         activatedAt: c["activated_at"] ? String(c["activated_at"]) : null,
         notes: String(c["notes"] ?? ""),
         eventIds: eventsByCoord.get(id) ?? [],
+        canScanEventIds: scanEventsByCoord.get(id) ?? [],
+        canSeeContactEventIds: contactEventsByCoord.get(id) ?? [],
       };
     });
 
@@ -816,11 +942,10 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
         };
       });
 
-    const migrationRequired = Boolean(coordsRes.error && permsRes.error);
-
+    const schemaReady = await checkSchemaReadiness(context.supabaseAdmin, "rbac");
     return {
       ok: true as const,
-      migrationRequired,
+      migrationRequired: shouldShowMigrationBanner(context.roles, schemaReady),
       staff: {
         members,
         coordinators,
@@ -836,6 +961,35 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
     };
   });
 
+async function recordDeniedAdminAudit(
+  supabaseAdmin: unknown,
+  params: {
+    actorId: string;
+    attemptedAction: string;
+    reason: string;
+    target?: string;
+  },
+): Promise<void> {
+  try {
+    await asDyn(supabaseAdmin)
+      .from("audit_logs")
+      .insert({
+        actor_id: params.actorId,
+        action: "rbac.denied",
+        table_name: "user_roles",
+        new_data: {
+          attempted_action: params.attemptedAction,
+          reason: params.reason,
+          target: params.target ?? null,
+        },
+      })
+      .select("id")
+      .single();
+  } catch {
+    // Do not mask the 403 denial if audit_logs is unavailable in tests.
+  }
+}
+
 export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
   .inputValidator((raw: unknown) => createStaffAccountSchema.safeParse(raw))
@@ -844,6 +998,11 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
       context.permissions.includes("coordinators.manage") ||
       context.permissions.includes("team.manage");
     if (!canCreate) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: "staff.create",
+        reason: "missing_permission",
+      });
       throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
     }
     if (!data.success) {
@@ -852,6 +1011,45 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
 
     const v = data.data;
     const db = asDyn(context.supabaseAdmin);
+
+    const rateRes = await db.rpc("check_rate_limit", {
+      _key: `staff_create:${context.adminUserId}`,
+      _max: 10,
+      _window_seconds: 3600,
+    });
+    if (!rateRes.error && typeof rateRes.data === "number" && rateRes.data > 0) {
+      return {
+        ok: false as const,
+        message: `Rate limit reached (10 accounts/hour). Try again in ${rateRes.data}s.`,
+      };
+    }
+
+    const existingAuth = await findAuthUserByEmail(context.supabaseAdmin, v.email);
+    let targetExistingRoles: string[] = [];
+    if (existingAuth) {
+      const { data: existingRoleRows } = await context.supabaseAdmin
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", existingAuth.id);
+      targetExistingRoles = (existingRoleRows ?? []).map((r) => String(r.role));
+    }
+
+    const decision = checkRoleMutationAllowed({
+      callerUserId: context.adminUserId,
+      callerRoles: context.roles,
+      targetUserId: existingAuth?.id ?? null,
+      targetRole: v.role,
+      targetExistingRoles,
+    });
+    if (!decision.allowed) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: `staff.create:${v.role}`,
+        reason: decision.reason,
+        target: existingAuth?.id ?? v.email,
+      });
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
+    }
 
     // Ensure 0003 password-signup DB trigger permits email+password Auth account creation
     const allowRes = await db
@@ -867,7 +1065,6 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
       return { ok: false as const, message: "Could not authorize email sign-in allowlist." };
     }
 
-    const existingAuth = await findAuthUserByEmail(context.supabaseAdmin, v.email);
     let targetUserId = existingAuth?.id ?? "";
     let createdNewUser = false;
 
@@ -875,6 +1072,11 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
       const updRes = await context.supabaseAdmin.auth.admin.updateUserById(existingAuth.id, {
         password: v.password,
         email_confirm: true,
+        app_metadata: {
+          ...((existingAuth as unknown as { app_metadata?: Record<string, unknown> })
+            .app_metadata ?? {}),
+          must_change_password: true,
+        },
         user_metadata: {
           ...(existingAuth.user_metadata ?? {}),
           full_name: v.fullName,
@@ -892,6 +1094,7 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
         email: v.email,
         password: v.password,
         email_confirm: true,
+        app_metadata: { must_change_password: true },
         user_metadata: { full_name: v.fullName },
       });
       if (createRes.error || !createRes.data.user) {
@@ -924,6 +1127,7 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
             email: v.email,
             full_name: v.fullName,
             phone: v.phone || null,
+            public_contact_phone: v.publicContactPhone || null,
             status: "active",
             user_id: targetUserId,
             invited_by: context.adminUserId,
@@ -945,11 +1149,17 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
       const coordinatorId = String(coordUpsert.data["id"]);
       await db.from("coordinator_events").delete().eq("coordinator_id", coordinatorId);
       if (v.eventIds.length > 0) {
-        const assignRes = await context.supabaseAdmin.from("coordinator_events").upsert(
+        const nowIso = new Date().toISOString();
+        const canScan = Boolean(v.enableEntryVerifier && v.identityVerified);
+        const assignRes = await db.from("coordinator_events").upsert(
           v.eventIds.map((eventId) => ({
             coordinator_id: coordinatorId,
             event_id: eventId,
             assigned_by: context.adminUserId,
+            can_scan_entry: canScan,
+            entry_approved_by: canScan ? context.adminUserId : null,
+            entry_approved_at: canScan ? nowIso : null,
+            can_see_contact: Boolean(v.canSeeContact),
           })),
           { onConflict: "coordinator_id,event_id", ignoreDuplicates: true },
         );
@@ -982,6 +1192,11 @@ export const resetStaffPasswordAdmin = createServerFn({ method: "POST" })
       context.permissions.includes("team.manage") ||
       context.permissions.includes("coordinators.manage");
     if (!canManage) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: "staff.reset_password",
+        reason: "missing_permission",
+      });
       throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
     }
     if (!data.success) {
@@ -993,20 +1208,60 @@ export const resetStaffPasswordAdmin = createServerFn({ method: "POST" })
       .from("user_roles")
       .select("role")
       .eq("user_id", userId);
-    const isTargetSuperAdmin = (targetRoles ?? []).some((r) => r.role === "super_admin");
-    if (isTargetSuperAdmin && !context.roles.includes("super_admin")) {
-      return {
-        ok: false as const,
-        message: "Only a Super Admin can reset another Super Admin password.",
-      };
+    const targetRoleList = (targetRoles ?? []).map((r) => String(r.role));
+
+    const decision = checkRoleMutationAllowed({
+      callerUserId: context.adminUserId,
+      callerRoles: context.roles,
+      targetUserId: userId,
+      targetExistingRoles: targetRoleList,
+    });
+    if (!decision.allowed) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: "staff.reset_password",
+        reason: decision.reason,
+        target: userId,
+      });
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
     }
+
+    const userRes = await context.supabaseAdmin.auth.admin.getUserById(userId);
+    const existingMeta =
+      (userRes.data?.user as unknown as { app_metadata?: Record<string, unknown> } | undefined)
+        ?.app_metadata ?? {};
 
     const res = await context.supabaseAdmin.auth.admin.updateUserById(userId, {
       password,
       email_confirm: true,
+      app_metadata: { ...existingMeta, must_change_password: true },
     });
     if (res.error) return { ok: false as const, message: res.error.message };
-    return { ok: true as const, message: "Password updated cleanly." };
+    return {
+      ok: true as const,
+      message: "Temporary password updated (change required on sign-in).",
+    };
+  });
+
+export const completeFirstLoginPasswordChange = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => completeFirstLoginPasswordSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid password." };
+    }
+
+    const userRes = await context.supabaseAdmin.auth.admin.getUserById(context.adminUserId);
+    const existingMeta =
+      (userRes.data?.user as unknown as { app_metadata?: Record<string, unknown> } | undefined)
+        ?.app_metadata ?? {};
+
+    const res = await context.supabaseAdmin.auth.admin.updateUserById(context.adminUserId, {
+      password: data.data.password,
+      app_metadata: { ...existingMeta, must_change_password: false },
+    });
+    if (res.error) return { ok: false as const, message: res.error.message };
+    return { ok: true as const, message: "Your personal password is set." };
   });
 
 export const toggleCoordinatorStatusAdmin = createServerFn({ method: "POST" })
@@ -1049,6 +1304,20 @@ export const inviteStaffAdmin = createServerFn({ method: "POST" })
       return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid invite." };
     }
     const v = data.data;
+    const decision = checkRoleMutationAllowed({
+      callerUserId: context.adminUserId,
+      callerRoles: context.roles,
+      targetRole: v.role,
+    });
+    if (!decision.allowed) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: `staff.invite:${v.role}`,
+        reason: decision.reason,
+        target: v.email,
+      });
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
+    }
     const { error } = await asDyn(context.supabaseAdmin)
       .from("staff_invites")
       .insert({
@@ -1070,9 +1339,34 @@ export const revokeStaffRoleAdmin = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     assertAdminPermission(context.permissions, "team.manage");
     if (!data.success) return { ok: false as const, message: "Invalid user ID." };
-    if (data.data.userId === context.adminUserId) {
-      return { ok: false as const, message: "You cannot deactivate your own active session." };
+
+    const [{ data: targetRoles }, { count: superAdminCount }] = await Promise.all([
+      context.supabaseAdmin.from("user_roles").select("role").eq("user_id", data.data.userId),
+      context.supabaseAdmin
+        .from("user_roles")
+        .select("user_id", { count: "exact", head: true })
+        .eq("role", "super_admin"),
+    ]);
+
+    const decision = checkRoleMutationAllowed({
+      callerUserId: context.adminUserId,
+      callerRoles: context.roles,
+      targetUserId: data.data.userId,
+      targetExistingRoles: (targetRoles ?? []).map((r) => String(r.role)),
+      totalSuperAdmins: superAdminCount ?? 0,
+      isRemoval: true,
+    });
+
+    if (!decision.allowed) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: "staff.revoke",
+        reason: decision.reason,
+        target: data.data.userId,
+      });
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
     }
+
     const { error } = await asDyn(context.supabaseAdmin).rpc("deactivate_staff", {
       _actor: context.adminUserId,
       _target: data.data.userId,
@@ -1096,9 +1390,10 @@ export const listBackupsAdmin = createServerFn({ method: "POST" })
       .order("started_at", { ascending: false })
       .limit(30);
 
+    const schemaReady = await checkSchemaReadiness(context.supabaseAdmin, "backups");
     return {
       ok: true as const,
-      migrationRequired: Boolean(res.error),
+      migrationRequired: shouldShowMigrationBanner(context.roles, schemaReady),
       r2Configured: Boolean(
         getServerEnv("BACKUP_R2_S3_ENDPOINT") &&
         getServerEnv("BACKUP_R2_BUCKET") &&

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  AlertCircle,
   Check,
   Copy,
   Eye,
@@ -15,6 +14,7 @@ import {
   UserX,
 } from "lucide-react";
 import { toast } from "sonner";
+import { MigrationSetupBanner } from "@/components/admin/MigrationSetupBanner";
 import type { AdminEventMetaRecord } from "@/lib/admin-analytics";
 import {
   createCoordinatorAccountAdmin,
@@ -25,7 +25,14 @@ import {
   toggleCoordinatorStatusAdmin,
 } from "@/lib/admin-ops.functions";
 import { formatKolkataDateTime } from "@/lib/date-utils";
-import { COORDINATOR_AND_STAFF_ROLES, OPERATIONAL_STAFF_ROLES } from "@/lib/validation/admin";
+import {
+  canCallerManageRole,
+  evaluatePasswordStrength,
+  ROLE_LABELS,
+  ROLE_SELECT_GROUPS,
+  type SelectableStaffRole,
+} from "@/lib/rbac";
+import { OPERATIONAL_STAFF_ROLES } from "@/lib/validation/admin";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,8 +44,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import {
+  CoordinatorAssignmentDialog,
+  type CoordinatorAssignmentTarget,
+} from "@/components/admin/CoordinatorAssignmentDialog";
 
 interface StaffMemberRow {
   userId: string;
@@ -54,11 +76,15 @@ interface CoordinatorRow {
   email: string;
   fullName: string;
   phone: string | null;
+  publicContactPhone?: string | null;
+  showContactToEntered?: boolean;
   status: string;
   userId: string | null;
   activatedAt: string | null;
   notes: string;
   eventIds: string[];
+  canScanEventIds?: string[];
+  canSeeContactEventIds?: string[];
 }
 
 interface StaffInviteRow {
@@ -74,19 +100,6 @@ interface StaffPayload {
   coordinators?: CoordinatorRow[];
   invites?: StaffInviteRow[];
 }
-
-const ROLE_LABELS: Record<string, string> = {
-  super_admin: "Super Admin",
-  admin: "Admin",
-  event_manager: "Event Manager",
-  finance_admin: "Finance Admin",
-  finance: "Finance",
-  content_manager: "Content Manager",
-  team_manager: "Team Manager",
-  support_admin: "Support Admin",
-  coordinator: "Event Coordinator",
-  viewer: "Viewer (Read-only)",
-};
 
 function generateStrongPassword(length = 14): string {
   const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -138,9 +151,15 @@ export function StaffRbacManager({
   const [accPassword, setAccPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [accPhone, setAccPhone] = useState("");
-  const [accRole, setAccRole] =
-    useState<(typeof COORDINATOR_AND_STAFF_ROLES)[number]>("coordinator");
+  const [accRole, setAccRole] = useState<SelectableStaffRole | "">("");
   const [accEventIds, setAccEventIds] = useState<string[]>([]);
+  const [accVerifierEnabled, setAccVerifierEnabled] = useState(false);
+  const [accIdentityVerified, setAccIdentityVerified] = useState(false);
+  const [accCanSeeContact, setAccCanSeeContact] = useState(false);
+  const [accPublicPhone, setAccPublicPhone] = useState("");
+  const [eventSearch, setEventSearch] = useState("");
+  const [assignTarget, setAssignTarget] = useState<CoordinatorAssignmentTarget | null>(null);
+  const [disableTarget, setDisableTarget] = useState<CoordinatorRow | null>(null);
   const [accNote, setAccNote] = useState("");
   const [creatingAccount, setCreatingAccount] = useState(false);
   const [lastCreatedCreds, setLastCreatedCreds] = useState<{
@@ -157,12 +176,28 @@ export function StaffRbacManager({
 
   // Legacy email invite state
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<(typeof OPERATIONAL_STAFF_ROLES)[number]>("event_manager");
+  const [role, setRole] = useState<(typeof OPERATIONAL_STAFF_ROLES)[number] | "">("");
   const [note, setNote] = useState("");
   const [inviting, setInviting] = useState(false);
 
   const canManageTeam = myPermissions.includes("team.manage");
   const canCreateCoordinators = canManageTeam || myPermissions.includes("coordinators.manage");
+  const passwordStrength = useMemo(() => evaluatePasswordStrength(accPassword), [accPassword]);
+  const allowedRoleGroups = useMemo(
+    () =>
+      ROLE_SELECT_GROUPS.map((g) => ({
+        group: g.group,
+        options: g.options.filter((opt) => canCallerManageRole(myRoles, opt.value)),
+      })).filter((g) => g.options.length > 0),
+    [myRoles],
+  );
+  const filteredEvents = useMemo(() => {
+    const q = eventSearch.trim().toLowerCase();
+    if (!q) return events;
+    return events.filter(
+      (ev) => ev.title.toLowerCase().includes(q) || ev.slug.toLowerCase().includes(q),
+    );
+  }, [events, eventSearch]);
 
   const eventTitleById = useMemo(() => {
     const map = new Map<string, string>();
@@ -208,6 +243,18 @@ export function StaffRbacManager({
 
   const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!accRole) {
+      toast.error("Please select a role first.");
+      return;
+    }
+    if (accRole === "coordinator" && accEventIds.length === 0) {
+      toast.error("Select at least one event for an Event Coordinator.");
+      return;
+    }
+    if (accRole === "coordinator" && accVerifierEnabled && !accIdentityVerified) {
+      toast.error("Confirm identity verification before enabling Entry Verifier.");
+      return;
+    }
     setCreatingAccount(true);
     try {
       const submittedEmail = accEmail.trim().toLowerCase();
@@ -221,6 +268,10 @@ export function StaffRbacManager({
           phone: accPhone,
           role: submittedRole,
           eventIds: submittedRole === "coordinator" ? accEventIds : [],
+          enableEntryVerifier: submittedRole === "coordinator" ? accVerifierEnabled : false,
+          identityVerified: submittedRole === "coordinator" ? accIdentityVerified : false,
+          canSeeContact: submittedRole === "coordinator" ? accCanSeeContact : false,
+          publicContactPhone: submittedRole === "coordinator" ? accPublicPhone : "",
           note: accNote,
         },
       });
@@ -239,7 +290,13 @@ export function StaffRbacManager({
       setAccEmail("");
       setAccPassword("");
       setAccPhone("");
+      setAccRole("");
       setAccEventIds([]);
+      setAccVerifierEnabled(false);
+      setAccIdentityVerified(false);
+      setAccCanSeeContact(false);
+      setAccPublicPhone("");
+      setEventSearch("");
       setAccNote("");
       await load();
     } catch {
@@ -297,6 +354,10 @@ export function StaffRbacManager({
   };
 
   const sendInvite = async () => {
+    if (!role) {
+      toast.error("Select a role first.");
+      return;
+    }
     setInviting(true);
     try {
       const res = await inviteFn({ data: { email, role, note } });
@@ -306,6 +367,7 @@ export function StaffRbacManager({
       }
       toast.success(res.message);
       setEmail("");
+      setRole("");
       setNote("");
       await load();
     } catch {
@@ -331,19 +393,10 @@ export function StaffRbacManager({
   return (
     <div className="space-y-6">
       {migrationRequired && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-amber/40 bg-amber/10 p-4 text-sm"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" />
-          <div>
-            <p className="mb-0 font-semibold">RBAC migrations 0011–0023 pending on database</p>
-            <p className="mb-0 mt-1 text-xs text-muted-foreground">
-              Currently using legacy <code>admin</code> role fallback. Apply migrations{" "}
-              <code>0011</code>–<code>0023</code> to activate granular roles.
-            </p>
-          </div>
-        </div>
+        <MigrationSetupBanner
+          migrationFile="0013_staff_coordinators_and_access.sql"
+          featureSummary="activate granular RBAC roles and coordinator accounts"
+        />
       )}
 
       {/* Direct Coordinator / Staff Login Account Creator */}
@@ -384,17 +437,17 @@ export function StaffRbacManager({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="coord-acc-password">Password (min 10 chars)</Label>
+                  <Label htmlFor="coord-acc-password">Temporary Password (min 12 chars)</Label>
                   <div className="flex gap-1.5">
                     <div className="relative flex-1">
                       <Input
                         id="coord-acc-password"
                         type={showPassword ? "text" : "password"}
                         required
-                        minLength={10}
+                        minLength={12}
                         value={accPassword}
                         onChange={(e) => setAccPassword(e.target.value)}
-                        placeholder="Set strong password"
+                        placeholder="Min 12 characters"
                         className="pr-9"
                       />
                       <button
@@ -424,21 +477,47 @@ export function StaffRbacManager({
                       Generate
                     </Button>
                   </div>
+                  {accPassword.length > 0 && (
+                    <div className="space-y-1 pt-0.5">
+                      <div className="grid grid-cols-4 gap-1">
+                        {[1, 2, 3, 4].map((step) => (
+                          <div
+                            key={step}
+                            className={`h-1 rounded-full ${
+                              passwordStrength.score >= step
+                                ? passwordStrength.score >= 3
+                                  ? "bg-success"
+                                  : "bg-amber"
+                                : "bg-muted"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <p className="mb-0 text-[11px] text-muted-foreground">
+                        Strength: <strong>{passwordStrength.label}</strong> · User must change
+                        password on first sign-in.
+                      </p>
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="coord-acc-role">Role</Label>
                   <select
                     id="coord-acc-role"
+                    required
                     value={accRole}
-                    onChange={(e) =>
-                      setAccRole(e.target.value as (typeof COORDINATOR_AND_STAFF_ROLES)[number])
-                    }
+                    onChange={(e) => setAccRole(e.target.value as SelectableStaffRole | "")}
                     className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
                   >
-                    {COORDINATOR_AND_STAFF_ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {ROLE_LABELS[r] ?? r}
-                      </option>
+                    <option value="">Select a role...</option>
+                    {allowedRoleGroups.map((grp) => (
+                      <optgroup key={grp.group} label={grp.group}>
+                        {grp.options.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </div>
@@ -462,36 +541,101 @@ export function StaffRbacManager({
                 </div>
               </div>
 
-              {accRole === "coordinator" && events.length > 0 && (
-                <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-3">
-                  <Label className="text-xs font-semibold">
-                    Assign Events (optional — {accEventIds.length} selected)
-                  </Label>
-                  <div className="flex flex-wrap gap-2">
-                    {events.map((ev) => {
-                      if (!ev.id) return null;
-                      const checked = accEventIds.includes(ev.id);
-                      return (
-                        <button
-                          key={ev.id}
-                          type="button"
-                          onClick={() => toggleEventSelection(ev.id as string)}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                            checked
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-background text-foreground hover:border-primary/40"
-                          }`}
-                        >
-                          {ev.title}
-                        </button>
-                      );
-                    })}
+              {accRole === "coordinator" && (
+                <div className="space-y-2 rounded-xl border border-primary/30 bg-muted/30 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold">
+                      Assign Events (required — {accEventIds.length} selected)
+                    </Label>
+                    {events.length > 6 && (
+                      <Input
+                        value={eventSearch}
+                        onChange={(e) => setEventSearch(e.target.value)}
+                        placeholder="Filter events…"
+                        className="h-7 w-48 text-xs"
+                      />
+                    )}
                   </div>
+                  {events.length === 0 ? (
+                    <p className="mb-0 text-xs text-amber">
+                      No events found yet. Create an event first before assigning a coordinator.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {filteredEvents.map((ev) => {
+                        if (!ev.id) return null;
+                        const checked = accEventIds.includes(ev.id);
+                        return (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onClick={() => toggleEventSelection(ev.id as string)}
+                            className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                              checked
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-border bg-background text-foreground hover:border-primary/40"
+                            }`}
+                          >
+                            {ev.title}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="grid gap-3 border-t border-border/60 pt-3 md:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="coord-acc-pub-phone" className="text-xs">
+                        Public Contact Phone (shown to entered students)
+                      </Label>
+                      <Input
+                        id="coord-acc-pub-phone"
+                        value={accPublicPhone}
+                        onChange={(e) => setAccPublicPhone(e.target.value)}
+                        placeholder="Optional 10-digit mobile"
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium">Entry verifier (gate duty)</span>
+                        <Switch
+                          checked={accVerifierEnabled}
+                          onCheckedChange={setAccVerifierEnabled}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground">
+                          Can see participant mobile
+                        </span>
+                        <Switch checked={accCanSeeContact} onCheckedChange={setAccCanSeeContact} />
+                      </div>
+                    </div>
+                  </div>
+                  {accVerifierEnabled && (
+                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 p-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={accIdentityVerified}
+                        onChange={(e) => setAccIdentityVerified(e.target.checked)}
+                      />
+                      <span>I have verified this person&apos;s identity for gate QR scanning.</span>
+                    </label>
+                  )}
                 </div>
               )}
 
               <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" disabled={creatingAccount}>
+                <Button
+                  type="submit"
+                  disabled={
+                    creatingAccount ||
+                    !accRole ||
+                    accPassword.length < 12 ||
+                    (accRole === "coordinator" &&
+                      (accEventIds.length === 0 || (accVerifierEnabled && !accIdentityVerified)))
+                  }
+                >
                   <Plus className="mr-1.5 h-4 w-4" />
                   {creatingAccount ? "Creating account…" : "Create Login Account"}
                 </Button>
@@ -505,7 +649,7 @@ export function StaffRbacManager({
               >
                 <div className="space-y-0.5">
                   <p className="mb-0 font-semibold text-foreground">
-                    Account ready — share these login details safely:
+                    Account ready (shown once) — share these temporary login details safely:
                   </p>
                   <p className="mb-0 font-mono text-muted-foreground">
                     ID: <strong className="text-foreground">{lastCreatedCreds.email}</strong> ·
@@ -513,14 +657,29 @@ export function StaffRbacManager({
                     <strong className="text-foreground">{lastCreatedCreds.password}</strong>
                   </p>
                 </div>
-                <Button type="button" size="sm" variant="outline" onClick={copyCreatedCredentials}>
-                  {copiedCreds ? (
-                    <Check className="mr-1 h-3.5 w-3.5" />
-                  ) : (
-                    <Copy className="mr-1 h-3.5 w-3.5" />
-                  )}
-                  {copiedCreds ? "Copied" : "Copy details"}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={copyCreatedCredentials}
+                  >
+                    {copiedCreds ? (
+                      <Check className="mr-1 h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="mr-1 h-3.5 w-3.5" />
+                    )}
+                    {copiedCreds ? "Copied" : "Copy details"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setLastCreatedCreds(null)}
+                  >
+                    Dismiss
+                  </Button>
+                </div>
               </div>
             )}
           </CardContent>
@@ -580,6 +739,14 @@ export function StaffRbacManager({
                     </div>
                     {canCreateCoordinators && (
                       <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setAssignTarget(coord)}
+                        >
+                          Edit events / desk
+                        </Button>
                         {coord.userId && (
                           <Button
                             type="button"
@@ -601,7 +768,13 @@ export function StaffRbacManager({
                           type="button"
                           size="sm"
                           variant={coord.status === "active" ? "outline" : "default"}
-                          onClick={() => void handleToggleCoordinator(coord)}
+                          onClick={() => {
+                            if (coord.status === "active") {
+                              setDisableTarget(coord);
+                            } else {
+                              void handleToggleCoordinator(coord);
+                            }
+                          }}
                         >
                           {coord.status === "active" ? (
                             <>
@@ -682,15 +855,28 @@ export function StaffRbacManager({
               <select
                 value={role}
                 onChange={(e) =>
-                  setRole(e.target.value as (typeof OPERATIONAL_STAFF_ROLES)[number])
+                  setRole(e.target.value as (typeof OPERATIONAL_STAFF_ROLES)[number] | "")
                 }
                 className="h-9 rounded-md border border-input bg-background px-3 text-sm"
               >
-                {OPERATIONAL_STAFF_ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABELS[r] ?? r}
-                  </option>
-                ))}
+                <option value="">Select a role...</option>
+                {allowedRoleGroups
+                  .map((grp) => ({
+                    ...grp,
+                    options: grp.options.filter((o) =>
+                      (OPERATIONAL_STAFF_ROLES as readonly string[]).includes(o.value),
+                    ),
+                  }))
+                  .filter((grp) => grp.options.length > 0)
+                  .map((grp) => (
+                    <optgroup key={grp.group} label={grp.group}>
+                      {grp.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
               </select>
             </div>
             <div className="min-w-[160px] flex-1">
@@ -701,7 +887,7 @@ export function StaffRbacManager({
                 placeholder="Finance lead"
               />
             </div>
-            <Button type="button" onClick={() => void sendInvite()} disabled={inviting}>
+            <Button type="button" onClick={() => void sendInvite()} disabled={inviting || !role}>
               <Plus className="mr-1 h-4 w-4" />
               {inviting ? "Creating…" : "Create invite"}
             </Button>
@@ -819,16 +1005,16 @@ export function StaffRbacManager({
           </DialogHeader>
           <form onSubmit={handleResetPassword} className="space-y-3">
             <div className="space-y-1.5">
-              <Label htmlFor="reset-staff-pass">New Password (min 10 characters)</Label>
+              <Label htmlFor="reset-staff-pass">Temporary Password (min 12 characters)</Label>
               <div className="flex gap-2">
                 <Input
                   id="reset-staff-pass"
                   type="text"
                   required
-                  minLength={10}
+                  minLength={12}
                   value={resetNewPass}
                   onChange={(e) => setResetNewPass(e.target.value)}
-                  placeholder="Enter new strong password"
+                  placeholder="Min 12 characters"
                 />
                 <Button
                   type="button"
@@ -844,13 +1030,49 @@ export function StaffRbacManager({
               <Button type="button" variant="outline" onClick={() => setResetTarget(null)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={resetBusy || resetNewPass.length < 10}>
+              <Button type="submit" disabled={resetBusy || resetNewPass.length < 12}>
                 {resetBusy ? "Saving…" : "Update Password"}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
+      {/* Edit Coordinator Events & Desk Dialog */}
+      <CoordinatorAssignmentDialog
+        target={assignTarget}
+        events={events}
+        onClose={() => setAssignTarget(null)}
+        onSaved={() => void load()}
+      />
+
+      {/* Confirm Disable Coordinator */}
+      <AlertDialog
+        open={Boolean(disableTarget)}
+        onOpenChange={(open) => !open && setDisableTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disable coordinator access?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {disableTarget?.fullName} ({disableTarget?.email}) will immediately lose access to
+              event portals and entry QR scanning on their very next request.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (disableTarget) {
+                  void handleToggleCoordinator(disableTarget);
+                  setDisableTarget(null);
+                }
+              }}
+            >
+              Disable coordinator
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -18,6 +18,15 @@ import {
 } from "../src/lib/admin-theme";
 import { decryptAndVerifyBackupPayload, encryptBackupPayload } from "../src/lib/backup-crypto";
 import {
+  canCallerManageRole,
+  checkRoleMutationAllowed,
+  evaluatePasswordStrength,
+  expandRolesForPermissionLookup,
+  normalizeRoleKey,
+  ROLE_SELECT_GROUPS,
+} from "../src/lib/rbac";
+import { canSeeEmailSecretDetails, shouldShowMigrationBanner } from "../src/lib/admin-setup-status";
+import {
   couponSchema,
   createStaffAccountSchema,
   resetStaffPasswordSchema,
@@ -413,34 +422,48 @@ describe("admin session isolation & static security", () => {
     expect(cardSrc).not.toMatch(/lib\/motion|components\/motion|components\/welcome/);
   });
 
-  test("coordinator account creation schema enforces strong passwords and rejects super_admin", () => {
+  test("coordinator account creation schema enforces strong 12-char passwords, required role, and required coordinator eventIds", () => {
     const valid = createStaffAccountSchema.safeParse({
       fullName: "Raushan Kumar",
       email: "  RAUSHAN@KashiIT.ac.in ",
       password: "StrongCoord#2027",
       phone: "9876543210",
       role: "coordinator",
+      eventIds: ["00000000-0000-4000-8000-000000000010"],
     });
     expect(valid.success).toBe(true);
     if (valid.success) {
       expect(valid.data.email).toBe("raushan@kashiit.ac.in");
     }
 
+    // Missing eventIds for coordinator must fail
     expect(
       createStaffAccountSchema.safeParse({
-        fullName: "Attacker",
-        email: "x@example.com",
+        fullName: "Raushan Kumar",
+        email: "coord@kashiit.ac.in",
         password: "StrongCoord#2027",
-        role: "super_admin",
+        role: "coordinator",
+        eventIds: [],
       }).success,
     ).toBe(false);
 
+    // No role chosen ("") must fail
+    expect(
+      createStaffAccountSchema.safeParse({
+        fullName: "No Role",
+        email: "x@example.com",
+        password: "StrongCoord#2027",
+        role: "",
+      }).success,
+    ).toBe(false);
+
+    // Password under 12 chars must fail
     expect(
       createStaffAccountSchema.safeParse({
         fullName: "Weak",
         email: "coord@kashiit.ac.in",
-        password: "short",
-        role: "coordinator",
+        password: "short12345",
+        role: "viewer",
       }).success,
     ).toBe(false);
 
@@ -457,5 +480,72 @@ describe("admin session isolation & static security", () => {
         status: "disabled",
       }).success,
     ).toBe(true);
+  });
+
+  test("RBAC role ceiling, canonical finance mapping, self-edit guard, and last super_admin protection", () => {
+    // Canonical finance role mapping
+    expect(normalizeRoleKey("finance")).toBe("finance_admin");
+    expect(normalizeRoleKey("finance_admin")).toBe("finance_admin");
+    expect(expandRolesForPermissionLookup(["finance"])).toEqual(["finance", "finance_admin"]);
+
+    // Dropdown has no legacy 'finance' and orders lowest -> highest across 3 groups
+    const flatOptions = ROLE_SELECT_GROUPS.flatMap((g) => g.options.map((o) => o.value));
+    expect(flatOptions).not.toContain("finance");
+    expect(flatOptions).toContain("finance_admin");
+    expect(ROLE_SELECT_GROUPS.map((g) => g.group)).toEqual([
+      "Event roles",
+      "Staff roles",
+      "Admin roles",
+    ]);
+
+    // Role ceiling: admin cannot create admin, finance_admin, or super_admin
+    expect(canCallerManageRole(["admin"], "admin")).toBe(false);
+    expect(canCallerManageRole(["admin"], "super_admin")).toBe(false);
+    expect(canCallerManageRole(["admin"], "finance_admin")).toBe(false);
+    expect(canCallerManageRole(["admin"], "team_manager")).toBe(true);
+    expect(canCallerManageRole(["admin"], "coordinator")).toBe(true);
+
+    // Super admin can create admin, finance_admin, and super_admin
+    expect(canCallerManageRole(["super_admin"], "admin")).toBe(true);
+    expect(canCallerManageRole(["super_admin"], "finance_admin")).toBe(true);
+    expect(canCallerManageRole(["super_admin"], "super_admin")).toBe(true);
+
+    // Nobody can edit their own role
+    expect(
+      checkRoleMutationAllowed({
+        callerUserId: "u1",
+        callerRoles: ["super_admin"],
+        targetUserId: "u1",
+        targetRole: "viewer",
+      }),
+    ).toEqual({ allowed: false, reason: "self_role_modification" });
+
+    // Last super_admin cannot be removed
+    expect(
+      checkRoleMutationAllowed({
+        callerUserId: "u2",
+        callerRoles: ["super_admin"],
+        targetUserId: "u1",
+        targetExistingRoles: ["super_admin"],
+        totalSuperAdmins: 1,
+        isRemoval: true,
+      }),
+    ).toEqual({ allowed: false, reason: "last_super_admin_protected" });
+
+    expect(evaluatePasswordStrength("short").meetsPolicy).toBe(false);
+    expect(evaluatePasswordStrength("StrongPass#2027!").score).toBe(4);
+  });
+
+  test("migration and email banners only expose setup details to authorized admin roles", () => {
+    expect(shouldShowMigrationBanner(["super_admin"], false)).toBe(true);
+    expect(shouldShowMigrationBanner(["admin"], false)).toBe(true);
+    expect(shouldShowMigrationBanner(["admin"], true)).toBe(false);
+    expect(shouldShowMigrationBanner(["event_manager"], false)).toBe(false);
+    expect(shouldShowMigrationBanner(["support_admin"], false)).toBe(false);
+    expect(shouldShowMigrationBanner(["coordinator"], false)).toBe(false);
+
+    expect(canSeeEmailSecretDetails(["super_admin"])).toBe(true);
+    expect(canSeeEmailSecretDetails(["admin"])).toBe(false);
+    expect(canSeeEmailSecretDetails(["event_manager"])).toBe(false);
   });
 });
