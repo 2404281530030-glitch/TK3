@@ -1,17 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Moon, ShieldCheck, Sun } from "lucide-react";
 import { signInOrganiserWithPassword, verifyOrganiserMfaFactor } from "@/lib/admin-auth-client";
 import { adminClient } from "@/lib/admin-client";
 import type { AdminTheme } from "@/lib/admin-theme";
-import { TurnstileWidget } from "@/components/TurnstileWidget";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-
-const TURNSTILE_SITE_KEY = (
-  import.meta.env["VITE_TURNSTILE_SITE_KEY"] as string | undefined
-)?.trim();
 
 export function AdminLogin({
   onSignedIn,
@@ -26,16 +22,11 @@ export function AdminLogin({
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const [turnstileResetSignal, setTurnstileResetSignal] = useState(0);
+  const [humanChecked, setHumanChecked] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [mfaChallenge, setMfaChallenge] = useState<{ factorId: string } | null>(null);
   const [mfaCode, setMfaCode] = useState("");
-
-  const handleTokenChange = useCallback((token: string | null) => {
-    setTurnstileToken(token);
-  }, []);
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
@@ -49,8 +40,8 @@ export function AdminLogin({
     event.preventDefault();
     if (cooldownSeconds > 0 || busy) return;
 
-    if (TURNSTILE_SITE_KEY && !turnstileToken) {
-      setError("Complete the security verification check before signing in.");
+    if (!humanChecked) {
+      setError("Please tick the verification checkbox before signing in.");
       return;
     }
 
@@ -60,7 +51,6 @@ export function AdminLogin({
       const outcome = await signInOrganiserWithPassword({
         email,
         password,
-        turnstileToken,
       });
       if (outcome.status === "mfa_required") {
         setPassword("");
@@ -77,7 +67,7 @@ export function AdminLogin({
       if (nextFailures >= 2) {
         setCooldownSeconds(Math.min(30, 2 ** (nextFailures - 1)));
       }
-      setTurnstileResetSignal((n) => n + 1);
+      setHumanChecked(false);
       setError(
         err instanceof Error ? err.message : "Incorrect email or password. Please try again.",
       );
@@ -223,11 +213,16 @@ export function AdminLogin({
             />
           </div>
 
-          <TurnstileWidget
-            siteKey={TURNSTILE_SITE_KEY}
-            onTokenChange={handleTokenChange}
-            resetSignal={turnstileResetSignal}
-          />
+          <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-3">
+            <Checkbox
+              id="admin-human-check"
+              checked={humanChecked}
+              onCheckedChange={(checked) => setHumanChecked(checked === true)}
+            />
+            <Label htmlFor="admin-human-check" className="cursor-pointer text-sm font-medium">
+              I am not a robot
+            </Label>
+          </div>
 
           {error && (
             <p role="alert" className="text-sm text-destructive">
@@ -242,9 +237,7 @@ export function AdminLogin({
           <Button
             type="submit"
             className="min-h-11 w-full"
-            disabled={
-              busy || cooldownSeconds > 0 || (Boolean(TURNSTILE_SITE_KEY) && !turnstileToken)
-            }
+            disabled={busy || cooldownSeconds > 0 || !humanChecked}
           >
             {busy
               ? "Verifying access…"
