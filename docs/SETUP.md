@@ -162,3 +162,34 @@ bun run scripts/allow-signup.ts list
      bun run test:db
      bun run test:db:concurrency
      ```
+
+## 7. Server Environment Variables (Cloudflare Workers & Local)
+
+| Variable Name | Where It Is Set | Feature / Code Using It | Required On |
+| --- | --- | --- | --- |
+| `SUPABASE_URL` | Cloudflare Worker Secret or Text Env + local `.env.local` | Auth middleware, SSR public catalog, `profile.functions.ts`, `payments.functions.ts` | Dev, Staging, Prod |
+| `SUPABASE_PUBLISHABLE_KEY` | Cloudflare Worker Secret or Text Env + local `.env.local` | Auth middleware & public server queries (`/api/health` checks presence) | Dev, Staging, Prod |
+| `SUPABASE_SERVICE_ROLE_KEY` | **Cloudflare Worker Secret** + local `.env.local` only (never `VITE_*`) | `saveProfile`, `confirmAvatar`, `createFeeOrder`, `verifyFeePayment`, `syncFeePayment` | Dev, Staging, Prod |
+| `RAZORPAY_KEY_ID` | **Cloudflare Worker Secret** + local `.env.local` | Razorpay order creation & payment verification (test key on Dev/Staging) | Dev, Staging, Prod |
+| `RAZORPAY_KEY_SECRET` | **Cloudflare Worker Secret** + local `.env.local` | Razorpay HMAC signature & API auth | Dev, Staging, Prod |
+| `RAZORPAY_WEBHOOK_SECRET` | **Cloudflare Worker Secret** | Payment webhook verification (planned Day 7) | Staging, Prod |
+| `VITE_SUPABASE_URL` | Build-time env + local `.env.local` | Browser Supabase client | Dev, Staging, Prod |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Build-time env + local `.env.local` | Browser Supabase client & Google OAuth settings check | Dev, Staging, Prod |
+| `VITE_SITE_URL` | Build-time env + local `.env.local` | Sitemap, canonical links & OAuth `redirectTo` origin | Dev, Staging, Prod |
+| `VITE_TURNSTILE_SITE_KEY` | Build-time env + local `.env.local` | Organiser login Cloudflare Turnstile widget | Dev, Staging, Prod |
+
+> **Why `process.env` works on Cloudflare Workers:** `vite.config.ts` builds with Nitro (`cloudflare` target), emitting `.output/server/wrangler.json` with `compatibility_date >= 2025-04-01` and `nodejs_compat`, so Cloudflare Secrets set in **Workers & Pages -> Settings -> Variables and Secrets** are automatically exposed on `process.env`.
+
+## 8. Troubleshooting Server Configuration & Profile Errors
+
+### Problem 1: `"Missing Supabase environment variable(s): SUPABASE_SERVICE_ROLE_KEY"` or `"The server is not fully set up yet"` under `/profile` Photo Uploader or Save
+- **Cause:** One or more required Cloudflare Worker Secrets (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`) were not configured in the Cloudflare Workers runtime environment before deploy.
+- **Fix:**
+  1. Open **Cloudflare Dashboard -> Workers & Pages -> `<worker-name>` -> Settings -> Variables and Secrets**.
+  2. Add `SUPABASE_SERVICE_ROLE_KEY` (and ensure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` exist) as **Secret** entries.
+  3. Trigger a redeploy (`npx wrangler deploy` or retry the latest Cloudflare Workers build).
+  4. Verify live readiness by opening `GET /api/health` — it must return HTTP `200` with JSON `{"ok":true,"configured":true}` (never caches thanks to `Cache-Control: no-store`).
+
+### Problem 2: `"Network issue while saving profile. Your entries are preserved — retry."`
+- **Cause (Before Fix):** Any server exception (including a missing Worker secret HTTP 500) was caught blindly and displayed as `"Network issue"`.
+- **Current Behavior:** Real offline/network transport failures (`navigator.onLine === false` or `fetch` `TypeError`) display `"Network issue..."`, while missing server configuration displays `"The server is not fully set up yet. Please try again later or contact the organisers."` with a `/contact` link and Retry button while keeping all form values intact.
