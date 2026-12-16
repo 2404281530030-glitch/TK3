@@ -2,15 +2,14 @@ import { createServerFn } from "@tanstack/react-start";
 import { createHmac, timingSafeEqual } from "crypto";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { AppError, SERVER_NOT_CONFIGURED_MESSAGE } from "@/lib/errors";
+import { assertServerEnv, getSupabaseAdminSafe, REQUIRED_RAZORPAY_ENV } from "@/lib/server-env";
 import { asExtendedParticipantsQuery } from "@/lib/supabase-extended";
 import { isConfirmedPayment, type GatewayOrder, type GatewayPayment } from "./payment-validation";
 
 function keys() {
-  const id = process.env["RAZORPAY_KEY_ID"];
-  const secret = process.env["RAZORPAY_KEY_SECRET"];
-  if (!id || !secret)
-    throw new Error("Online payment is not configured yet. Please contact the organisers.");
-  return { id, secret };
+  const resolved = assertServerEnv(REQUIRED_RAZORPAY_ENV);
+  return { id: resolved.RAZORPAY_KEY_ID, secret: resolved.RAZORPAY_KEY_SECRET };
 }
 
 export const createFeeOrder = createServerFn({ method: "POST" })
@@ -85,7 +84,15 @@ export const createFeeOrder = createServerFn({ method: "POST" })
     }
     const order = (await res.json()) as { id: string; amount: number };
 
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    let supabaseAdmin: Awaited<ReturnType<typeof getSupabaseAdminSafe>>;
+    try {
+      supabaseAdmin = await getSupabaseAdminSafe();
+    } catch (err) {
+      if (err instanceof AppError && err.code === "SERVER_NOT_CONFIGURED") {
+        throw new Error(SERVER_NOT_CONFIGURED_MESSAGE);
+      }
+      throw err;
+    }
     const saved = await supabaseAdmin
       .from("participants")
       .update({ razorpay_order_id: order.id })
@@ -117,7 +124,15 @@ async function rzGet<T>(path: string): Promise<T> {
 }
 
 async function markPaid(userId: string, p: RzPayment) {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  let supabaseAdmin: Awaited<ReturnType<typeof getSupabaseAdminSafe>>;
+  try {
+    supabaseAdmin = await getSupabaseAdminSafe();
+  } catch (err) {
+    if (err instanceof AppError && err.code === "SERVER_NOT_CONFIGURED") {
+      throw new Error(SERVER_NOT_CONFIGURED_MESSAGE);
+    }
+    throw err;
+  }
   const { error } = await supabaseAdmin
     .from("participants")
     .update({

@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Camera, Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { mapErrorToUi, type ResolvedUiError } from "@/lib/error-messages";
 import { confirmAvatar } from "@/lib/profile.functions";
 import { uiMessages } from "@/config/messages";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -108,11 +110,20 @@ export function AvatarUploader({ userId, fullName, avatarUrl, onUploaded }: Avat
   const [previewUrl, setPreviewUrl] = useState<string | null>(avatarUrl);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<ResolvedUiError | null>(null);
+
+  const setValidationError = (message: string) => {
+    setErrorState({
+      code: "VALIDATION",
+      message,
+      showContactLink: false,
+      canRetry: true,
+    });
+  };
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
-    setError(null);
+    setErrorState(null);
 
     const lowerName = file.name.toLowerCase();
     const mime = file.type.toLowerCase();
@@ -122,18 +133,18 @@ export function AvatarUploader({ userId, fullName, avatarUrl, onUploaded }: Avat
       lowerName.endsWith(".heic") ||
       lowerName.endsWith(".heif")
     ) {
-      setError(uiMessages.profile.avatar.heicHint);
+      setValidationError(uiMessages.profile.avatar.heicHint);
       return;
     }
 
     if (file.size > MAX_INPUT_BYTES) {
-      setError(uiMessages.profile.avatar.tooLarge);
+      setValidationError(uiMessages.profile.avatar.tooLarge);
       return;
     }
 
     const allowedInputMimes = new Set(["image/webp", "image/jpeg", "image/jpg", "image/png"]);
     if (!mime || !allowedInputMimes.has(mime)) {
-      setError(uiMessages.profile.avatar.invalidType);
+      setValidationError(uiMessages.profile.avatar.invalidType);
       return;
     }
 
@@ -156,13 +167,26 @@ export function AvatarUploader({ userId, fullName, avatarUrl, onUploaded }: Avat
         });
 
       if (uploadErr) {
-        throw new Error(uploadErr.message || "Could not upload photo.");
+        setErrorState(
+          mapErrorToUi(uploadErr, {
+            networkMessage:
+              "Network issue while uploading photo — check your connection and retry.",
+            unknownMessage: "Could not upload photo right now. Please try again.",
+          }),
+        );
+        return;
       }
 
       setProgress(82);
       const confirmed = await runConfirmAvatar({ data: { path: objectPath } });
       if (!confirmed.ok) {
-        throw new Error(confirmed.message || uiMessages.profile.avatar.verifyFailed);
+        setErrorState(
+          mapErrorToUi(confirmed, {
+            networkMessage: "Network issue while verifying photo — please retry.",
+            unknownMessage: uiMessages.profile.avatar.verifyFailed,
+          }),
+        );
+        return;
       }
 
       setProgress(100);
@@ -170,7 +194,12 @@ export function AvatarUploader({ userId, fullName, avatarUrl, onUploaded }: Avat
       onUploaded(confirmed.avatarPath, confirmed.signedUrl);
       toast.success(uiMessages.profile.avatar.success);
     } catch (err) {
-      setError(err instanceof Error ? err.message : uiMessages.profile.avatar.verifyFailed);
+      setErrorState(
+        mapErrorToUi(err, {
+          networkMessage: "Network issue while uploading photo — check your connection and retry.",
+          unknownMessage: uiMessages.profile.avatar.verifyFailed,
+        }),
+      );
     } finally {
       setBusy(false);
       if (pickInputRef.current) pickInputRef.current.value = "";
@@ -259,9 +288,18 @@ export function AvatarUploader({ userId, fullName, avatarUrl, onUploaded }: Avat
         </div>
       )}
 
-      {error && (
+      {errorState && (
         <p role="alert" className="mt-3 text-xs font-medium text-destructive">
-          {error}
+          {errorState.message}
+          {errorState.showContactLink && (
+            <>
+              {" "}
+              <Link to="/contact" className="underline hover:text-primary">
+                Contact the organisers
+              </Link>
+              .
+            </>
+          )}
         </p>
       )}
     </div>
