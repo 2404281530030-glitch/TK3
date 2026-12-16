@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { AlertCircle, Award, ExternalLink, Plus, ShieldX } from "lucide-react";
+import { Award, ExternalLink, Plus, ShieldX } from "lucide-react";
 import { toast } from "sonner";
 import {
   issueCertificatesAdmin,
@@ -8,6 +8,7 @@ import {
   revokeCertificateAdmin,
 } from "@/lib/admin-ops.functions";
 import { formatKolkataDateTime } from "@/lib/date-utils";
+import { MigrationSetupBanner } from "@/components/admin/MigrationSetupBanner";
 import { QrCodeSvg } from "@/components/dashboard/QrCodeSvg";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -115,19 +116,10 @@ export function CertificatesManager({
   return (
     <div className="space-y-5">
       {migrationRequired && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-amber/40 bg-amber/10 p-4 text-sm"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" />
-          <div>
-            <p className="mb-0 font-semibold">Database migration 0019 required</p>
-            <p className="mb-0 mt-1 text-xs text-muted-foreground">
-              Apply <code>0019_results_and_certificates.sql</code> to enable serial certificate
-              issuance and public QR verification.
-            </p>
-          </div>
-        </div>
+        <MigrationSetupBanner
+          migrationFile="0019_results_and_certificates.sql"
+          featureSummary="enable serial certificate issuance and public QR verification"
+        />
       )}
 
       <Card className="border-border/80 bg-card shadow-xs">

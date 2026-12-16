@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { AlertCircle, Bell, Mail, Megaphone, Send } from "lucide-react";
+import { Bell, Mail, Megaphone, Send } from "lucide-react";
 import { toast } from "sonner";
 import {
   createAnnouncementAdmin,
   listAnnouncementsAndNotificationsAdmin,
   sendNotificationBroadcastAdmin,
+  sendTestEmailAdmin,
 } from "@/lib/admin-ops.functions";
 import { formatKolkataDateTime } from "@/lib/date-utils";
+import { MigrationSetupBanner } from "@/components/admin/MigrationSetupBanner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -39,10 +41,14 @@ export function NotificationsManager() {
   const listFn = useServerFn(listAnnouncementsAndNotificationsAdmin);
   const createAnnFn = useServerFn(createAnnouncementAdmin);
   const broadcastFn = useServerFn(sendNotificationBroadcastAdmin);
+  const testEmailFn = useServerFn(sendTestEmailAdmin);
 
   const [loading, setLoading] = useState(true);
   const [migrationRequired, setMigrationRequired] = useState(false);
   const [emailProviderConfigured, setEmailProviderConfigured] = useState(false);
+  const [canSeeEmailSecrets, setCanSeeEmailSecrets] = useState(false);
+  const [canTestEmail, setCanTestEmail] = useState(false);
+  const [testingEmail, setTestingEmail] = useState(false);
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
 
@@ -62,6 +68,8 @@ export function NotificationsManager() {
       const res = await listFn();
       setMigrationRequired(res.migrationRequired);
       setEmailProviderConfigured(res.emailProviderConfigured);
+      setCanSeeEmailSecrets(res.canSeeEmailSecretDetails);
+      setCanTestEmail(res.canTestEmail);
       setAnnouncements((res.announcements ?? []) as unknown as AnnouncementRow[]);
       setNotifications((res.notifications ?? []) as unknown as NotificationRow[]);
     } catch {
@@ -122,38 +130,87 @@ export function NotificationsManager() {
     }
   };
 
+  const runTestEmail = async () => {
+    setTestingEmail(true);
+    try {
+      const res = await testEmailFn();
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      toast.success(res.message);
+      await load();
+    } catch {
+      toast.error("Could not send test email right now.");
+    } finally {
+      setTestingEmail(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {migrationRequired && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-amber/40 bg-amber/10 p-4 text-sm"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" />
-          <div>
-            <p className="mb-0 font-semibold">Database migration 0018 required</p>
-            <p className="mb-0 mt-1 text-xs text-muted-foreground">
-              Apply <code>0018_support_announcements_notifications.sql</code> to activate dashboard
-              announcements and email notification outbox tracking.
-            </p>
-          </div>
-        </div>
+        <MigrationSetupBanner
+          migrationFile="0018_support_announcements_notifications.sql"
+          featureSummary="activate dashboard announcements and email notification outbox tracking"
+        />
       )}
 
       {!emailProviderConfigured && (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-primary/30 bg-primary/10 p-4 text-sm"
+          className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-primary/30 bg-primary/10 p-4 text-sm"
         >
-          <Mail className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-          <div>
-            <p className="mb-0 font-semibold">Email provider not configured yet</p>
-            <p className="mb-0 mt-1 text-xs text-muted-foreground">
-              Set <code>RESEND_API_KEY</code> and <code>NOTIFICATION_FROM_EMAIL</code> in Cloudflare
-              Worker Secrets to send live emails. Broadcasts without those secrets are safely stored
-              as pending in <code>notifications</code>.
-            </p>
+          <div className="flex items-start gap-2.5">
+            <Mail className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <div>
+              <p className="mb-0 font-semibold">Email provider not configured yet</p>
+              {canSeeEmailSecrets ? (
+                <p className="mb-0 mt-1 text-xs text-muted-foreground">
+                  Set <code>RESEND_API_KEY</code> and <code>NOTIFICATION_FROM_EMAIL</code> in
+                  Cloudflare Worker Secrets to send live emails (see{" "}
+                  <code>docs/OWNER_SETUP.md</code>
+                  ). Broadcasts remain safely queued in <code>notifications</code>.
+                </p>
+              ) : (
+                <p className="mb-0 mt-1 text-xs text-muted-foreground">
+                  Live email delivery is not configured yet. Broadcasts are saved safely in the
+                  outbox; contact a Super Admin to enable email sending.
+                </p>
+              )}
+            </div>
           </div>
+          {canTestEmail && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={testingEmail}
+              onClick={() => void runTestEmail()}
+            >
+              <Send className="mr-1.5 h-3.5 w-3.5" />
+              {testingEmail ? "Sending…" : "Test email"}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {emailProviderConfigured && canTestEmail && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card px-4 py-3 text-xs">
+          <span className="text-muted-foreground">
+            Email provider is active. Send a verification email to your own Super Admin address (max
+            3/hour).
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={testingEmail}
+            onClick={() => void runTestEmail()}
+          >
+            <Send className="mr-1.5 h-3.5 w-3.5" />
+            {testingEmail ? "Sending…" : "Test email"}
+          </Button>
         </div>
       )}
 

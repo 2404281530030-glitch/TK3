@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { AlertCircle, Award, Pencil, Plus, Trash2, Users } from "lucide-react";
+import { Award, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import {
   deleteSponsorAdmin,
@@ -10,6 +10,7 @@ import {
   upsertTeamMemberAdmin,
 } from "@/lib/admin-ops.functions";
 import { SPONSOR_CATEGORIES } from "@/lib/validation/admin";
+import { MigrationSetupBanner } from "@/components/admin/MigrationSetupBanner";
 import { PublicAssetUploader } from "@/components/admin/PublicAssetUploader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -245,19 +246,10 @@ export function TeamSponsorsManager() {
   return (
     <div className="space-y-8">
       {migrationRequired && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-amber/40 bg-amber/10 p-4 text-sm text-foreground"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber" />
-          <div>
-            <p className="mb-0 font-semibold">Database migration 0024 required</p>
-            <p className="mb-0 mt-1 text-xs text-muted-foreground">
-              Apply <code>0024_team_sponsors_coupons_backups.sql</code> to your target Supabase
-              database to activate Team &amp; Sponsors persistence.
-            </p>
-          </div>
-        </div>
+        <MigrationSetupBanner
+          migrationFile="0024_team_sponsors_coupons_backups.sql"
+          featureSummary="activate Team & Sponsors persistence"
+        />
       )}
 
       {/* Organizing Team Section */}
