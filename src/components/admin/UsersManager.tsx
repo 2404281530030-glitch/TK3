@@ -1,0 +1,573 @@
+import { useEffect, useMemo, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { Download, Eye, Pencil, Search, Trash2, Users } from "lucide-react";
+import { toast } from "sonner";
+import { adminClient as supabase } from "@/lib/admin-client";
+import type {
+  AdminEventMetaRecord,
+  AdminParticipantRecord,
+  AdminRegistrationRecord,
+  AdminTeamRecord,
+} from "@/lib/admin-analytics";
+import { removeEventRegistrationAdmin } from "@/lib/admin.functions";
+import { downloadCsv } from "@/lib/csv";
+import { formatKolkataDateTime } from "@/lib/date-utils";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+
+const PAGE_SIZE = 25;
+
+export function UsersManager({
+  people,
+  regs,
+  teams,
+  eventsMeta,
+  onChange,
+}: {
+  people: readonly AdminParticipantRecord[];
+  regs: readonly AdminRegistrationRecord[];
+  teams: readonly AdminTeamRecord[];
+  eventsMeta: readonly AdminEventMetaRecord[];
+  onChange: () => void;
+}) {
+  const removeRegFn = useServerFn(removeEventRegistrationAdmin);
+  const titleMap = useMemo(() => new Map(eventsMeta.map((e) => [e.slug, e.title])), [eventsMeta]);
+  const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t.name])), [teams]);
+  const eventTitle = (slug: string) => titleMap.get(slug) ?? slug;
+
+  const [q, setQ] = useState("");
+  const [status, setStatus] = useState("all");
+  const [eventFilter, setEventFilter] = useState("all");
+  const [page, setPage] = useState(0);
+  const [selectedUser, setSelectedUser] = useState<AdminParticipantRecord | null>(null);
+  const [editingUser, setEditingUser] = useState<AdminParticipantRecord | null>(null);
+  const [removingReg, setRemovingReg] = useState<AdminRegistrationRecord | null>(null);
+  const [removingBusy, setRemovingBusy] = useState(false);
+
+  useEffect(() => {
+    setPage(0);
+  }, [q, status, eventFilter]);
+
+  const userEventSlugs = useMemo(() => {
+    const map = new Map<string, AdminRegistrationRecord[]>();
+    for (const r of regs) {
+      const list = map.get(r.user_id);
+      if (list) list.push(r);
+      else map.set(r.user_id, [r]);
+    }
+    return map;
+  }, [regs]);
+
+  const filtered = useMemo(() => {
+    const query = q.toLowerCase().trim();
+    return people.filter((p) => {
+      if (status !== "all" && p.payment_status !== status) return false;
+      if (eventFilter !== "all") {
+        const userRegs = userEventSlugs.get(p.user_id) ?? [];
+        if (!userRegs.some((r) => r.event_slug === eventFilter)) return false;
+      }
+      if (!query) return true;
+      return [p.full_name, p.email, p.phone, p.participant_code, p.college].some((v) =>
+        v.toLowerCase().includes(query),
+      );
+    });
+  }, [people, q, status, eventFilter, userEventSlugs]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const paged = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
+  const exportCsv = () =>
+    downloadCsv(
+      `techkriti-participants-${Date.now()}.csv`,
+      filtered.map((p) => ({
+        ID: p.participant_code,
+        Name: p.full_name,
+        Email: p.email,
+        Phone: p.phone,
+        College: p.college,
+        Branch: p.branch,
+        Year: p.year,
+        Payment: p.payment_status,
+        Amount: p.amount_paid,
+        OrderID: p.razorpay_order_id ?? "",
+        PaymentID: p.razorpay_payment_id ?? "",
+        PaidAt: p.paid_at ?? "",
+        Events: (userEventSlugs.get(p.user_id) ?? [])
+          .map((r) => eventTitle(r.event_slug))
+          .join("; "),
+        Joined: p.created_at,
+        Notes: p.notes ?? "",
+      })),
+    );
+
+  const confirmRemoveRegistration = async () => {
+    if (!removingReg) return;
+    setRemovingBusy(true);
+    try {
+      const res = await removeRegFn({ data: { registrationId: removingReg.id } });
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      toast.success("Event registration removed");
+      setRemovingReg(null);
+      onChange();
+    } catch {
+      toast.error("Could not remove registration right now.");
+    } finally {
+      setRemovingBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Toolbar */}
+      <Card className="border-border/80 bg-card shadow-xs">
+        <CardContent className="flex flex-wrap items-center gap-3 p-4">
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label="Search participants"
+              placeholder="Search name, email, phone, code, college…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              className="pl-9"
+            />
+          </div>
+          <select
+            aria-label="Filter by payment status"
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value="all">All payment statuses</option>
+            <option value="paid">Paid</option>
+            <option value="pending">Pending</option>
+            <option value="refunded">Refunded</option>
+          </select>
+          <select
+            aria-label="Filter by registered event"
+            value={eventFilter}
+            onChange={(e) => setEventFilter(e.target.value)}
+            className="h-9 max-w-[220px] rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value="all">All events</option>
+            {eventsMeta.map((ev) => (
+              <option key={ev.slug} value={ev.slug}>
+                {ev.title}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="outline"
+            onClick={exportCsv}
+            disabled={!filtered.length}
+            className="gap-2"
+          >
+            <Download className="h-4 w-4" />
+            Export CSV ({filtered.length})
+          </Button>
+        </CardContent>
+      </Card>
+
+      {/* Table */}
+      <Card className="overflow-hidden border-border/80 bg-card shadow-xs">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
+              <tr className="border-b border-border">
+                <th className="p-3.5">ID</th>
+                <th className="p-3.5">Participant</th>
+                <th className="p-3.5">College &amp; Branch</th>
+                <th className="p-3.5">Events</th>
+                <th className="p-3.5">Payment</th>
+                <th className="p-3.5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paged.map((p) => {
+                const userRegs = userEventSlugs.get(p.user_id) ?? [];
+                return (
+                  <tr key={p.user_id} className="border-b border-border/60 hover:bg-muted/35">
+                    <td className="p-3.5 font-mono text-xs font-medium">{p.participant_code}</td>
+                    <td className="p-3.5">
+                      <div className="font-medium">
+                        {p.full_name || <span className="text-muted-foreground">Unnamed</span>}
+                      </div>
+                      <div className="text-xs text-muted-foreground">{p.email}</div>
+                      {p.phone && <div className="text-xs text-muted-foreground">{p.phone}</div>}
+                    </td>
+                    <td className="p-3.5 text-xs">
+                      <div className="max-w-[220px] truncate font-medium" title={p.college}>
+                        {p.college || "—"}
+                      </div>
+                      <div className="text-muted-foreground">
+                        {[p.branch, p.year].filter(Boolean).join(" · ") || "—"}
+                      </div>
+                    </td>
+                    <td className="p-3.5">
+                      <Badge variant="secondary" className="tabular-nums">
+                        {userRegs.length}
+                      </Badge>
+                    </td>
+                    <td className="p-3.5">
+                      <Badge
+                        variant={p.payment_status === "paid" ? "default" : "outline"}
+                        className="capitalize"
+                      >
+                        {p.payment_status}
+                        {p.payment_status === "paid" ? ` · ₹${p.amount_paid}` : ""}
+                      </Badge>
+                    </td>
+                    <td className="p-3.5 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`View details for ${p.full_name || p.participant_code}`}
+                          onClick={() => setSelectedUser(p)}
+                        >
+                          <Eye className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Edit ${p.full_name || p.participant_code}`}
+                          onClick={() => setEditingUser(p)}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {paged.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="p-10 text-center text-muted-foreground">
+                    <Users className="mx-auto mb-2 h-7 w-7 opacity-50" />
+                    No participants match the current filters.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Pagination */}
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+        <span>
+          {filtered.length} participants · Page {page + 1} of {totalPages}
+        </span>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={page === 0}
+            onClick={() => setPage((n) => n - 1)}
+          >
+            Previous
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={page + 1 >= totalPages}
+            onClick={() => setPage((n) => n + 1)}
+          >
+            Next
+          </Button>
+        </div>
+      </div>
+
+      {/* User Detail Dialog */}
+      {selectedUser && (
+        <Dialog open onOpenChange={(o) => !o && setSelectedUser(null)}>
+          <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="font-display flex flex-wrap items-center gap-2">
+                <span>{selectedUser.full_name || "Participant Profile"}</span>
+                <Badge variant="outline" className="font-mono text-xs">
+                  {selectedUser.participant_code}
+                </Badge>
+              </DialogTitle>
+              <DialogDescription>{selectedUser.email}</DialogDescription>
+            </DialogHeader>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-border bg-muted/30 p-3.5 text-sm">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Academic &amp; Contact
+                </p>
+                <p className="mb-1 font-medium">{selectedUser.college || "No college set"}</p>
+                <p className="mb-1 text-xs text-muted-foreground">
+                  {[selectedUser.branch, selectedUser.year].filter(Boolean).join(" · ") || "—"}
+                </p>
+                <p className="mb-0 text-xs text-muted-foreground">
+                  Phone: {selectedUser.phone || "—"}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-border bg-muted/30 p-3.5 text-sm">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Payment &amp; Timestamps
+                </p>
+                <p className="mb-1 font-medium capitalize">
+                  {selectedUser.payment_status} · ₹{selectedUser.amount_paid}
+                </p>
+                <p className="mb-1 truncate font-mono text-xs text-muted-foreground">
+                  Order: {selectedUser.razorpay_order_id ?? "—"}
+                </p>
+                <p className="mb-0 truncate font-mono text-xs text-muted-foreground">
+                  Payment: {selectedUser.razorpay_payment_id ?? "—"}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h4 className="font-display mb-0 text-sm font-semibold">
+                Event Registrations ({(userEventSlugs.get(selectedUser.user_id) ?? []).length})
+              </h4>
+              {(userEventSlugs.get(selectedUser.user_id) ?? []).length === 0 ? (
+                <p className="mb-0 rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                  Not registered for any events yet.
+                </p>
+              ) : (
+                <ul className="divide-y divide-border rounded-xl border border-border">
+                  {(userEventSlugs.get(selectedUser.user_id) ?? []).map((reg) => (
+                    <li
+                      key={reg.id}
+                      className="flex items-center justify-between gap-3 p-3 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <p className="mb-0 font-medium">{eventTitle(reg.event_slug)}</p>
+                        <p className="mb-0 text-xs text-muted-foreground">
+                          {reg.team_id ? `Team: ${teamMap.get(reg.team_id) ?? "Team"}` : "Solo"} ·{" "}
+                          {formatKolkataDateTime(reg.created_at)}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="text-destructive hover:text-destructive"
+                        onClick={() => setRemovingReg(reg)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setSelectedUser(null)}>
+                Close
+              </Button>
+              <Button
+                onClick={() => {
+                  const target = selectedUser;
+                  setSelectedUser(null);
+                  setEditingUser(target);
+                }}
+              >
+                Edit profile
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Edit Modal */}
+      {editingUser && (
+        <EditParticipantDialog
+          p={editingUser}
+          onClose={() => setEditingUser(null)}
+          onSaved={() => {
+            setEditingUser(null);
+            onChange();
+          }}
+        />
+      )}
+
+      {/* Confirm remove registration */}
+      <AlertDialog open={Boolean(removingReg)} onOpenChange={(o) => !o && setRemovingReg(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove participant from event?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes the participant&apos;s entry for{" "}
+              <strong>{removingReg ? eventTitle(removingReg.event_slug) : ""}</strong>. They can
+              re-join while seats are open.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removingBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={removingBusy}
+              onClick={() => void confirmRemoveRegistration()}
+            >
+              {removingBusy ? "Removing…" : "Remove entry"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function EditParticipantDialog({
+  p,
+  onClose,
+  onSaved,
+}: {
+  p: AdminParticipantRecord;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [f, setF] = useState({ ...p, notes: p.notes ?? "" });
+  const [saving, setSaving] = useState(false);
+  const [confirmOverrideOpen, setConfirmOverrideOpen] = useState(false);
+
+  const set =
+    (k: keyof typeof f) =>
+    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+      setF({ ...f, [k]: k === "amount_paid" ? Number(e.target.value) || 0 : e.target.value });
+
+  const executeSave = async () => {
+    setSaving(true);
+    const markPaid = f.payment_status === "paid" && p.payment_status !== "paid";
+    const { error } = await supabase
+      .from("participants")
+      .update({
+        full_name: f.full_name.trim(),
+        phone: f.phone.trim(),
+        college: f.college.trim(),
+        branch: f.branch.trim(),
+        year: f.year.trim(),
+        payment_status: f.payment_status,
+        amount_paid: f.amount_paid,
+        notes: f.notes || null,
+        ...(markPaid ? { paid_at: new Date().toISOString() } : {}),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("user_id", p.user_id);
+    setSaving(false);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success("Participant updated");
+    onSaved();
+  };
+
+  const handleSaveClick = () => {
+    if (!f.full_name.trim() || !Number.isSafeInteger(f.amount_paid) || f.amount_paid < 0) {
+      toast.error("Enter a valid name and non-negative whole amount.");
+      return;
+    }
+    if (f.payment_status !== p.payment_status || f.amount_paid !== p.amount_paid) {
+      setConfirmOverrideOpen(true);
+      return;
+    }
+    void executeSave();
+  };
+
+  return (
+    <>
+      <Dialog open onOpenChange={(o) => !o && onClose()}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Edit {p.participant_code}</DialogTitle>
+            <DialogDescription>{p.email}</DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-3">
+            {(["full_name", "phone", "college", "branch", "year"] as const).map((k) => (
+              <div key={k} className={k === "full_name" || k === "college" ? "col-span-2" : ""}>
+                <Label className="capitalize">{k.replace("_", " ")}</Label>
+                <Input value={f[k]} onChange={set(k)} />
+              </div>
+            ))}
+            <div>
+              <Label>Payment status</Label>
+              <select
+                value={f.payment_status}
+                onChange={set("payment_status")}
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="pending">pending</option>
+                <option value="paid">paid</option>
+                <option value="refunded">refunded</option>
+              </select>
+            </div>
+            <div>
+              <Label>Amount paid (₹)</Label>
+              <Input type="number" value={f.amount_paid} onChange={set("amount_paid")} />
+            </div>
+            <div className="col-span-2">
+              <Label>Internal notes</Label>
+              <Textarea value={f.notes} onChange={set("notes")} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button onClick={handleSaveClick} disabled={saving}>
+              {saving ? "Saving…" : "Save changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={confirmOverrideOpen} onOpenChange={setConfirmOverrideOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirm manual payment override?</AlertDialogTitle>
+            <AlertDialogDescription>
+              You are changing payment details for <strong>{p.participant_code}</strong> to{" "}
+              <strong>
+                {f.payment_status} (₹{f.amount_paid})
+              </strong>
+              . Online Razorpay payments should normally be verified via server reconciliation.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmOverrideOpen(false);
+                void executeSave();
+              }}
+            >
+              Confirm &amp; save
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ShieldCheck } from "lucide-react";
+import { Moon, ShieldCheck, Sun } from "lucide-react";
 import { adminClient } from "@/lib/admin-client";
+import type { AdminTheme } from "@/lib/admin-theme";
 import { TurnstileWidget } from "@/components/TurnstileWidget";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,7 +12,15 @@ const TURNSTILE_SITE_KEY = (
   import.meta.env["VITE_TURNSTILE_SITE_KEY"] as string | undefined
 )?.trim();
 
-export function AdminLogin({ onSignedIn }: { onSignedIn: () => void }) {
+export function AdminLogin({
+  onSignedIn,
+  theme = "light",
+  onToggleTheme,
+}: {
+  onSignedIn: () => void;
+  theme?: AdminTheme;
+  onToggleTheme?: () => void;
+}) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -91,12 +100,39 @@ export function AdminLogin({ onSignedIn }: { onSignedIn: () => void }) {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-5">
+    <main className="relative flex min-h-screen items-center justify-center bg-background px-5 py-12 text-foreground transition-colors duration-200">
+      {onToggleTheme && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onToggleTheme}
+          aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+          className="absolute right-5 top-5 h-9 gap-1.5 rounded-xl px-3 text-xs"
+        >
+          {theme === "dark" ? (
+            <>
+              <Sun className="h-3.5 w-3.5 text-amber" />
+              <span>Light</span>
+            </>
+          ) : (
+            <>
+              <Moon className="h-3.5 w-3.5 text-primary" />
+              <span>Dark</span>
+            </>
+          )}
+        </Button>
+      )}
+      <form
+        onSubmit={submit}
+        className="w-full max-w-sm space-y-5 rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8"
+      >
         <img
-          src="/techkriti-logo.png"
+          src="/img/techkriti-logo-256.webp"
           alt="Techkriti 3.0"
-          className="mx-auto h-24 w-24 rounded-full object-contain"
+          width={88}
+          height={88}
+          className="mx-auto h-20 w-20 rounded-full object-contain ring-1 ring-primary/30"
         />
         <div className="text-center">
           <p className="section-eyebrow">Techkriti 3.0</p>
