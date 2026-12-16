@@ -1,4 +1,5 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import { getDevPreviewUser, isDashboardDevPreview } from "@/components/dashboard/dev-preview";
 import { supabase } from "@/integrations/supabase/client";
 import { sanitizeReturnPath } from "@/lib/return-to";
 
@@ -8,6 +9,9 @@ export const Route = createFileRoute("/_authenticated")({
     meta: [{ name: "robots", content: "noindex, nofollow" }],
   }),
   beforeLoad: async ({ location }) => {
+    if (import.meta.env.DEV && location.pathname === "/dashboard" && isDashboardDevPreview()) {
+      return { user: getDevPreviewUser() };
+    }
     const { data, error } = await supabase.auth.getUser();
     if (error || !data.user) {
       const safeTarget = sanitizeReturnPath(location.pathname, "/dashboard");

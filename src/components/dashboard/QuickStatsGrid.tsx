@@ -36,6 +36,7 @@ export function QuickStatsGrid({
       icon: UserCheck2,
       accent: profilePercent === 100 ? "text-success" : "text-amber",
       loading: false,
+      href: "#profile-card",
     },
     {
       label: "Payment status",
@@ -44,6 +45,7 @@ export function QuickStatsGrid({
       icon: CreditCard,
       accent: paid ? "text-primary" : "text-amber",
       loading: false,
+      href: "#payment-card",
     },
     {
       label: "Events joined",
@@ -52,6 +54,7 @@ export function QuickStatsGrid({
       icon: CalendarCheck2,
       accent: "text-primary",
       loading: eventsLoading,
+      href: paid ? "#my-events" : "#payment-card",
     },
     {
       label: "Team status",
@@ -60,15 +63,17 @@ export function QuickStatsGrid({
       icon: Users,
       accent: teamsCount > 0 ? "text-success" : "text-azure",
       loading: eventsLoading,
+      href: invitesCount > 0 ? "#team-invites" : paid ? "#my-events" : "#payment-card",
     },
   ];
 
   return (
     <section aria-label="Quick summary stats" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {cards.map((card) => (
-        <div
+        <a
           key={card.label}
-          className="glass rounded-2xl border border-border/80 p-4 transition-colors duration-200 hover:border-primary/35 motion-reduce:transition-none"
+          href={card.href}
+          className="glass block rounded-2xl border border-border/80 p-4 no-underline transition-colors duration-200 hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 motion-reduce:transition-none"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -84,7 +89,7 @@ export function QuickStatsGrid({
             </p>
           )}
           <p className="mb-0 mt-1 text-xs text-muted-foreground">{card.hint}</p>
-        </div>
+        </a>
       ))}
     </section>
   );

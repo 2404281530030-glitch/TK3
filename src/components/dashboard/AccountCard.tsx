@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { Award, Bell, HelpCircle, Laptop, LogOut, Receipt, ShieldAlert } from "lucide-react";
+import {
+  ArrowUpRight,
+  Award,
+  Bell,
+  HelpCircle,
+  Laptop,
+  LogOut,
+  Receipt,
+  ShieldAlert,
+} from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -16,18 +25,21 @@ import { uiMessages } from "@/config/messages";
 
 const COMING_SOON_ITEMS = [
   { label: "Event Announcements", icon: Bell },
-  { label: "Fee Receipts", icon: Receipt },
   { label: "Participation Certificates", icon: Award },
   { label: "Helpdesk & Queries", icon: HelpCircle },
 ] as const;
 
 export function AccountCard({
   email,
+  paid = false,
+  onOpenReceipt,
   onSignOutLocal,
   onSignOutGlobal,
   busy = false,
 }: {
   email: string;
+  paid?: boolean;
+  onOpenReceipt?: (() => void) | undefined;
   onSignOutLocal: () => Promise<void> | void;
   onSignOutGlobal: () => Promise<void> | void;
   busy?: boolean;
@@ -54,6 +66,36 @@ export function AccountCard({
           </div>
 
           <div className="mt-4 flex flex-col gap-2.5">
+            {paid && onOpenReceipt ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={onOpenReceipt}
+                className="min-h-11 w-full justify-between rounded-xl"
+              >
+                <span className="flex items-center gap-2">
+                  <Receipt className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <span>View Fee Receipt</span>
+                </span>
+                <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              </Button>
+            ) : (
+              <Button
+                asChild
+                variant="outline"
+                className="min-h-11 w-full justify-between rounded-xl"
+              >
+                <a href="#payment-card">
+                  <span className="flex items-center gap-2">
+                    <Receipt className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                    <span>{paid ? "Fee Receipt" : "Fee Receipt (after payment)"}</span>
+                  </span>
+                  <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                </a>
+              </Button>
+            )}
+
             <Button
               type="button"
               variant="outline"

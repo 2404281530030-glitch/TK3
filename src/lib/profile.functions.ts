@@ -177,6 +177,7 @@ export const saveProfile = createServerFn({ method: "POST" })
       payment_status: "pending",
       amount_paid: 0,
       razorpay_order_id: null,
+      razorpay_payment_id: null,
     };
     const avatarUrl = await signAvatarAdmin(supabaseAdmin, finalRow.avatar_path);
 

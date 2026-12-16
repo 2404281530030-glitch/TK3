@@ -63,7 +63,11 @@ export function TeamInvitesSection({
   }
 
   return (
-    <section id="team-invites" aria-label="Pending team requests" className="space-y-4">
+    <section
+      id="team-invites"
+      aria-label="Pending team requests"
+      className="scroll-mt-24 space-y-4"
+    >
       <div>
         <p className="section-eyebrow mb-1 text-[10px]">Team Invitations</p>
         <h2 className="font-display mb-0 flex items-center gap-2 text-lg font-bold text-foreground">

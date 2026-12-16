@@ -23,6 +23,7 @@ export interface ParticipantProfileRow {
   amount_paid: number;
   paid_at?: string | null;
   razorpay_order_id: string | null;
+  razorpay_payment_id?: string | null;
 }
 
 export interface ParticipantProfile extends ParticipantProfileRow {
@@ -51,6 +52,7 @@ export const PROFILE_SELECT_COLUMNS = [
   "amount_paid",
   "paid_at",
   "razorpay_order_id",
+  "razorpay_payment_id",
 ].join(", ");
 
 export type DynamicQueryResult<T> = Promise<{
