@@ -14,6 +14,7 @@ import {
 } from "@/config/profile-options";
 import { uiMessages } from "@/config/messages";
 import { DEFAULT_SITE_NAME } from "@/lib/date-utils";
+import { mapErrorToUi, type ResolvedUiError } from "@/lib/error-messages";
 import { getMyProfile } from "@/lib/profile";
 import { saveProfile } from "@/lib/profile.functions";
 import type { ParticipantProfile } from "@/lib/supabase-extended";
@@ -98,7 +99,7 @@ function ProfilePage() {
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [expectedVersion, setExpectedVersion] = useState(0);
   const [onboardingComplete, setOnboardingComplete] = useState(false);
-  const [serverError, setServerError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<ResolvedUiError | null>(null);
   const [rateLimitSecs, setRateLimitSecs] = useState<number | null>(null);
   const [conflictLatest, setConflictLatest] = useState<ParticipantProfile | null>(null);
   const [pendingSubmit, setPendingSubmit] = useState<ProfilePayload | null>(null);
@@ -197,7 +198,7 @@ function ProfilePage() {
         }
         if (result.code === "RATE_LIMITED") {
           setRateLimitSecs(result.retryAfterSeconds);
-          setServerError(result.message);
+          setServerError(mapErrorToUi(result));
           return;
         }
         if (result.code === "VALIDATION_ERROR" && result.fieldErrors) {
@@ -207,7 +208,7 @@ function ProfilePage() {
             }
           }
         }
-        setServerError(result.message);
+        setServerError(mapErrorToUi(result));
         return;
       }
 
@@ -221,8 +222,13 @@ function ProfilePage() {
       if (wasOnboarding && result.profile.profile_completed) {
         setOnboardingComplete(true);
       }
-    } catch {
-      setServerError("Network issue while saving profile. Your entries are preserved — retry.");
+    } catch (err) {
+      setServerError(
+        mapErrorToUi(err, {
+          networkMessage: "Network issue while saving profile. Your entries are preserved — retry.",
+          unknownMessage: "Could not save your profile right now. Please try again.",
+        }),
+      );
     }
   };
 
@@ -380,17 +386,41 @@ function ProfilePage() {
       {serverError && (
         <div
           role="alert"
-          className="mt-6 flex items-start gap-2.5 rounded-2xl border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground"
+          className="mt-6 flex items-start justify-between gap-3 rounded-2xl border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-          <div>
-            <p className="font-medium">{serverError}</p>
-            {rateLimitSecs !== null && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                You can try saving again after {rateLimitSecs} seconds.
-              </p>
-            )}
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+            <div>
+              <p className="font-medium">{serverError.message}</p>
+              {serverError.showContactLink && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Need help?{" "}
+                  <Link to="/contact" className="underline hover:text-primary">
+                    Contact the organisers
+                  </Link>
+                  .
+                </p>
+              )}
+              {rateLimitSecs !== null && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  You can try saving again after {rateLimitSecs} seconds.
+                </p>
+              )}
+            </div>
           </div>
+          {serverError.canRetry && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isSubmitting}
+              onClick={() => void handleSubmit((data) => executeSave(data), onInvalid)()}
+              className="shrink-0"
+            >
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              Retry
+            </Button>
+          )}
         </div>
       )}
 

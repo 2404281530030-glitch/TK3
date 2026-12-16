@@ -1,7 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { AppError, SERVER_NOT_CONFIGURED_MESSAGE, serializeServerError } from "@/lib/errors";
 import { detectImageSignature } from "@/lib/file-signature";
+import { getSupabaseAdminSafe } from "@/lib/server-env";
 import { saveProfileRequestSchema } from "@/lib/validation/profile";
 import {
   asExtendedParticipantsQuery,
@@ -20,12 +22,16 @@ export type SaveProfileResult =
   | { ok: false; code: "VALIDATION_ERROR"; message: string; fieldErrors?: Record<string, string> }
   | { ok: false; code: "VERSION_CONFLICT"; message: string; latest: ParticipantProfile }
   | { ok: false; code: "RATE_LIMITED"; message: string; retryAfterSeconds: number }
-  | { ok: false; code: "INTERNAL_ERROR"; message: string };
+  | { ok: false; code: "SERVER_NOT_CONFIGURED" | "INTERNAL_ERROR"; message: string };
 
 export type ConfirmAvatarResult =
   | { ok: true; avatarPath: string; signedUrl: string }
   | { ok: false; code: "RATE_LIMITED"; message: string; retryAfterSeconds: number }
-  | { ok: false; code: "INVALID_FILE" | "NOT_FOUND" | "INTERNAL_ERROR"; message: string };
+  | {
+      ok: false;
+      code: "INVALID_FILE" | "NOT_FOUND" | "SERVER_NOT_CONFIGURED" | "INTERNAL_ERROR";
+      message: string;
+    };
 
 function parseRateLimitSeconds(message: string): number | null {
   const match = /rate_limited:(\d+)/i.exec(message);
@@ -82,7 +88,24 @@ export const saveProfile = createServerFn({ method: "POST" })
 
     const { userId } = context;
     const payload = input.value;
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    let supabaseAdmin: Awaited<ReturnType<typeof getSupabaseAdminSafe>>;
+    try {
+      supabaseAdmin = await getSupabaseAdminSafe();
+    } catch (err) {
+      const serialized = serializeServerError(
+        err,
+        "Could not save your profile right now. Please try again.",
+      );
+      return {
+        ok: false,
+        code:
+          serialized.code === "SERVER_NOT_CONFIGURED" ? "SERVER_NOT_CONFIGURED" : "INTERNAL_ERROR",
+        message:
+          serialized.code === "SERVER_NOT_CONFIGURED"
+            ? SERVER_NOT_CONFIGURED_MESSAGE
+            : serialized.message,
+      };
+    }
     const rpcClient = asExtendedRpc(supabaseAdmin);
 
     // Rate-limit profile writes per user (20 per 10 minutes)
@@ -215,7 +238,28 @@ export const confirmAvatar = createServerFn({ method: "POST" })
       };
     }
 
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    let supabaseAdmin: Awaited<ReturnType<typeof getSupabaseAdminSafe>>;
+    try {
+      supabaseAdmin = await getSupabaseAdminSafe();
+    } catch (err) {
+      if (err instanceof AppError && err.code === "SERVER_NOT_CONFIGURED") {
+        return {
+          ok: false,
+          code: "SERVER_NOT_CONFIGURED",
+          message: SERVER_NOT_CONFIGURED_MESSAGE,
+        };
+      }
+      const serialized = serializeServerError(
+        err,
+        "Could not verify photo upload. Please try again.",
+      );
+      return {
+        ok: false,
+        code:
+          serialized.code === "SERVER_NOT_CONFIGURED" ? "SERVER_NOT_CONFIGURED" : "INTERNAL_ERROR",
+        message: serialized.message,
+      };
+    }
     const rpcClient = asExtendedRpc(supabaseAdmin);
 
     const rateRes = await rpcClient.rpc<number>("check_rate_limit", {
