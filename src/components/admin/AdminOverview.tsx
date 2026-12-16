@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
   ArrowUpRight,
@@ -13,10 +13,12 @@ import {
   UsersRound,
 } from "lucide-react";
 import {
+  buildCollegeEventBreakdown,
   buildCollegeLeaderboard,
   buildDailyRegistrationSeries,
   buildEventPerformanceRows,
   buildPaymentBreakdown,
+  extractDistinctColleges,
   type AdminEventMetaRecord,
   type AdminParticipantRecord,
   type AdminRegistrationRecord,
@@ -111,6 +113,36 @@ export function AdminOverview({
     [eventsMeta, regs, teams, people],
   );
   const topColleges = useMemo(() => buildCollegeLeaderboard(people, 6), [people]);
+  const collegeEventRows = useMemo(
+    () => buildCollegeEventBreakdown(people, regs, eventsMeta),
+    [people, regs, eventsMeta],
+  );
+  const distinctColleges = useMemo(() => extractDistinctColleges(people), [people]);
+
+  const [matrixCollege, setMatrixCollege] = useState("all");
+  const [matrixEvent, setMatrixEvent] = useState("all");
+
+  const filteredCollegeEventRows = useMemo(() => {
+    const collegeTarget = matrixCollege.toLowerCase();
+    return collegeEventRows.filter((row) => {
+      if (matrixCollege !== "all" && row.college.toLowerCase() !== collegeTarget) return false;
+      if (matrixEvent !== "all" && row.eventSlug !== matrixEvent) return false;
+      return true;
+    });
+  }, [collegeEventRows, matrixCollege, matrixEvent]);
+
+  const matrixTotals = useMemo(
+    () =>
+      filteredCollegeEventRows.reduce(
+        (acc, row) => ({
+          students: acc.students + row.totalStudents,
+          paidStudents: acc.paidStudents + row.paidStudents,
+          totalPaid: acc.totalPaid + row.totalPaid,
+        }),
+        { students: 0, paidStudents: 0, totalPaid: 0 },
+      ),
+    [filteredCollegeEventRows],
+  );
 
   const recentRegistrations = useMemo(() => people.slice(0, 6), [people]);
   const recentTransactions = useMemo(
@@ -294,6 +326,10 @@ export function AdminOverview({
                       </div>
                       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                         <strong className="text-foreground">{row.registrations}</strong> entries
+                        {row.paidRegistrations > 0 ? ` · ${row.paidRegistrations} paid` : ""}
+                        {row.collectedRevenue > 0
+                          ? ` · ₹${row.collectedRevenue.toLocaleString("en-IN")}`
+                          : " · ₹0"}
                         {row.teamsCount > 0 ? ` · ${row.teamsCount} teams` : ""}
                         {row.seatsTotal ? ` / ${row.seatsTotal} seats` : ""}
                       </span>
@@ -351,6 +387,94 @@ export function AdminOverview({
           </CardContent>
         </Card>
       </div>
+
+      {/* College x Event Collection Matrix */}
+      <Card className="border-border/80 bg-card shadow-xs">
+        <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle className="font-display flex items-center gap-2 text-base">
+              <Building2 className="h-4 w-4 text-success" />
+              College × Event Collection Breakdown
+            </CardTitle>
+            <CardDescription>
+              Filtered collection: ₹{matrixTotals.totalPaid.toLocaleString("en-IN")} across{" "}
+              {matrixTotals.paidStudents} paid / {matrixTotals.students} entries
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter collection matrix by college"
+              value={matrixCollege}
+              onChange={(e) => setMatrixCollege(e.target.value)}
+              className="h-9 max-w-[220px] rounded-md border border-input bg-background px-2.5 text-xs"
+            >
+              <option value="all">All colleges ({distinctColleges.length})</option>
+              {distinctColleges.map((col) => (
+                <option key={col} value={col}>
+                  {col}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter collection matrix by event"
+              value={matrixEvent}
+              onChange={(e) => setMatrixEvent(e.target.value)}
+              className="h-9 max-w-[220px] rounded-md border border-input bg-background px-2.5 text-xs"
+            >
+              <option value="all">All events ({eventsMeta.length})</option>
+              {eventsMeta.map((ev) => (
+                <option key={ev.slug} value={ev.slug}>
+                  {ev.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {filteredCollegeEventRows.length === 0 ? (
+            <p className="mb-0 py-6 text-center text-sm text-muted-foreground">
+              No event registrations recorded for the selected filters yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50 text-left text-xs uppercase tracking-wider text-muted-foreground">
+                  <tr className="border-b border-border">
+                    <th className="p-3">College</th>
+                    <th className="p-3">Event</th>
+                    <th className="p-3 text-right">Students</th>
+                    <th className="p-3 text-right">Paid</th>
+                    <th className="p-3 text-right">Collection</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredCollegeEventRows.slice(0, 15).map((row) => (
+                    <tr
+                      key={`${row.college}::${row.eventSlug}`}
+                      className="border-b border-border/60 last:border-b-0"
+                    >
+                      <td className="max-w-[240px] truncate p-3 font-medium" title={row.college}>
+                        {row.college}
+                      </td>
+                      <td
+                        className="max-w-[220px] truncate p-3 text-muted-foreground"
+                        title={row.eventTitle}
+                      >
+                        {row.eventTitle}
+                      </td>
+                      <td className="p-3 text-right tabular-nums">{row.totalStudents}</td>
+                      <td className="p-3 text-right tabular-nums">{row.paidStudents}</td>
+                      <td className="p-3 text-right font-mono font-semibold tabular-nums">
+                        ₹{row.totalPaid.toLocaleString("en-IN")}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Recent Registrations & Transactions */}
       <div className="grid gap-6 lg:grid-cols-2">

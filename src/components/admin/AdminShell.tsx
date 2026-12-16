@@ -56,7 +56,16 @@ export function AdminShell({
   children: ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+
+  const toggleNavigation = () => {
+    if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) {
+      setSidebarOpen((open) => !open);
+      return;
+    }
+    setMobileOpen((open) => !open);
+  };
 
   const activeItem = navItems.find((item) => item.value === activeTab) ?? navItems[0];
   const workspaceItems = navItems.filter((item) => item.group === "workspace");
@@ -192,9 +201,21 @@ export function AdminShell({
   );
 
   return (
-    <div className="min-h-screen bg-background text-foreground transition-colors duration-200 md:grid md:grid-cols-[260px_minmax(0,1fr)]">
-      {/* Desktop Sticky Sidebar */}
-      <aside className="hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:sticky md:top-0 md:flex md:h-screen md:flex-col">
+    <div
+      className={cn(
+        "min-h-screen bg-background text-foreground transition-colors duration-200",
+        sidebarOpen
+          ? "md:grid md:grid-cols-[260px_minmax(0,1fr)]"
+          : "md:grid md:grid-cols-[minmax(0,1fr)]",
+      )}
+    >
+      {/* Desktop Sticky Sidebar (collapsible via 3-line menu toggle) */}
+      <aside
+        className={cn(
+          "hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
+          sidebarOpen && "md:sticky md:top-0 md:flex md:h-screen md:flex-col",
+        )}
+      >
         <div className="flex items-center gap-3 border-b border-sidebar-border px-5 py-4">
           <img
             src="/img/techkriti-logo-256.webp"
@@ -253,9 +274,10 @@ export function AdminShell({
                 type="button"
                 variant="outline"
                 size="icon"
-                aria-label="Open navigation menu"
-                onClick={() => setMobileOpen(true)}
-                className="h-10 w-10 shrink-0 rounded-xl md:hidden"
+                aria-label="Toggle navigation menu"
+                aria-expanded={sidebarOpen || mobileOpen}
+                onClick={toggleNavigation}
+                className="h-10 w-10 shrink-0 rounded-xl"
               >
                 <Menu className="h-4 w-4" />
               </Button>
@@ -283,12 +305,12 @@ export function AdminShell({
                 {theme === "dark" ? (
                   <>
                     <Sun className="h-3.5 w-3.5 text-amber" />
-                    <span className="hidden sm:inline">Light mode</span>
+                    <span>Light</span>
                   </>
                 ) : (
                   <>
                     <Moon className="h-3.5 w-3.5 text-primary" />
-                    <span className="hidden sm:inline">Dark mode</span>
+                    <span>Dark</span>
                   </>
                 )}
               </Button>

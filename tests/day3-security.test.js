@@ -8,6 +8,7 @@ import { detectInAppBrowser } from "../src/lib/in-app-browser";
 import { isSafeReturnPath, sanitizeReturnPath } from "../src/lib/return-to";
 import { buildSecurityHeaders } from "../src/lib/security-headers";
 import {
+  isValidCollegeName,
   normalizeMobile,
   profileSchema,
   saveProfileRequestSchema,
@@ -124,6 +125,39 @@ describe("Day 3 profile schema validation", () => {
     expect(INDIAN_STATES.length).toBe(36);
     expect(matches.length).toBe(36);
     expect(new Set(matches)).toEqual(new Set(INDIAN_STATES));
+  });
+
+  test("rejects blank, single-char, numeric, or placeholder college names while accepting valid institute names", () => {
+    for (const validCollege of [
+      "Kashi Institute of Technology, Varanasi",
+      "IIT BHU",
+      "KIT Varanasi",
+      "M.M.M.U.T. Gorakhpur",
+    ]) {
+      expect(isValidCollegeName(validCollege)).toBe(true);
+      expect(
+        profileSchema.safeParse({ ...VALID_BASE_PROFILE, college: validCollege }).success,
+      ).toBe(true);
+    }
+
+    for (const invalidCollege of [
+      "",
+      "  ",
+      "na",
+      "N/A",
+      "none",
+      "Nil",
+      "null",
+      "test",
+      "---",
+      "12345",
+      "a",
+    ]) {
+      expect(isValidCollegeName(invalidCollege)).toBe(false);
+      expect(
+        profileSchema.safeParse({ ...VALID_BASE_PROFILE, college: invalidCollege }).success,
+      ).toBe(false);
+    }
   });
 });
 

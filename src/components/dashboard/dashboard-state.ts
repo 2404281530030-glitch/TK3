@@ -1,3 +1,4 @@
+import { isValidCollegeName } from "@/lib/validation/profile";
 import type { Participant } from "./types";
 
 export interface ProfileCompletionSummary {
@@ -11,7 +12,7 @@ export function computeProfileCompletion(me: Participant): ProfileCompletionSumm
   const checks: Array<{ label: string; filled: boolean }> = [
     { label: "Full name", filled: Boolean(me.full_name?.trim()) },
     { label: "Mobile number", filled: Boolean(me.phone?.trim()) },
-    { label: "College", filled: Boolean(me.college?.trim()) },
+    { label: "College", filled: isValidCollegeName(me.college ?? "") },
     {
       label: me.course === "Other" ? "Course details" : "Course",
       filled:
@@ -42,6 +43,7 @@ export type DashboardStepKey =
 
 export interface DashboardNextStepInput {
   profileCompleted: boolean;
+  hasValidCollege?: boolean;
   paid: boolean;
   registrationsOpen: boolean;
   feeAmount: number;
@@ -67,7 +69,7 @@ export interface DashboardNextStep {
  * Follows the exact DB gating sequence: profile -> payment -> events/teams -> all set.
  */
 export function getDashboardNextStep(input: DashboardNextStepInput): DashboardNextStep {
-  if (!input.profileCompleted) {
+  if (!input.profileCompleted || input.hasValidCollege === false) {
     return {
       key: "complete_profile",
       badge: "Step 1 · Action needed",

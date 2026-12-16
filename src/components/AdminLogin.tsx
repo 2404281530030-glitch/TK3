@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Moon, ShieldCheck, Sun } from "lucide-react";
+import { signInOrganiserWithPassword, verifyOrganiserMfaFactor } from "@/lib/admin-auth-client";
 import { adminClient } from "@/lib/admin-client";
 import type { AdminTheme } from "@/lib/admin-theme";
 import { TurnstileWidget } from "@/components/TurnstileWidget";
@@ -56,50 +57,15 @@ export function AdminLogin({
     setBusy(true);
     setError("");
     try {
-      const signInPayload: {
-        email: string;
-        password: string;
-        options?: { captchaToken: string };
-      } = {
-        email: email.trim(),
+      const outcome = await signInOrganiserWithPassword({
+        email,
         password,
-      };
-      if (turnstileToken) {
-        signInPayload.options = { captchaToken: turnstileToken };
-      }
-
-      const result = await adminClient.auth.signInWithPassword(signInPayload);
-      if (result.error) throw new Error("Incorrect email or password. Please try again.");
-
-      const { data: verified } = await adminClient.auth.getUser();
-      if (!verified.user) throw new Error("Incorrect email or password. Please try again.");
-
-      const role = await adminClient.rpc("has_role", {
-        _user_id: verified.user.id,
-        _role: "admin",
+        turnstileToken,
       });
-      const staff = role.data
-        ? { data: true, error: null }
-        : await (
-            adminClient as unknown as {
-              rpc: (fn: string) => Promise<{ data: boolean | null; error: unknown }>;
-            }
-          ).rpc("is_staff");
-
-      if (!role.data && !staff.data) {
-        await adminClient.auth.signOut();
-        throw new Error("Incorrect email or password. Please try again.");
-      }
-
-      const aal = await adminClient.auth.mfa.getAuthenticatorAssuranceLevel();
-      if (aal.data?.nextLevel === "aal2" && aal.data?.currentLevel !== "aal2") {
-        const factorsRes = await adminClient.auth.mfa.listFactors();
-        const verifiedTotp = factorsRes.data?.totp?.find((f) => f.status === "verified");
-        if (verifiedTotp) {
-          setPassword("");
-          setMfaChallenge({ factorId: verifiedTotp.id });
-          return;
-        }
+      if (outcome.status === "mfa_required") {
+        setPassword("");
+        setMfaChallenge({ factorId: outcome.factorId });
+        return;
       }
 
       setPassword("");
@@ -126,20 +92,10 @@ export function AdminLogin({
     setBusy(true);
     setError("");
     try {
-      const challenge = await adminClient.auth.mfa.challenge({
+      await verifyOrganiserMfaFactor({
         factorId: mfaChallenge.factorId,
+        code: mfaCode,
       });
-      if (challenge.error || !challenge.data) {
-        throw new Error(challenge.error?.message ?? "Could not start 2FA challenge.");
-      }
-      const verifyRes = await adminClient.auth.mfa.verify({
-        factorId: mfaChallenge.factorId,
-        challengeId: challenge.data.id,
-        code: mfaCode.trim(),
-      });
-      if (verifyRes.error) {
-        throw new Error("Invalid 6-digit authenticator code.");
-      }
       setMfaChallenge(null);
       setMfaCode("");
       setFailedAttempts(0);

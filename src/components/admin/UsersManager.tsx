@@ -3,11 +3,12 @@ import { useServerFn } from "@tanstack/react-start";
 import { Ban, Download, Eye, Pencil, Search, ShieldOff, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { adminClient as supabase } from "@/lib/admin-client";
-import type {
-  AdminEventMetaRecord,
-  AdminParticipantRecord,
-  AdminRegistrationRecord,
-  AdminTeamRecord,
+import {
+  extractDistinctColleges,
+  type AdminEventMetaRecord,
+  type AdminParticipantRecord,
+  type AdminRegistrationRecord,
+  type AdminTeamRecord,
 } from "@/lib/admin-analytics";
 import { removeEventRegistrationAdmin } from "@/lib/admin.functions";
 import { setParticipantBlockedAdmin, softDeleteParticipantAdmin } from "@/lib/admin-ops.functions";
@@ -63,6 +64,7 @@ export function UsersManager({
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("all");
   const [eventFilter, setEventFilter] = useState("all");
+  const [collegeFilter, setCollegeFilter] = useState("all");
   const [page, setPage] = useState(0);
   const [selectedUser, setSelectedUser] = useState<AdminParticipantRecord | null>(null);
   const [editingUser, setEditingUser] = useState<AdminParticipantRecord | null>(null);
@@ -75,9 +77,11 @@ export function UsersManager({
   const [moderationReason, setModerationReason] = useState("");
   const [moderationBusy, setModerationBusy] = useState(false);
 
+  const distinctColleges = useMemo(() => extractDistinctColleges(people), [people]);
+
   useEffect(() => {
     setPage(0);
-  }, [q, status, eventFilter]);
+  }, [q, status, eventFilter, collegeFilter]);
 
   const userEventSlugs = useMemo(() => {
     const map = new Map<string, AdminRegistrationRecord[]>();
@@ -91,8 +95,14 @@ export function UsersManager({
 
   const filtered = useMemo(() => {
     const query = q.toLowerCase().trim();
+    const targetCollege = collegeFilter.toLowerCase();
     return people.filter((p) => {
       if (status !== "all" && p.payment_status !== status) return false;
+      if (collegeFilter === "__missing__") {
+        if (p.college.trim().length > 0) return false;
+      } else if (collegeFilter !== "all") {
+        if (p.college.trim().toLowerCase() !== targetCollege) return false;
+      }
       if (eventFilter !== "all") {
         const userRegs = userEventSlugs.get(p.user_id) ?? [];
         if (!userRegs.some((r) => r.event_slug === eventFilter)) return false;
@@ -102,7 +112,24 @@ export function UsersManager({
         v.toLowerCase().includes(query),
       );
     });
-  }, [people, q, status, eventFilter, userEventSlugs]);
+  }, [people, q, status, collegeFilter, eventFilter, userEventSlugs]);
+
+  const filteredStats = useMemo(() => {
+    let paidUsers = 0;
+    let totalPaid = 0;
+    let totalEventEntries = 0;
+    for (const p of filtered) {
+      if (p.payment_status === "paid") {
+        paidUsers += 1;
+        totalPaid += Number.isFinite(p.amount_paid) ? p.amount_paid : 0;
+      }
+      totalEventEntries += (userEventSlugs.get(p.user_id) ?? []).length;
+    }
+    return { paidUsers, totalPaid, totalEventEntries };
+  }, [filtered, userEventSlugs]);
+
+  const hasActiveFilters =
+    Boolean(q.trim()) || status !== "all" || eventFilter !== "all" || collegeFilter !== "all";
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paged = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -177,6 +204,20 @@ export function UsersManager({
             <option value="refunded">Refunded</option>
           </select>
           <select
+            aria-label="Filter by college"
+            value={collegeFilter}
+            onChange={(e) => setCollegeFilter(e.target.value)}
+            className="h-9 max-w-[240px] rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value="all">All colleges ({distinctColleges.length})</option>
+            <option value="__missing__">Missing / No college</option>
+            {distinctColleges.map((col) => (
+              <option key={col} value={col}>
+                {col}
+              </option>
+            ))}
+          </select>
+          <select
             aria-label="Filter by registered event"
             value={eventFilter}
             onChange={(e) => setEventFilter(e.target.value)}
@@ -200,6 +241,48 @@ export function UsersManager({
           </Button>
         </CardContent>
       </Card>
+
+      {/* Filtered Summary Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/35 px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
+          <span>
+            Showing <strong className="text-foreground tabular-nums">{filtered.length}</strong>{" "}
+            student{filtered.length === 1 ? "" : "s"}
+          </span>
+          <span>
+            Paid:{" "}
+            <strong className="text-foreground tabular-nums">{filteredStats.paidUsers}</strong>
+          </span>
+          <span>
+            Collection:{" "}
+            <strong className="text-foreground tabular-nums">
+              ₹{filteredStats.totalPaid.toLocaleString("en-IN")}
+            </strong>
+          </span>
+          <span>
+            Total event entries:{" "}
+            <strong className="text-foreground tabular-nums">
+              {filteredStats.totalEventEntries}
+            </strong>
+          </span>
+        </div>
+        {hasActiveFilters && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setQ("");
+              setStatus("all");
+              setEventFilter("all");
+              setCollegeFilter("all");
+            }}
+            className="h-7 px-2 text-xs text-primary"
+          >
+            Clear filters
+          </Button>
+        )}
+      </div>
 
       {/* Table */}
       <Card className="overflow-hidden border-border/80 bg-card shadow-xs">
@@ -230,16 +313,37 @@ export function UsersManager({
                     </td>
                     <td className="p-3.5 text-xs">
                       <div className="max-w-[220px] truncate font-medium" title={p.college}>
-                        {p.college || "—"}
+                        {p.college.trim() ? (
+                          p.college
+                        ) : (
+                          <span className="text-amber">Missing college</span>
+                        )}
                       </div>
                       <div className="text-muted-foreground">
                         {[p.branch, p.year].filter(Boolean).join(" · ") || "—"}
                       </div>
                     </td>
                     <td className="p-3.5">
-                      <Badge variant="secondary" className="tabular-nums">
-                        {userRegs.length}
-                      </Badge>
+                      <div className="flex max-w-[240px] flex-wrap items-center gap-1">
+                        <Badge variant="secondary" className="tabular-nums">
+                          {userRegs.length}
+                        </Badge>
+                        {userRegs.slice(0, 3).map((reg) => (
+                          <Badge
+                            key={reg.id}
+                            variant="outline"
+                            className="max-w-[140px] truncate text-[10px]"
+                            title={eventTitle(reg.event_slug)}
+                          >
+                            {eventTitle(reg.event_slug)}
+                          </Badge>
+                        ))}
+                        {userRegs.length > 3 && (
+                          <span className="text-[11px] text-muted-foreground">
+                            +{userRegs.length - 3} more
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="p-3.5">
                       <Badge

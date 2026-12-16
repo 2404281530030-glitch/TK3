@@ -9,6 +9,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import {
+  buildCollegeEventBreakdown,
   buildCollegeLeaderboard,
   buildEventPerformanceRows,
   buildPaymentBreakdown,
@@ -37,6 +38,10 @@ export function ReportsManager({
     [eventsMeta, regs, teams, people],
   );
   const collegeRows = useMemo(() => buildCollegeLeaderboard(people, 200), [people]);
+  const collegeEventRows = useMemo(
+    () => buildCollegeEventBreakdown(people, regs, eventsMeta),
+    [people, regs, eventsMeta],
+  );
   const summary = useMemo(() => buildPaymentBreakdown(people), [people]);
   const titleMap = useMemo(() => new Map(eventsMeta.map((e) => [e.slug, e.title])), [eventsMeta]);
   const personMap = useMemo(() => new Map(people.map((p) => [p.user_id, p])), [people]);
@@ -113,6 +118,9 @@ export function ReportsManager({
             Status: row.status,
             Registrations: row.registrations,
             PaidRegistrations: row.paidRegistrations,
+            CollectedRevenueINR: row.collectedRevenue,
+            GrossAttendeePaidINR: row.grossAttendeePaid,
+            DistinctColleges: row.collegesCount,
             TeamsCount: row.teamsCount,
             SeatsTotal: row.seatsTotal ?? "Unlimited",
             SeatFillPercent: row.fillPercent !== null ? `${row.fillPercent}%` : "N/A",
@@ -134,6 +142,28 @@ export function ReportsManager({
             TotalParticipants: row.totalUsers,
             PaidParticipants: row.paidUsers,
             RevenueINR: row.revenue,
+          })),
+        ),
+    },
+    {
+      id: "college-events",
+      title: "College × Event Revenue Matrix",
+      description:
+        "How many students participated and total paid collection per college for each event.",
+      countLabel: `${collegeEventRows.length} pairs`,
+      icon: Building2,
+      disabled: collegeEventRows.length === 0,
+      onDownload: () =>
+        downloadCsv(
+          `techkriti-college-event-revenue-${Date.now()}.csv`,
+          collegeEventRows.map((row) => ({
+            College: row.college,
+            EventSlug: row.eventSlug,
+            EventTitle: row.eventTitle,
+            TotalStudents: row.totalStudents,
+            PaidStudents: row.paidStudents,
+            CollectedRevenueINR: row.totalPaid,
+            GrossPassPaidINR: row.grossPaid,
           })),
         ),
     },

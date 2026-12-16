@@ -108,6 +108,10 @@ export interface EventPerformanceRow {
   teamsCount: number;
   seatsTotal: number | null;
   fillPercent: number | null;
+  directFeeAmount: number;
+  collectedRevenue: number;
+  grossAttendeePaid: number;
+  collegesCount: number;
 }
 
 export interface CollegeSummaryRow {
@@ -115,6 +119,64 @@ export interface CollegeSummaryRow {
   totalUsers: number;
   paidUsers: number;
   revenue: number;
+}
+
+export interface CollegeEventBreakdownRow {
+  college: string;
+  eventSlug: string;
+  eventTitle: string;
+  totalStudents: number;
+  paidStudents: number;
+  totalPaid: number;
+  grossPaid: number;
+}
+
+export function extractDistinctColleges(people: readonly AdminParticipantRecord[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const p of people) {
+    const trimmed = p.college.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!byKey.has(key)) {
+      byKey.set(key, trimmed);
+    }
+  }
+  return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b));
+}
+
+function allocatePaidRegistrationShares(
+  people: readonly AdminParticipantRecord[],
+  regs: readonly AdminRegistrationRecord[],
+): Map<string, number> {
+  const personById = new Map(people.map((p) => [p.user_id, p]));
+  const regsByUser = new Map<string, AdminRegistrationRecord[]>();
+  for (const r of regs) {
+    const list = regsByUser.get(r.user_id);
+    if (list) list.push(r);
+    else regsByUser.set(r.user_id, [r]);
+  }
+
+  const shareByRegId = new Map<string, number>();
+  for (const [userId, userRegs] of regsByUser.entries()) {
+    const person = personById.get(userId);
+    if (!person || person.payment_status !== "paid") continue;
+    const paid = Number.isFinite(person.amount_paid)
+      ? Math.max(0, Math.round(person.amount_paid))
+      : 0;
+    if (paid === 0 || userRegs.length === 0) continue;
+
+    const sorted = [...userRegs].sort(
+      (a, b) => a.event_slug.localeCompare(b.event_slug) || a.id.localeCompare(b.id),
+    );
+    const count = sorted.length;
+    const base = Math.floor(paid / count);
+    const remainder = paid % count;
+    sorted.forEach((reg, idx) => {
+      shareByRegId.set(reg.id, base + (idx < remainder ? 1 : 0));
+    });
+  }
+
+  return shareByRegId;
 }
 
 export function buildPaymentBreakdown(
@@ -213,9 +275,8 @@ export function buildEventPerformanceRows(
   teams: readonly AdminTeamRecord[],
   people: readonly AdminParticipantRecord[],
 ): EventPerformanceRow[] {
-  const paidUserIds = new Set(
-    people.filter((p) => p.payment_status === "paid").map((p) => p.user_id),
-  );
+  const personById = new Map(people.map((p) => [p.user_id, p]));
+  const shareByRegId = allocatePaidRegistrationShares(people, regs);
   const regsBySlug = new Map<string, AdminRegistrationRecord[]>();
   const teamsBySlug = new Map<string, number>();
 
@@ -232,7 +293,23 @@ export function buildEventPerformanceRows(
   return eventsMeta
     .map((ev) => {
       const eventRegs = regsBySlug.get(ev.slug) ?? [];
-      const paidRegs = eventRegs.filter((r) => paidUserIds.has(r.user_id)).length;
+      let paidRegs = 0;
+      let collectedRevenue = 0;
+      let grossAttendeePaid = 0;
+      const colleges = new Set<string>();
+
+      for (const r of eventRegs) {
+        const person = personById.get(r.user_id);
+        if (!person) continue;
+        const collegeName = person.college.trim().toLowerCase();
+        if (collegeName) colleges.add(collegeName);
+        if (person.payment_status === "paid") {
+          paidRegs += 1;
+          collectedRevenue += shareByRegId.get(r.id) ?? 0;
+          grossAttendeePaid += Number.isFinite(person.amount_paid) ? person.amount_paid : 0;
+        }
+      }
+
       const seatsTotal =
         typeof ev.seats_total === "number" && ev.seats_total > 0 ? ev.seats_total : null;
       const fillPercent =
@@ -249,9 +326,62 @@ export function buildEventPerformanceRows(
         teamsCount: teamsBySlug.get(ev.slug) ?? 0,
         seatsTotal,
         fillPercent,
+        directFeeAmount: typeof ev.fee_amount === "number" && ev.fee_amount > 0 ? ev.fee_amount : 0,
+        collectedRevenue,
+        grossAttendeePaid,
+        collegesCount: colleges.size,
       };
     })
-    .sort((a, b) => b.registrations - a.registrations || a.title.localeCompare(b.title));
+    .sort(
+      (a, b) =>
+        b.registrations - a.registrations ||
+        b.collectedRevenue - a.collectedRevenue ||
+        a.title.localeCompare(b.title),
+    );
+}
+
+export function buildCollegeEventBreakdown(
+  people: readonly AdminParticipantRecord[],
+  regs: readonly AdminRegistrationRecord[],
+  eventsMeta: readonly AdminEventMetaRecord[],
+): CollegeEventBreakdownRow[] {
+  const personById = new Map(people.map((p) => [p.user_id, p]));
+  const eventTitleMap = new Map(eventsMeta.map((ev) => [ev.slug, ev.title]));
+  const shareByRegId = allocatePaidRegistrationShares(people, regs);
+  const grouped = new Map<string, CollegeEventBreakdownRow>();
+
+  for (const r of regs) {
+    const person = personById.get(r.user_id);
+    if (!person) continue;
+    const displayCollege = person.college.trim() || "College not entered";
+    const key = `${displayCollege.toLowerCase()}::${r.event_slug}`;
+    const existing = grouped.get(key) ?? {
+      college: displayCollege,
+      eventSlug: r.event_slug,
+      eventTitle: eventTitleMap.get(r.event_slug) ?? r.event_slug,
+      totalStudents: 0,
+      paidStudents: 0,
+      totalPaid: 0,
+      grossPaid: 0,
+    };
+
+    existing.totalStudents += 1;
+    if (person.payment_status === "paid") {
+      existing.paidStudents += 1;
+      existing.totalPaid += shareByRegId.get(r.id) ?? 0;
+      existing.grossPaid += Number.isFinite(person.amount_paid) ? person.amount_paid : 0;
+    }
+    grouped.set(key, existing);
+  }
+
+  return Array.from(grouped.values()).sort(
+    (a, b) =>
+      b.totalPaid - a.totalPaid ||
+      b.paidStudents - a.paidStudents ||
+      b.totalStudents - a.totalStudents ||
+      a.college.localeCompare(b.college) ||
+      a.eventTitle.localeCompare(b.eventTitle),
+  );
 }
 
 export function buildCollegeLeaderboard(

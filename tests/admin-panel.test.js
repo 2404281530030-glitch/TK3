@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  buildCollegeEventBreakdown,
   buildCollegeLeaderboard,
   buildDailyRegistrationSeries,
   buildEventPerformanceRows,
   buildPaymentBreakdown,
+  extractDistinctColleges,
 } from "../src/lib/admin-analytics";
 import {
   ADMIN_THEME_STORAGE_KEY,
@@ -232,8 +234,13 @@ describe("admin analytics aggregations (Asia/Kolkata)", () => {
       teamsCount: 1,
       seatsTotal: 10,
       fillPercent: 20,
+      directFeeAmount: 0,
+      collectedRevenue: 99,
+      grossAttendeePaid: 99,
+      collegesCount: 1,
     });
     expect(eventRows[1]?.fillPercent).toBeNull();
+    expect(eventRows[1]?.collectedRevenue).toBe(199);
 
     const colleges = buildCollegeLeaderboard(people);
     expect(colleges[0]).toEqual({
@@ -248,6 +255,30 @@ describe("admin analytics aggregations (Asia/Kolkata)", () => {
       paidUsers: 1,
       revenue: 199,
     });
+
+    expect(extractDistinctColleges(people)).toEqual(["IIT BHU", "KIT Varanasi"]);
+
+    const collegeEventRows = buildCollegeEventBreakdown(people, regs, eventsMeta);
+    expect(collegeEventRows).toEqual([
+      {
+        college: "IIT BHU",
+        eventSlug: "code-sprint",
+        eventTitle: "Code Sprint",
+        totalStudents: 1,
+        paidStudents: 1,
+        totalPaid: 199,
+        grossPaid: 199,
+      },
+      {
+        college: "KIT Varanasi",
+        eventSlug: "robo-wars",
+        eventTitle: "Robo Wars",
+        totalStudents: 2,
+        paidStudents: 1,
+        totalPaid: 99,
+        grossPaid: 99,
+      },
+    ]);
   });
 });
 
@@ -363,5 +394,19 @@ describe("admin session isolation & static security", () => {
     expect(opsSrc).toContain("assertAdminPermission");
     expect(opsSrc).toContain("requireAdminAuth");
     expect(opsSrc).not.toContain("requireSupabaseAuth");
+  });
+
+  test("coordinator dual login card and helper use isolated adminClient without student client or motion", () => {
+    const helperSrc = fs.readFileSync(path.join(ROOT, "src/lib/admin-auth-client.ts"), "utf8");
+    const cardSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/CoordinatorAuthCard.tsx"),
+      "utf8",
+    );
+
+    expect(helperSrc).toContain("@/lib/admin-client");
+    expect(helperSrc).not.toContain("@/integrations/supabase/client");
+    expect(cardSrc).toContain("signInOrganiserWithPassword");
+    expect(cardSrc).not.toContain("@/integrations/supabase/client");
+    expect(cardSrc).not.toMatch(/lib\/motion|components\/motion|components\/welcome/);
   });
 });

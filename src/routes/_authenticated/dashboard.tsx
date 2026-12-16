@@ -8,6 +8,7 @@ import { performSignOut } from "@/lib/auth-actions";
 import { DEFAULT_SITE_NAME } from "@/lib/date-utils";
 import { getMyProfile } from "@/lib/profile";
 import { formatEditionLabel } from "@/lib/types/events";
+import { isValidCollegeName } from "@/lib/validation/profile";
 import { usePublishedEvents, useSiteSettings } from "@/hooks/usePublicCatalog";
 import { Button } from "@/components/ui/button";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
@@ -296,6 +297,8 @@ function Dashboard() {
   }
 
   const profileDone = Boolean(me.profile_completed);
+  const hasValidCollege = isValidCollegeName(me.college ?? "");
+  const profileUnlocked = profileDone && hasValidCollege;
   const paid = me.payment_status === "paid";
   const completion = computeProfileCompletion(me);
   const hasTeamEventWithoutTeam = regs.some(
@@ -303,6 +306,7 @@ function Dashboard() {
   );
   const nextStep = getDashboardNextStep({
     profileCompleted: profileDone,
+    hasValidCollege,
     paid,
     registrationsOpen,
     feeAmount,
@@ -349,137 +353,176 @@ function Dashboard() {
 
       <NextStepBanner step={nextStep} />
 
-      <QuickStatsGrid
-        profilePercent={completion.percent}
-        paid={paid}
-        amountPaid={me.amount_paid}
-        eventsJoined={regs.length}
-        maxEvents={maxEvents}
-        eventsLoading={devPreview ? false : regsTeamsQuery.isLoading}
-        teamsCount={Object.keys(teams).length}
-        invitesCount={invites.length}
-      />
-
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Main Column */}
-        <div className="min-w-0 space-y-6 lg:col-span-8">
-          <ProfileSummaryCard me={me} compact={profileDone && paid} />
-
-          <PaymentCard
-            me={me}
-            feeAmount={feeAmount}
-            maxEvents={maxEvents}
-            registrationsOpen={registrationsOpen}
-            settingsLoading={devPreview ? false : settingsQuery.isLoading && !settings}
-            settingsError={devPreview ? false : settingsQuery.isError && !settings}
-            festivalTitle={festivalTitle}
-            collegeName={settings?.collegeName}
-            logoUrl={settings?.logoUrl ?? null}
-            isDevPreview={import.meta.env.DEV && devPreview}
-            receiptOpen={receiptOpen}
-            onReceiptOpenChange={setReceiptOpen}
-            onRetrySettings={() => void settingsQuery.refetch()}
-            onPaymentConfirmed={refreshStudentData}
-          />
-
-          <TeamInvitesSection
-            invites={invites}
-            loading={devPreview ? false : invitesQuery.isLoading}
-            error={devPreview ? false : invitesQuery.isError}
-            retrying={devPreview ? false : invitesQuery.isFetching}
-            onRetry={() => void invitesQuery.refetch()}
-            eventMap={eventMap}
-            onChanged={refreshStudentData}
-          />
-
-          {paid && (
-            <section
-              id="my-events"
-              aria-label="My registered events"
-              className="scroll-mt-24 space-y-4"
+      {!devPreview && !profileUnlocked ? (
+        <div
+          role="region"
+          aria-label="Complete participant profile before continuing"
+          className="glass glow-sky rounded-3xl border border-amber/40 p-6 sm:p-8"
+        >
+          <p className="section-eyebrow mb-1 text-[10px] text-amber">Profile Setup Required</p>
+          <h2 className="font-display mb-0 text-xl font-bold text-foreground sm:text-2xl">
+            {hasValidCollege
+              ? "Complete your participant profile to unlock your dashboard"
+              : "Enter your College Name & profile details to continue"}
+          </h2>
+          <p className="mb-0 mt-2 max-w-2xl text-sm text-muted-foreground">
+            {completion.missingFields.length > 0
+              ? `Required before payment or event sign-ups: ${completion.missingFields.join(", ")}.`
+              : "Save your verified college, mobile number, course, and city details before paying the festival pass fee or joining events."}
+          </p>
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <Button asChild variant="hero" size="lg" className="min-h-11 rounded-xl px-6">
+              <Link to="/profile">
+                {hasValidCollege ? "Complete profile now" : "Enter college & profile details"}
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleSignOut("local")}
+              className="min-h-11 rounded-xl"
             >
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <div>
-                  <p className="section-eyebrow mb-1 text-[10px]">Registered Schedule</p>
-                  <h2 className="font-display mb-0 text-xl font-bold text-foreground">My Events</h2>
-                </div>
-                <span className="text-xs font-medium text-muted-foreground sm:text-sm">
-                  {regs.length} / {maxEvents} selected
-                </span>
-              </div>
+              Log out
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <QuickStatsGrid
+            profilePercent={completion.percent}
+            paid={paid}
+            amountPaid={me.amount_paid}
+            eventsJoined={regs.length}
+            maxEvents={maxEvents}
+            eventsLoading={devPreview ? false : regsTeamsQuery.isLoading}
+            teamsCount={Object.keys(teams).length}
+            invitesCount={invites.length}
+          />
 
-              {!devPreview && regsTeamsQuery.isLoading ? (
-                <DashboardCardSkeleton lines={4} />
-              ) : !devPreview && regsTeamsQuery.isError ? (
-                <DashboardCardError
-                  title="Could not load your registered events"
-                  onRetry={() => void regsTeamsQuery.refetch()}
-                  retrying={regsTeamsQuery.isFetching}
-                />
-              ) : regs.length === 0 ? (
-                <DashboardEmptyState
-                  title="No events selected yet"
-                  description="Pick solo competitions or team challenges below to lock in your fest schedule."
-                  action={
-                    <Button asChild variant="outline" size="sm" className="min-h-11 rounded-xl">
-                      <Link to="/events">Explore all events</Link>
-                    </Button>
-                  }
-                />
-              ) : (
-                <div className="grid gap-4 md:grid-cols-2">
-                  {regs.map((r) => (
-                    <MyEvent
-                      key={r.id}
-                      reg={r}
-                      ev={eventMap.get(r.event_slug)}
-                      team={r.team_id ? teams[r.team_id] : undefined}
-                      roster={r.team_id ? (rosters[r.team_id] ?? []) : []}
-                      myId={me.user_id}
+          <div className="grid gap-6 lg:grid-cols-12">
+            {/* Main Column */}
+            <div className="min-w-0 space-y-6 lg:col-span-8">
+              <ProfileSummaryCard me={me} compact={profileUnlocked && paid} />
+
+              <PaymentCard
+                me={me}
+                feeAmount={feeAmount}
+                maxEvents={maxEvents}
+                registrationsOpen={registrationsOpen}
+                settingsLoading={devPreview ? false : settingsQuery.isLoading && !settings}
+                settingsError={devPreview ? false : settingsQuery.isError && !settings}
+                festivalTitle={festivalTitle}
+                collegeName={settings?.collegeName}
+                logoUrl={settings?.logoUrl ?? null}
+                isDevPreview={import.meta.env.DEV && devPreview}
+                receiptOpen={receiptOpen}
+                onReceiptOpenChange={setReceiptOpen}
+                onRetrySettings={() => void settingsQuery.refetch()}
+                onPaymentConfirmed={refreshStudentData}
+              />
+
+              <TeamInvitesSection
+                invites={invites}
+                loading={devPreview ? false : invitesQuery.isLoading}
+                error={devPreview ? false : invitesQuery.isError}
+                retrying={devPreview ? false : invitesQuery.isFetching}
+                onRetry={() => void invitesQuery.refetch()}
+                eventMap={eventMap}
+                onChanged={refreshStudentData}
+              />
+
+              {paid && (
+                <section
+                  id="my-events"
+                  aria-label="My registered events"
+                  className="scroll-mt-24 space-y-4"
+                >
+                  <div className="flex flex-wrap items-end justify-between gap-2">
+                    <div>
+                      <p className="section-eyebrow mb-1 text-[10px]">Registered Schedule</p>
+                      <h2 className="font-display mb-0 text-xl font-bold text-foreground">
+                        My Events
+                      </h2>
+                    </div>
+                    <span className="text-xs font-medium text-muted-foreground sm:text-sm">
+                      {regs.length} / {maxEvents} selected
+                    </span>
+                  </div>
+
+                  {!devPreview && regsTeamsQuery.isLoading ? (
+                    <DashboardCardSkeleton lines={4} />
+                  ) : !devPreview && regsTeamsQuery.isError ? (
+                    <DashboardCardError
+                      title="Could not load your registered events"
+                      onRetry={() => void regsTeamsQuery.refetch()}
+                      retrying={regsTeamsQuery.isFetching}
+                    />
+                  ) : regs.length === 0 ? (
+                    <DashboardEmptyState
+                      title="No events selected yet"
+                      description="Pick solo competitions or team challenges below to lock in your fest schedule."
+                      action={
+                        <Button asChild variant="outline" size="sm" className="min-h-11 rounded-xl">
+                          <Link to="/events">Explore all events</Link>
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <div className="grid gap-4 md:grid-cols-2">
+                      {regs.map((r) => (
+                        <MyEvent
+                          key={r.id}
+                          reg={r}
+                          ev={eventMap.get(r.event_slug)}
+                          team={r.team_id ? teams[r.team_id] : undefined}
+                          roster={r.team_id ? (rosters[r.team_id] ?? []) : []}
+                          myId={me.user_id}
+                          onChange={refreshStudentData}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {regs.length < maxEvents && (
+                    <BrowseEvents
+                      events={events}
+                      loading={devPreview ? false : eventsQuery.isLoading}
+                      error={devPreview ? false : eventsQuery.isError}
+                      onRetry={() => void eventsQuery.refetch()}
+                      taken={regs.map((r) => r.event_slug)}
+                      registrationsOpen={registrationsOpen}
                       onChange={refreshStudentData}
                     />
-                  ))}
-                </div>
+                  )}
+                </section>
               )}
+            </div>
 
-              {regs.length < maxEvents && (
-                <BrowseEvents
-                  events={events}
-                  loading={devPreview ? false : eventsQuery.isLoading}
-                  error={devPreview ? false : eventsQuery.isError}
-                  onRetry={() => void eventsQuery.refetch()}
-                  taken={regs.map((r) => r.event_slug)}
-                  registrationsOpen={registrationsOpen}
-                  onChange={refreshStudentData}
-                />
-              )}
-            </section>
-          )}
-        </div>
+            {/* Side Column */}
+            <aside
+              aria-label="Festival pass and account controls"
+              className="min-w-0 space-y-6 lg:col-span-4"
+            >
+              <FestivalPassCard
+                me={me}
+                paid={paid}
+                festivalTitle={festivalTitle}
+                logoUrl={settings?.logoUrl ?? null}
+                isDevPreview={import.meta.env.DEV && devPreview}
+                demoPassToken={import.meta.env.DEV && devData ? devData.demoPassToken : null}
+              />
 
-        {/* Side Column */}
-        <aside
-          aria-label="Festival pass and account controls"
-          className="min-w-0 space-y-6 lg:col-span-4"
-        >
-          <FestivalPassCard
-            me={me}
-            paid={paid}
-            festivalTitle={festivalTitle}
-            logoUrl={settings?.logoUrl ?? null}
-            isDevPreview={import.meta.env.DEV && devPreview}
-            demoPassToken={import.meta.env.DEV && devData ? devData.demoPassToken : null}
-          />
-
-          <AccountCard
-            email={user.email ?? me.email}
-            paid={paid}
-            onOpenReceipt={() => setReceiptOpen(true)}
-            onSignOutLocal={() => handleSignOut("local")}
-            onSignOutGlobal={() => handleSignOut("global")}
-          />
-        </aside>
-      </div>
+              <AccountCard
+                email={user.email ?? me.email}
+                paid={paid}
+                onOpenReceipt={() => setReceiptOpen(true)}
+                onSignOutLocal={() => handleSignOut("local")}
+                onSignOutGlobal={() => handleSignOut("global")}
+              />
+            </aside>
+          </div>
+        </>
+      )}
     </div>
   );
 }

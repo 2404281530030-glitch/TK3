@@ -15,6 +15,7 @@ import { createFeeOrder, syncFeePayment, verifyFeePayment } from "@/lib/payments
 import { loadRazorpay } from "@/lib/csv";
 import { DEFAULT_LOGO_PATH, DEFAULT_SITE_NAME, formatKolkataDateTime } from "@/lib/date-utils";
 import { buildFeeReceiptData, downloadFeeReceiptPng } from "@/lib/receipt";
+import { isValidCollegeName } from "@/lib/validation/profile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -70,7 +71,7 @@ export function PaymentCard({
   const setReceiptOpen = onReceiptOpenChange ?? setInternalReceiptOpen;
 
   const paid = me.payment_status === "paid";
-  const profileDone = Boolean(me.profile_completed);
+  const profileDone = Boolean(me.profile_completed) && isValidCollegeName(me.college ?? "");
   const previewMode = Boolean(import.meta.env.DEV && isDevPreview);
 
   const receipt = useMemo(
