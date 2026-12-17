@@ -9,55 +9,20 @@ import type { Database } from "@/integrations/supabase/types";
 
 export const ADMIN_AUTH_HEADER = "X-Admin-Authorization";
 export const STAFF_AUTH_CACHE_TTL_MS = 30_000;
-const MAX_STAFF_CACHE_ENTRIES = 500;
 
-interface CachedStaffContext {
+interface StaffAuthContextPayload {
   roles: string[];
   permissions: string[];
-  expiresAt: number;
 }
-
-const staffAuthCache = new Map<string, CachedStaffContext>();
 
 /** Invalidates short-lived per-user isolate staff auth cache (never cached across users). */
-export function invalidateStaffAuthCache(userId?: string): void {
+export async function invalidateStaffAuthCache(userId?: string): Promise<void> {
+  const { buildCacheKey, invalidate } = await import("@/lib/cache.server");
   if (userId) {
-    staffAuthCache.delete(userId);
+    await invalidate(buildCacheKey("staff_auth", "ctx", userId));
     return;
   }
-  staffAuthCache.clear();
-}
-
-function readStaffAuthCache(userId: string, now = Date.now()): CachedStaffContext | null {
-  const entry = staffAuthCache.get(userId);
-  if (!entry) return null;
-  if (entry.expiresAt <= now) {
-    staffAuthCache.delete(userId);
-    return null;
-  }
-  return entry;
-}
-
-function writeStaffAuthCache(
-  userId: string,
-  roles: string[],
-  permissions: string[],
-  now = Date.now(),
-): void {
-  if (staffAuthCache.size >= MAX_STAFF_CACHE_ENTRIES) {
-    for (const [key, val] of staffAuthCache) {
-      if (val.expiresAt <= now) staffAuthCache.delete(key);
-    }
-    if (staffAuthCache.size >= MAX_STAFF_CACHE_ENTRIES) {
-      const oldestKey = staffAuthCache.keys().next().value;
-      if (oldestKey) staffAuthCache.delete(oldestKey);
-    }
-  }
-  staffAuthCache.set(userId, {
-    roles: [...roles],
-    permissions: [...permissions],
-    expiresAt: now + STAFF_AUTH_CACHE_TTL_MS,
-  });
+  await invalidate("tk:v1:staff_auth:*");
 }
 
 const LEGACY_ADMIN_FALLBACK_PERMS = [
@@ -182,153 +147,147 @@ export const requireAdminAuth = createMiddleware({ type: "function" }).server(as
   }
 
   const supabaseAdmin = await getSupabaseAdminSafe();
+  const { buildCacheKey, cached } = await import("@/lib/cache.server");
+  const cacheKey = buildCacheKey("staff_auth", "ctx", adminUserId);
+  const ttlSeconds = Math.floor(STAFF_AUTH_CACHE_TTL_MS / 1000);
 
-  const cached = readStaffAuthCache(adminUserId);
-  if (cached) {
-    return next({
-      context: {
-        adminUserId,
-        roles: cached.roles,
-        permissions: cached.permissions,
-        supabaseAdmin,
-      },
-    });
-  }
-
-  // Fast single-hop staff auth lookup via 0026_gate_scan_perf.sql
-  const ctxRpc = await (
-    supabaseAdmin as unknown as {
-      rpc: (
-        fn: string,
-        args: Record<string, unknown>,
-      ) => Promise<{
-        data: {
-          roles?: unknown;
-          coordinatorStatus?: unknown;
-          permissions?: unknown;
-        } | null;
-        error: { message: string } | null;
-      }>;
-    }
-  ).rpc("get_staff_auth_context", { _user_id: adminUserId });
-
-  if (!ctxRpc.error && ctxRpc.data && Array.isArray(ctxRpc.data.roles)) {
-    const staffRoles = ctxRpc.data.roles.map((r) => String(r)).filter((role) => role !== "user");
-    if (staffRoles.length === 0) {
-      throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
-    }
-    if (
-      staffRoles.length === 1 &&
-      staffRoles[0] === "coordinator" &&
-      ctxRpc.data.coordinatorStatus !== "active"
-    ) {
-      throw new AppError(
-        "UNAUTHENTICATED",
-        "Your coordinator account is disabled or not yet active.",
-        403,
-      );
-    }
-    const rawPerms = Array.isArray(ctxRpc.data.permissions)
-      ? ctxRpc.data.permissions.map((p) => String(p))
-      : [];
-    const permissions =
-      rawPerms.length > 0
-        ? rawPerms
-        : staffRoles.includes("admin") || staffRoles.includes("super_admin")
-          ? [...LEGACY_ADMIN_FALLBACK_PERMS]
-          : [];
-    if (permissions.length === 0) {
-      throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
-    }
-    writeStaffAuthCache(adminUserId, staffRoles, permissions);
-    return next({
-      context: {
-        adminUserId,
-        roles: staffRoles,
-        permissions,
-        supabaseAdmin,
-      },
-    });
-  }
-
-  const { data: roleRows, error: rolesErr } = await supabaseAdmin
-    .from("user_roles")
-    .select("role")
-    .eq("user_id", adminUserId);
-
-  const staffRoles = (roleRows ?? []).map((r) => String(r.role)).filter((role) => role !== "user");
-
-  if (rolesErr || staffRoles.length === 0) {
-    throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
-  }
-
-  // If the account only has `coordinator`, verify it is still marked `active` in public.coordinators.
-  if (staffRoles.length === 1 && staffRoles[0] === "coordinator") {
-    const { data: coordRow } = await (
-      supabaseAdmin as unknown as {
-        from: (t: string) => {
-          select: (cols: string) => {
-            eq: (
-              col: string,
-              val: string,
-            ) => {
-              maybeSingle: () => Promise<{ data: { status: string } | null }>;
-            };
-          };
-        };
-      }
-    )
-      .from("coordinators")
-      .select("status")
-      .eq("user_id", adminUserId)
-      .maybeSingle();
-
-    if (!coordRow || coordRow.status !== "active") {
-      throw new AppError(
-        "UNAUTHENTICATED",
-        "Your coordinator account is disabled or not yet active.",
-        403,
-      );
-    }
-  }
-
-  let permissions: string[] = [];
-  const lookupRoles = expandRolesForPermissionLookup(staffRoles);
-  const { data: permRows, error: permErr } = await (
-    supabaseAdmin as unknown as {
-      from: (t: string) => {
-        select: (cols: string) => {
-          in: (
-            col: string,
-            vals: string[],
+  const authCtx = await cached<StaffAuthContextPayload>(
+    cacheKey,
+    ttlSeconds,
+    async () => {
+      // Fast single-hop staff auth lookup via 0026_gate_scan_perf.sql
+      const ctxRpc = await (
+        supabaseAdmin as unknown as {
+          rpc: (
+            fn: string,
+            args: Record<string, unknown>,
           ) => Promise<{
-            data: Array<{ permission: string }> | null;
+            data: {
+              roles?: unknown;
+              coordinatorStatus?: unknown;
+              permissions?: unknown;
+            } | null;
             error: { message: string } | null;
           }>;
-        };
-      };
-    }
-  )
-    .from("role_permissions")
-    .select("permission")
-    .in("role", lookupRoles);
+        }
+      ).rpc("get_staff_auth_context", { _user_id: adminUserId });
 
-  if (!permErr && permRows) {
-    permissions = [...new Set(permRows.map((row) => row.permission))];
-  } else if (staffRoles.includes("admin") || staffRoles.includes("super_admin")) {
-    // Graceful compatibility before 0012_roles_helpers_and_permissions.sql is applied on staging.
-    permissions = [...LEGACY_ADMIN_FALLBACK_PERMS];
-  } else {
-    throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
-  }
+      if (!ctxRpc.error && ctxRpc.data && Array.isArray(ctxRpc.data.roles)) {
+        const staffRoles = ctxRpc.data.roles
+          .map((r) => String(r))
+          .filter((role) => role !== "user");
+        if (staffRoles.length === 0) {
+          throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
+        }
+        if (
+          staffRoles.length === 1 &&
+          staffRoles[0] === "coordinator" &&
+          ctxRpc.data.coordinatorStatus !== "active"
+        ) {
+          throw new AppError(
+            "UNAUTHENTICATED",
+            "Your coordinator account is disabled or not yet active.",
+            403,
+          );
+        }
+        const rawPerms = Array.isArray(ctxRpc.data.permissions)
+          ? ctxRpc.data.permissions.map((p) => String(p))
+          : [];
+        const permissions =
+          rawPerms.length > 0
+            ? rawPerms
+            : staffRoles.includes("admin") || staffRoles.includes("super_admin")
+              ? [...LEGACY_ADMIN_FALLBACK_PERMS]
+              : [];
+        if (permissions.length === 0) {
+          throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
+        }
+        return { roles: staffRoles, permissions };
+      }
 
-  writeStaffAuthCache(adminUserId, staffRoles, permissions);
+      const { data: roleRows, error: rolesErr } = await supabaseAdmin
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", adminUserId);
+
+      const staffRoles = (roleRows ?? [])
+        .map((r) => String(r.role))
+        .filter((role) => role !== "user");
+
+      if (rolesErr || staffRoles.length === 0) {
+        throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
+      }
+
+      // If the account only has `coordinator`, verify it is still marked `active` in public.coordinators.
+      if (staffRoles.length === 1 && staffRoles[0] === "coordinator") {
+        const { data: coordRow } = await (
+          supabaseAdmin as unknown as {
+            from: (t: string) => {
+              select: (cols: string) => {
+                eq: (
+                  col: string,
+                  val: string,
+                ) => {
+                  maybeSingle: () => Promise<{ data: { status: string } | null }>;
+                };
+              };
+            };
+          }
+        )
+          .from("coordinators")
+          .select("status")
+          .eq("user_id", adminUserId)
+          .maybeSingle();
+
+        if (!coordRow || coordRow.status !== "active") {
+          throw new AppError(
+            "UNAUTHENTICATED",
+            "Your coordinator account is disabled or not yet active.",
+            403,
+          );
+        }
+      }
+
+      let permissions: string[] = [];
+      const lookupRoles = expandRolesForPermissionLookup(staffRoles);
+      const { data: permRows, error: permErr } = await (
+        supabaseAdmin as unknown as {
+          from: (t: string) => {
+            select: (cols: string) => {
+              in: (
+                col: string,
+                vals: string[],
+              ) => Promise<{
+                data: Array<{ permission: string }> | null;
+                error: { message: string } | null;
+              }>;
+            };
+          };
+        }
+      )
+        .from("role_permissions")
+        .select("permission")
+        .in("role", lookupRoles);
+
+      if (!permErr && permRows) {
+        permissions = [...new Set(permRows.map((row) => row.permission))];
+      } else if (staffRoles.includes("admin") || staffRoles.includes("super_admin")) {
+        // Graceful compatibility before 0012_roles_helpers_and_permissions.sql is applied on staging.
+        permissions = [...LEGACY_ADMIN_FALLBACK_PERMS];
+      } else {
+        throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
+      }
+
+      return { roles: staffRoles, permissions };
+    },
+    { requireUserScope: true, scopeUserId: adminUserId, useEdgeCacheApi: false },
+  );
 
   return next({
     context: {
       adminUserId,
-      roles: staffRoles,
-      permissions,
+      roles: authCtx.roles,
+      permissions: authCtx.permissions,
       supabaseAdmin,
     },
   });

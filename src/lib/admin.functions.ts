@@ -164,6 +164,8 @@ export const reconcileParticipantOrder = createServerFn({ method: "POST" })
         };
       }
 
+      const { invalidate } = await import("@/lib/cache.server");
+      await invalidate("tk:v1:admin:*");
       return {
         ok: true,
         status: "confirmed_paid",
@@ -209,12 +211,12 @@ export const removeEventRegistrationAdmin = createServerFn({ method: "POST" })
         message: "Could not remove registration right now.",
       };
     }
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:*");
     return { ok: true, message: "Registration removed." };
   });
 
-const ANALYTICS_CACHE_TTL_MS = 30_000;
-let cachedAnalyticsSnapshot: { value: AdminAnalyticsSnapshot; expiresAt: number } | null = null;
-let inflightAnalyticsSnapshot: Promise<AdminAnalyticsSnapshot | null> | null = null;
+export const ANALYTICS_CACHE_TTL_SECONDS = 120;
 
 export const getAdminOverviewAnalytics = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
@@ -229,14 +231,12 @@ export const getAdminOverviewAnalytics = createServerFn({ method: "POST" })
       return { ok: false as const, message: "Insufficient permissions for global analytics." };
     }
 
-    const now = Date.now();
-    if (!data.forceRefresh && cachedAnalyticsSnapshot && cachedAnalyticsSnapshot.expiresAt > now) {
-      return { ok: true as const, cached: true, snapshot: cachedAnalyticsSnapshot.value };
-    }
-
     try {
-      if (!inflightAnalyticsSnapshot || data.forceRefresh) {
-        inflightAnalyticsSnapshot = (async () => {
+      const { buildCacheKey, cached } = await import("@/lib/cache.server");
+      const result = await cached<{ snapshot: AdminAnalyticsSnapshot; cachedAt: string } | null>(
+        buildCacheKey("admin", "analytics_14d"),
+        ANALYTICS_CACHE_TTL_SECONDS,
+        async () => {
           const res = await (
             context.supabaseAdmin as unknown as {
               rpc: (
@@ -247,20 +247,73 @@ export const getAdminOverviewAnalytics = createServerFn({ method: "POST" })
           ).rpc("admin_full_analytics_snapshot", { _days: 14 });
 
           if (res.error || !res.data) return null;
-          return res.data as AdminAnalyticsSnapshot;
-        })();
-      }
+          return {
+            snapshot: res.data as AdminAnalyticsSnapshot,
+            cachedAt: new Date().toISOString(),
+          };
+        },
+        {
+          bypass: Boolean(data.forceRefresh),
+          staleWhileRevalidateSeconds: 60,
+          useEdgeCacheApi: false,
+        },
+      );
 
-      const snapshot = await inflightAnalyticsSnapshot;
-      if (!snapshot) {
+      if (!result) {
         return { ok: false as const, message: "Analytics snapshot unavailable." };
       }
-      cachedAnalyticsSnapshot = { value: snapshot, expiresAt: Date.now() + ANALYTICS_CACHE_TTL_MS };
-      return { ok: true as const, cached: false, snapshot };
+      return {
+        ok: true as const,
+        cached: !data.forceRefresh,
+        snapshot: result.snapshot,
+        cachedAt: result.cachedAt,
+      };
     } catch (err) {
       const serialized = serializeServerError(err, "Could not load analytics.");
       return { ok: false as const, message: serialized.message };
-    } finally {
-      inflightAnalyticsSnapshot = null;
     }
+  });
+
+const invalidateScopeSchema = z.object({
+  scope: z.enum(["events", "settings", "faqs", "team_sponsors", "analytics", "all"]),
+  slug: z.string().max(120).optional(),
+});
+
+export const invalidatePublicCatalogAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => invalidateScopeSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    if (!data.success) {
+      return { ok: false as const, message: "Invalid cache invalidation scope." };
+    }
+    const allowed =
+      isAdminOrSuperAdminRole(context.roles) ||
+      context.permissions.some((p) =>
+        ["events.manage", "settings.manage", "team.manage", "dashboard.view"].includes(p),
+      );
+    if (!allowed) {
+      return { ok: false as const, message: "Insufficient permissions." };
+    }
+    const { invalidate } = await import("@/lib/cache.server");
+    const { invalidatePublicCatalogCache } = await import("@/lib/supabase-public.server");
+    if (data.data.scope === "analytics") {
+      await invalidate("tk:v1:admin:*");
+    } else if (data.data.scope === "all") {
+      await Promise.all([invalidatePublicCatalogCache("all"), invalidate("tk:v1:admin:*")]);
+    } else {
+      await invalidatePublicCatalogCache(data.data.scope, data.data.slug);
+    }
+    return { ok: true as const };
+  });
+
+export const getCacheStatsAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    const canView =
+      isAdminOrSuperAdminRole(context.roles) || context.permissions.includes("dashboard.view");
+    if (!canView) {
+      return { ok: false as const, message: "Insufficient permissions." };
+    }
+    const { getCacheMetrics } = await import("@/lib/cache.server");
+    return { ok: true as const, metrics: getCacheMetrics() };
   });

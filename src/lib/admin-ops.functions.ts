@@ -142,6 +142,8 @@ export const setParticipantBlockedAdmin = createServerFn({ method: "POST" })
     if (error) {
       return { ok: false as const, message: error.message || "Could not update block status." };
     }
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:*");
     return {
       ok: true as const,
       message: blocked ? "Participant blocked." : "Participant unblocked.",
@@ -164,6 +166,8 @@ export const softDeleteParticipantAdmin = createServerFn({ method: "POST" })
     if (error) {
       return { ok: false as const, message: error.message || "Could not deactivate account." };
     }
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:*");
     return { ok: true as const, message: "Participant account deactivated and anonymized." };
   });
 
@@ -235,6 +239,8 @@ export const upsertTeamMemberAdmin = createServerFn({ method: "POST" })
     if (res.error) {
       return { ok: false as const, message: res.error.message };
     }
+    const { invalidatePublicCatalogCache } = await import("@/lib/supabase-public.server");
+    await invalidatePublicCatalogCache("team_sponsors");
     return { ok: true as const, message: v.id ? "Team member updated." : "Team member added." };
   });
 
@@ -254,6 +260,8 @@ export const deleteTeamMemberAdmin = createServerFn({ method: "POST" })
       .delete()
       .eq("id", data.data.id);
     if (error) return { ok: false as const, message: error.message };
+    const { invalidatePublicCatalogCache } = await import("@/lib/supabase-public.server");
+    await invalidatePublicCatalogCache("team_sponsors");
     return { ok: true as const, message: "Team member removed." };
   });
 
@@ -280,6 +288,8 @@ export const upsertSponsorAdmin = createServerFn({ method: "POST" })
       : await db.insert(payload).select("id").single();
 
     if (res.error) return { ok: false as const, message: res.error.message };
+    const { invalidatePublicCatalogCache } = await import("@/lib/supabase-public.server");
+    await invalidatePublicCatalogCache("team_sponsors");
     return { ok: true as const, message: v.id ? "Sponsor updated." : "Sponsor added." };
   });
 
@@ -294,6 +304,8 @@ export const deleteSponsorAdmin = createServerFn({ method: "POST" })
       .delete()
       .eq("id", data.data.id);
     if (error) return { ok: false as const, message: error.message };
+    const { invalidatePublicCatalogCache } = await import("@/lib/supabase-public.server");
+    await invalidatePublicCatalogCache("team_sponsors");
     return { ok: true as const, message: "Sponsor deleted." };
   });
 
@@ -526,6 +538,8 @@ export const issueCertificatesAdmin = createServerFn({ method: "POST" })
       _kind: data.data.kind,
     });
     if (res.error) return { ok: false as const, message: res.error.message };
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:cert:*");
     return { ok: true as const, message: "Certificates issued cleanly." };
   });
 
@@ -543,6 +557,8 @@ export const revokeCertificateAdmin = createServerFn({ method: "POST" })
       _reason: data.data.reason,
     });
     if (res.error) return { ok: false as const, message: res.error.message };
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:cert:*");
     return { ok: true as const, message: "Certificate revoked." };
   });
 
@@ -1180,6 +1196,9 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
       }
     }
 
+    await invalidateStaffAuthCache(targetUserId);
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:entry_overview:*");
     return {
       ok: true as const,
       created: createdNewUser,
@@ -1295,8 +1314,10 @@ export const toggleCoordinatorStatusAdmin = createServerFn({ method: "POST" })
 
     if (error) return { ok: false as const, message: error.message };
     if (updatedCoord?.["user_id"]) {
-      invalidateStaffAuthCache(String(updatedCoord["user_id"]));
+      await invalidateStaffAuthCache(String(updatedCoord["user_id"]));
     }
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:entry_overview:*");
     return {
       ok: true as const,
       message:
@@ -1383,7 +1404,9 @@ export const revokeStaffRoleAdmin = createServerFn({ method: "POST" })
       _target: data.data.userId,
     });
     if (error) return { ok: false as const, message: error.message };
-    invalidateStaffAuthCache(data.data.userId);
+    await invalidateStaffAuthCache(data.data.userId);
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:entry_overview:*");
     return { ok: true as const, message: "Staff access deactivated." };
   });
 

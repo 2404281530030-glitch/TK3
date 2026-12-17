@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import {
   Archive,
   ArrowDown,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { adminClient } from "@/lib/admin-client";
+import { invalidatePublicCatalogAdmin } from "@/lib/admin.functions";
 import {
   ADMIN_EVENT_COLUMNS,
   fromExtendedTable,
@@ -159,6 +161,7 @@ export interface EventsManagerProps {
 }
 
 export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerProps) {
+  const invalidateCacheFn = useServerFn(invalidatePublicCatalogAdmin);
   const [departments, setDepartments] = useState<AdminDepartmentRow[]>([]);
   const [rows, setRows] = useState<AdminEventRow[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -416,6 +419,9 @@ export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerPro
 
       setConflictLatest(null);
       setDialogOpen(false);
+      void invalidateCacheFn({
+        data: { scope: "events", slug: String(dbRow["slug"] ?? editingRow?.slug ?? "") },
+      }).catch(() => {});
       await loadEvents();
       onCatalogChange?.();
     } finally {
@@ -460,6 +466,7 @@ export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerPro
     } else {
       toast.success(`Event status set to ${nextStatus}.`);
     }
+    void invalidateCacheFn({ data: { scope: "events", slug: row.slug } }).catch(() => {});
     await loadEvents();
     onCatalogChange?.();
   };
@@ -487,6 +494,7 @@ export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerPro
     if (a.error || b.error) {
       toast.error("Could not reorder events cleanly. Refreshing.");
     }
+    void invalidateCacheFn({ data: { scope: "events" } }).catch(() => {});
     await loadEvents();
     onCatalogChange?.();
   };
@@ -503,6 +511,7 @@ export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerPro
       return;
     }
     toast.success("Event deleted.");
+    void invalidateCacheFn({ data: { scope: "events", slug: deleteTarget.slug } }).catch(() => {});
     await loadEvents();
     onCatalogChange?.();
   };

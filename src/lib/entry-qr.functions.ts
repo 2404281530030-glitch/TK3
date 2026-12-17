@@ -566,6 +566,8 @@ export const confirmEntry = createServerFn({ method: "POST" })
         }>;
       };
 
+      const { invalidate } = await import("@/lib/cache.server");
+      await invalidate("tk:v1:admin:entry_overview:*");
       return { ok: true as const, results: payload.results ?? [] };
     } catch (err) {
       return { ok: false as const, message: safeErr(err, "Could not confirm entry.") };
@@ -617,6 +619,8 @@ export const manualOverrideEntry = createServerFn({ method: "POST" })
     if (rpcRes.error) {
       return { ok: false as const, message: rpcRes.error.message };
     }
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:entry_overview:*");
     return {
       ok: true as const,
       results: ((rpcRes.data as { results?: unknown[] } | null)?.results ?? []) as Array<{
@@ -929,7 +933,7 @@ export const updateCoordinatorAssignmentAdmin = createServerFn({ method: "POST" 
 
     if (coordErr) return { ok: false as const, message: coordErr.message };
     if (coordUpdated?.["user_id"]) {
-      invalidateStaffAuthCache(String(coordUpdated["user_id"]));
+      await invalidateStaffAuthCache(String(coordUpdated["user_id"]));
     }
 
     await db.from("coordinator_events").delete().eq("coordinator_id", v.coordinatorId);
@@ -952,6 +956,8 @@ export const updateCoordinatorAssignmentAdmin = createServerFn({ method: "POST" 
     );
 
     if (assignErr.error) return { ok: false as const, message: assignErr.error.message };
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:entry_overview:*");
     return { ok: true as const, message: "Coordinator assignments updated." };
   });
 
@@ -961,39 +967,53 @@ export const getAdminEntryOverview = createServerFn({ method: "POST" })
     if (!isAdminOrSuperAdminRole(context.roles) && !context.permissions.includes("events.view")) {
       throw new AppError("UNAUTHENTICATED", "Insufficient permissions.", 403);
     }
-    const db = asDyn(context.supabaseAdmin);
-    const { data: evRows, error: evErr } = await db
-      .from("events")
-      .select("id, slug, title, status")
-      .order("sort_order", { ascending: true })
-      .limit(100);
-    if (evErr || !evRows) return { ok: false as const, message: "Could not load events." };
+    const { buildCacheKey, cached } = await import("@/lib/cache.server");
+    return await cached(
+      buildCacheKey("admin", "entry_overview", context.adminUserId),
+      60,
+      async () => {
+        const db = asDyn(context.supabaseAdmin);
+        const { data: evRows, error: evErr } = await db
+          .from("events")
+          .select("id, slug, title, status")
+          .order("sort_order", { ascending: true })
+          .limit(100);
+        if (evErr || !evRows) return { ok: false as const, message: "Could not load events." };
 
-    const stats = await Promise.all(
-      evRows.map(async (ev) => {
-        const eventId = String(ev["id"]);
-        const res = await db.rpc("event_portal_stats", {
-          _staff: context.adminUserId,
-          _event: eventId,
-        });
-        const s = (res.data ?? { registered: 0, entered: 0, notEntered: 0 }) as {
-          registered: number;
-          entered: number;
-          notEntered: number;
-        };
-        return {
-          eventId,
-          slug: String(ev["slug"]),
-          title: String(ev["title"]),
-          status: String(ev["status"]),
-          registered: s.registered ?? 0,
-          entered: s.entered ?? 0,
-          notEntered: s.notEntered ?? 0,
-        };
-      }),
+        const stats = await Promise.all(
+          evRows.map(async (ev) => {
+            const eventId = String(ev["id"]);
+            const res = await db.rpc("event_portal_stats", {
+              _staff: context.adminUserId,
+              _event: eventId,
+            });
+            const s = (res.data ?? { registered: 0, entered: 0, notEntered: 0 }) as {
+              registered: number;
+              entered: number;
+              notEntered: number;
+            };
+            return {
+              eventId,
+              slug: String(ev["slug"]),
+              title: String(ev["title"]),
+              status: String(ev["status"]),
+              registered: s.registered ?? 0,
+              entered: s.entered ?? 0,
+              notEntered: s.notEntered ?? 0,
+            };
+          }),
+        );
+
+        return { ok: true as const, rows: stats };
+      },
+      {
+        requireUserScope: true,
+        scopeUserId: context.adminUserId,
+        useEdgeCacheApi: false,
+        isNegative: (res) => !res.ok,
+        negativeTtlSeconds: 0,
+      },
     );
-
-    return { ok: true as const, rows: stats };
   });
 
 export const downloadOfflineRoster = createServerFn({ method: "POST" })
@@ -1137,6 +1157,8 @@ export const syncOfflineEntries = createServerFn({ method: "POST" })
         }>;
       };
 
+      const { invalidate } = await import("@/lib/cache.server");
+      await invalidate("tk:v1:admin:entry_overview:*");
       return {
         ok: true as const,
         results: payload.results ?? [],

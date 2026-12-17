@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { adminClient } from "@/lib/admin-client";
+import { invalidatePublicCatalogAdmin } from "@/lib/admin.functions";
 import {
   ADMIN_SETTINGS_COLUMNS,
   fromExtendedTable,
@@ -103,6 +105,7 @@ function rowToDraft(row: AdminSettingsRow): SettingsDraft {
 }
 
 export function SiteSettingsManager({ onChanged }: { onChanged?: () => void }) {
+  const invalidateCacheFn = useServerFn(invalidatePublicCatalogAdmin);
   const [loadedRow, setLoadedRow] = useState<AdminSettingsRow | null>(null);
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [loading, setLoading] = useState(true);
@@ -240,7 +243,8 @@ export function SiteSettingsManager({ onChanged }: { onChanged?: () => void }) {
     setDraft(rowToDraft(updated));
     setConflictRow(null);
     setAuditRefresh((n) => n + 1);
-    toast.success("Site settings saved (public cache refreshes within ~45–60s).");
+    void invalidateCacheFn({ data: { scope: "settings" } }).catch(() => {});
+    toast.success("Site settings saved.");
     onChanged?.();
   };
 

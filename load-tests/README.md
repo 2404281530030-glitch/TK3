@@ -11,6 +11,7 @@
 | `scan-confirm.js` | Up to **500 concurrent VUs** scanning & confirming gate entries | `p(95) < 300 ms`, `<1%` HTTP error rate, **0 duplicate entries** |
 | `registration-burst.js` | **2,000 registration joins** burst at 200 VUs concurrency against a capped event | `0%` HTTP 5xx, `p(95) < 500 ms`, **0 overbooked seats** (`confirmed <= seats_total`) |
 | `webhook-burst.js` | **500 signed webhooks / minute** (`constant-arrival-rate`) with duplicate replays | `0%` failure rate, **0 lost confirmations**, `p(95) < 300 ms` |
+| `public-catalog-cache.js` | **1,000 public catalog & sitemap requests** (50 VUs) | `<1%` errors, `p(95) < 250 ms`, edge `s-maxage` on `/sitemap.xml` & nonce HTML `no-store` |
 
 ## Prerequisites
 

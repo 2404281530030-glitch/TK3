@@ -45,7 +45,7 @@ export const getRouter = () => {
     },
     ...(cspNonce ? { ssr: { nonce: cspNonce } } : {}),
     scrollRestoration: true,
-    defaultPreloadStaleTime: 0,
+    defaultPreloadStaleTime: 30_000,
   });
 
   return router;

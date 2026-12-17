@@ -1,7 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { publicHtmlHeaders } from "@/lib/cache-headers";
+import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Award, CheckCircle2, Search, ShieldX } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { verifyCertificatePublic } from "@/lib/certificates.functions";
 import { buildSeoHead } from "@/lib/seo";
 import { formatKolkataDateTime } from "@/lib/date-utils";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +23,7 @@ interface CertificateVerifyRow {
 }
 
 export const Route = createFileRoute("/verify-certificate")({
+  headers: publicHtmlHeaders,
   head: () =>
     buildSeoHead({
       title: "Verify Certificate | Techकृति 3.0",
@@ -32,38 +35,30 @@ export const Route = createFileRoute("/verify-certificate")({
 });
 
 function VerifyCertificatePage() {
+  const verifyFn = useServerFn(verifyCertificatePublic);
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<CertificateVerifyRow | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const runVerify = async (rawCode: string) => {
-    const cleaned = rawCode.trim();
-    if (!cleaned) return;
-    setLoading(true);
-    setErrorMsg(null);
-    setResult(null);
-    try {
-      const { data, error } = await (
-        supabase as unknown as {
-          rpc: (
-            fn: string,
-            args: Record<string, unknown>,
-          ) => Promise<{ data: CertificateVerifyRow | null; error: { message: string } | null }>;
-        }
-      ).rpc("verify_certificate", { _verify_code: cleaned });
-
-      if (error || !data) {
-        setErrorMsg("Verification service is unavailable or the certificate code was not found.");
-      } else {
+  const runVerify = useCallback(
+    async (rawCode: string) => {
+      const cleaned = rawCode.trim();
+      if (!cleaned) return;
+      setLoading(true);
+      setErrorMsg(null);
+      setResult(null);
+      try {
+        const data = await verifyFn({ data: cleaned });
         setResult(data);
+      } catch {
+        setErrorMsg("Could not verify certificate right now. Please try again.");
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      setErrorMsg("Could not verify certificate right now. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [verifyFn],
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -73,7 +68,7 @@ function VerifyCertificatePage() {
       setCode(q);
       void runVerify(q);
     }
-  }, []);
+  }, [runVerify]);
 
   return (
     <main className="mx-auto max-w-2xl px-5 pb-20 pt-28">

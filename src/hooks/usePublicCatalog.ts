@@ -7,7 +7,8 @@ import {
   getSiteSettings,
 } from "@/lib/events.functions";
 
-const CLIENT_STALE_MS = 45_000;
+const CLIENT_STALE_MS = 120_000;
+const CLIENT_GC_MS = 600_000;
 const defaultCatalogRetry = typeof window === "undefined" ? false : 1;
 const defaultRetryDelay = () => 250;
 
@@ -16,6 +17,8 @@ export const siteSettingsQueryOptions = () =>
     queryKey: ["public", "site-settings"],
     queryFn: () => getSiteSettings(),
     staleTime: CLIENT_STALE_MS,
+    gcTime: CLIENT_GC_MS,
+    refetchOnWindowFocus: false,
     retry: defaultCatalogRetry,
     retryDelay: defaultRetryDelay,
   });
@@ -25,6 +28,8 @@ export const publishedEventsQueryOptions = () =>
     queryKey: ["public", "events"],
     queryFn: () => getPublishedEvents(),
     staleTime: CLIENT_STALE_MS,
+    gcTime: CLIENT_GC_MS,
+    refetchOnWindowFocus: false,
     retry: defaultCatalogRetry,
     retryDelay: defaultRetryDelay,
   });
@@ -34,6 +39,8 @@ export const eventDepartmentsQueryOptions = () =>
     queryKey: ["public", "departments"],
     queryFn: () => getEventDepartments(),
     staleTime: CLIENT_STALE_MS,
+    gcTime: CLIENT_GC_MS,
+    refetchOnWindowFocus: false,
     retry: defaultCatalogRetry,
     retryDelay: defaultRetryDelay,
   });
@@ -43,6 +50,8 @@ export const eventBySlugQueryOptions = (slug: string) =>
     queryKey: ["public", "event", slug],
     queryFn: () => getEventBySlug({ data: slug }),
     staleTime: CLIENT_STALE_MS,
+    gcTime: CLIENT_GC_MS,
+    refetchOnWindowFocus: false,
     retry: defaultCatalogRetry,
     retryDelay: defaultRetryDelay,
   });
@@ -52,6 +61,8 @@ export const faqsQueryOptions = () =>
     queryKey: ["public", "faqs"],
     queryFn: () => getFaqs(),
     staleTime: CLIENT_STALE_MS,
+    gcTime: CLIENT_GC_MS,
+    refetchOnWindowFocus: false,
     retry: defaultCatalogRetry,
     retryDelay: defaultRetryDelay,
   });

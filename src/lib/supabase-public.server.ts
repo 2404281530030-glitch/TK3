@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { SingleFlightCache } from "@/lib/single-flight-cache";
+import { buildCacheKey, cached, getCacheMetrics, invalidate } from "@/lib/cache.server";
 import {
   normalizePublicDepartment,
   normalizePublicEvent,
@@ -11,8 +11,11 @@ import {
   type PublicSiteSettings,
 } from "@/lib/types/events";
 
-export const PUBLIC_CACHE_TTL_MS = 45_000;
-export const SITEMAP_CACHE_TTL_MS = 300_000;
+export const PUBLIC_EVENTS_TTL_SECONDS = 60;
+export const PUBLIC_SETTINGS_TTL_SECONDS = 120;
+export const PUBLIC_STATIC_CATALOG_TTL_SECONDS = 300;
+export const PUBLIC_CACHE_TTL_MS = PUBLIC_EVENTS_TTL_SECONDS * 1000;
+export const SITEMAP_CACHE_TTL_MS = PUBLIC_STATIC_CATALOG_TTL_SECONDS * 1000;
 const DB_FETCH_TIMEOUT_MS = 4_000;
 
 export const EVENTS_PUBLIC_COLUMNS = [
@@ -107,7 +110,6 @@ function createAnonPublicFetch(publishableKey: string): typeof fetch {
 }
 
 let cachedClient: SupabaseClient | null = null;
-const publicCatalogCache = new SingleFlightCache<unknown>();
 
 function getPublicAnonSupabase(): SupabaseClient {
   if (cachedClient) return cachedClient;
@@ -136,42 +138,52 @@ function getPublicAnonSupabase(): SupabaseClient {
 }
 
 export async function fetchPublishedEventsCached(): Promise<PublicEvent[]> {
-  return (await publicCatalogCache.getOrLoad("events:published", PUBLIC_CACHE_TTL_MS, async () => {
-    const supabase = getPublicAnonSupabase();
-    const { data, error } = await supabase
-      .from("events_public")
-      .select(EVENTS_PUBLIC_COLUMNS)
-      .order("sort_order", { ascending: true })
-      .order("slug", { ascending: true })
-      .limit(200);
+  return await cached(
+    buildCacheKey("catalog", "events_published"),
+    PUBLIC_EVENTS_TTL_SECONDS,
+    async () => {
+      const supabase = getPublicAnonSupabase();
+      const { data, error } = await supabase
+        .from("events_public")
+        .select(EVENTS_PUBLIC_COLUMNS)
+        .order("sort_order", { ascending: true })
+        .order("slug", { ascending: true })
+        .limit(200);
 
-    if (error) {
-      throw new Error(`Could not load events (${error.code ?? "db_error"})`);
-    }
-    return (data ?? []).map((row) => normalizePublicEvent(row));
-  })) as PublicEvent[];
+      if (error) {
+        throw new Error(`Could not load events (${error.code ?? "db_error"})`);
+      }
+      return (data ?? []).map((row) => normalizePublicEvent(row));
+    },
+    { useEdgeCacheApi: true, staleWhileRevalidateSeconds: 60 },
+  );
 }
 
 export async function fetchEventBySlugCached(slug: string): Promise<PublicEvent | null> {
-  return (await publicCatalogCache.getOrLoad(`event:${slug}`, PUBLIC_CACHE_TTL_MS, async () => {
-    const supabase = getPublicAnonSupabase();
-    const { data, error } = await supabase
-      .from("events_public")
-      .select(EVENTS_PUBLIC_COLUMNS)
-      .eq("slug", slug)
-      .maybeSingle();
+  return await cached(
+    buildCacheKey("catalog", `event:${slug}`),
+    PUBLIC_EVENTS_TTL_SECONDS,
+    async () => {
+      const supabase = getPublicAnonSupabase();
+      const { data, error } = await supabase
+        .from("events_public")
+        .select(EVENTS_PUBLIC_COLUMNS)
+        .eq("slug", slug)
+        .maybeSingle();
 
-    if (error) {
-      throw new Error(`Could not load event (${error.code ?? "db_error"})`);
-    }
-    return data ? normalizePublicEvent(data) : null;
-  })) as PublicEvent | null;
+      if (error) {
+        throw new Error(`Could not load event (${error.code ?? "db_error"})`);
+      }
+      return data ? normalizePublicEvent(data) : null;
+    },
+    { useEdgeCacheApi: true, staleWhileRevalidateSeconds: 60, negativeTtlSeconds: 5 },
+  );
 }
 
 export async function fetchEventDepartmentsCached(): Promise<PublicDepartment[]> {
-  return (await publicCatalogCache.getOrLoad(
-    "departments:active",
-    PUBLIC_CACHE_TTL_MS,
+  return await cached(
+    buildCacheKey("catalog", "departments_active"),
+    PUBLIC_STATIC_CATALOG_TTL_SECONDS,
     async () => {
       const supabase = getPublicAnonSupabase();
       const { data, error } = await supabase
@@ -187,64 +199,113 @@ export async function fetchEventDepartmentsCached(): Promise<PublicDepartment[]>
       }
       return (data ?? []).map((row) => normalizePublicDepartment(row));
     },
-  )) as PublicDepartment[];
+    { useEdgeCacheApi: true, staleWhileRevalidateSeconds: 120 },
+  );
 }
 
 export async function fetchSiteSettingsCached(): Promise<PublicSiteSettings> {
-  return (await publicCatalogCache.getOrLoad("settings:site", PUBLIC_CACHE_TTL_MS, async () => {
-    const supabase = getPublicAnonSupabase();
-    const { data, error } = await supabase
-      .from("site_settings_public")
-      .select(SETTINGS_PUBLIC_COLUMNS)
-      .eq("id", 1)
-      .maybeSingle();
+  return await cached(
+    buildCacheKey("catalog", "settings_site"),
+    PUBLIC_SETTINGS_TTL_SECONDS,
+    async () => {
+      const supabase = getPublicAnonSupabase();
+      const { data, error } = await supabase
+        .from("site_settings_public")
+        .select(SETTINGS_PUBLIC_COLUMNS)
+        .eq("id", 1)
+        .maybeSingle();
 
-    if (error || !data) {
-      throw new Error(`Could not load site settings (${error?.code ?? "not_found"})`);
-    }
-    return normalizePublicSettings(data);
-  })) as PublicSiteSettings;
+      if (error || !data) {
+        throw new Error(`Could not load site settings (${error?.code ?? "not_found"})`);
+      }
+      return normalizePublicSettings(data);
+    },
+    { useEdgeCacheApi: true, staleWhileRevalidateSeconds: 120 },
+  );
 }
 
 export async function fetchFaqsCached(): Promise<PublicFaq[]> {
-  return (await publicCatalogCache.getOrLoad("faqs:active", PUBLIC_CACHE_TTL_MS, async () => {
-    const supabase = getPublicAnonSupabase();
-    const { data, error } = await supabase
-      .from("faqs")
-      .select("id, question, answer, sort_order")
-      .eq("is_active", true)
-      .order("sort_order", { ascending: true })
-      .order("created_at", { ascending: true })
-      .limit(100);
+  return await cached(
+    buildCacheKey("catalog", "faqs_active"),
+    PUBLIC_STATIC_CATALOG_TTL_SECONDS,
+    async () => {
+      const supabase = getPublicAnonSupabase();
+      const { data, error } = await supabase
+        .from("faqs")
+        .select("id, question, answer, sort_order")
+        .eq("is_active", true)
+        .order("sort_order", { ascending: true })
+        .order("created_at", { ascending: true })
+        .limit(100);
 
-    if (error) {
-      throw new Error(`Could not load FAQs (${error.code ?? "db_error"})`);
-    }
-    return (data ?? []).map((row) => normalizePublicFaq(row));
-  })) as PublicFaq[];
+      if (error) {
+        throw new Error(`Could not load FAQs (${error.code ?? "db_error"})`);
+      }
+      return (data ?? []).map((row) => normalizePublicFaq(row));
+    },
+    { useEdgeCacheApi: true, staleWhileRevalidateSeconds: 120 },
+  );
 }
 
 export async function fetchSitemapSlugsCached(): Promise<string[]> {
-  return (await publicCatalogCache.getOrLoad("sitemap:slugs", SITEMAP_CACHE_TTL_MS, async () => {
-    const supabase = getPublicAnonSupabase();
-    const { data, error } = await supabase
-      .from("events_public")
-      .select("slug")
-      .order("sort_order", { ascending: true })
-      .limit(500);
+  return await cached(
+    buildCacheKey("catalog", "sitemap_slugs"),
+    PUBLIC_STATIC_CATALOG_TTL_SECONDS,
+    async () => {
+      const supabase = getPublicAnonSupabase();
+      const { data, error } = await supabase
+        .from("events_public")
+        .select("slug")
+        .order("sort_order", { ascending: true })
+        .limit(500);
 
-    if (error) {
-      throw new Error(`Could not load sitemap slugs (${error.code ?? "db_error"})`);
-    }
-    return (data ?? [])
-      .map((r) => (typeof r["slug"] === "string" ? r["slug"] : ""))
-      .filter(Boolean);
-  })) as string[];
+      if (error) {
+        throw new Error(`Could not load sitemap slugs (${error.code ?? "db_error"})`);
+      }
+      return (data ?? [])
+        .map((r) => (typeof r["slug"] === "string" ? r["slug"] : ""))
+        .filter(Boolean);
+    },
+    { useEdgeCacheApi: true, staleWhileRevalidateSeconds: 300 },
+  );
+}
+
+export async function invalidatePublicCatalogCache(
+  scope: "events" | "settings" | "faqs" | "team_sponsors" | "all",
+  slug?: string,
+): Promise<void> {
+  if (scope === "all") {
+    await invalidate("tk:v1:catalog:*");
+    return;
+  }
+  if (scope === "events") {
+    await Promise.all([
+      invalidate(buildCacheKey("catalog", "events_published")),
+      invalidate(buildCacheKey("catalog", "departments_active")),
+      invalidate(buildCacheKey("catalog", "sitemap_slugs")),
+      slug
+        ? invalidate(buildCacheKey("catalog", `event:${slug}`))
+        : invalidate("tk:v1:catalog:event:*"),
+    ]);
+    return;
+  }
+  if (scope === "settings") {
+    await invalidate(buildCacheKey("catalog", "settings_site"));
+    return;
+  }
+  if (scope === "faqs") {
+    await invalidate(buildCacheKey("catalog", "faqs_active"));
+    return;
+  }
+  if (scope === "team_sponsors") {
+    await invalidate("tk:v1:catalog:team_*");
+  }
 }
 
 export function getPublicCatalogCacheStats() {
+  const m = getCacheMetrics();
   return {
-    executions: publicCatalogCache.executionCount,
-    hits: publicCatalogCache.hitCount,
+    executions: m.misses,
+    hits: m.hits,
   };
 }

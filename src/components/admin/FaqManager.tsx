@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { adminClient } from "@/lib/admin-client";
+import { invalidatePublicCatalogAdmin } from "@/lib/admin.functions";
 import { fromExtendedTable, mapAdminDbError, type AdminFaqRow } from "@/lib/admin-extended";
 import { faqFormSchema } from "@/lib/validation/event";
 import { Button } from "@/components/ui/button";
@@ -19,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 
 export function FaqManager({ onMutate }: { onMutate?: () => void }) {
+  const invalidateCacheFn = useServerFn(invalidatePublicCatalogAdmin);
   const [faqs, setFaqs] = useState<AdminFaqRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<AdminFaqRow | null>(null);
@@ -119,6 +122,7 @@ export function FaqManager({ onMutate }: { onMutate?: () => void }) {
     }
 
     setDialogOpen(false);
+    void invalidateCacheFn({ data: { scope: "faqs" } }).catch(() => {});
     await load();
     onMutate?.();
   };
@@ -146,6 +150,7 @@ export function FaqManager({ onMutate }: { onMutate?: () => void }) {
     if (a.error || b.error) {
       toast.error("Could not reorder FAQs cleanly. Refreshing list.");
     }
+    void invalidateCacheFn({ data: { scope: "faqs" } }).catch(() => {});
     await load();
     onMutate?.();
   };
@@ -160,6 +165,7 @@ export function FaqManager({ onMutate }: { onMutate?: () => void }) {
       return;
     }
     toast.success("FAQ deleted.");
+    void invalidateCacheFn({ data: { scope: "faqs" } }).catch(() => {});
     await load();
     onMutate?.();
   };
