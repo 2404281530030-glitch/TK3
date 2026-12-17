@@ -28,6 +28,7 @@ import { consumeReturnTo, sanitizeReturnPath, saveReturnTo } from "@/lib/return-
 import { performSignOut } from "@/lib/auth-actions";
 import { formatEditionLabel } from "@/lib/types/events";
 import { useSiteSettings } from "@/hooks/usePublicCatalog";
+import { ReviewerSignInPanel } from "@/components/auth/ReviewerSignInPanel";
 import { EnvelopeErrorBoundary } from "@/components/welcome/EnvelopeErrorBoundary";
 import { Button } from "@/components/ui/button";
 
@@ -508,6 +509,8 @@ function AuthPage() {
             the organisers if you used a non-Google address.
           </span>
         </div>
+
+        <ReviewerSignInPanel disabled={busy} />
 
         <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
           <ShieldCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
