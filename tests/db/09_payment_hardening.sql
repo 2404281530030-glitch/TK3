@@ -24,7 +24,7 @@ DECLARE
   v_pe_payload jsonb;
   v_qr_cnt int;
 BEGIN
-  SELECT id INTO v_ev FROM public.events WHERE slug = 'hackathon' LIMIT 1;
+  SELECT id INTO v_ev FROM public.events ORDER BY (slug = 'hackathon') DESC, created_at ASC LIMIT 1;
   UPDATE public.settings SET registrations_open = true, fee_amount = 200, max_events = 4 WHERE id = 1;
   UPDATE public.events SET status = 'published', fee_amount = 50, seats_total = 20, registration_deadline = now() + interval '7 days' WHERE id = v_ev;
 
@@ -37,19 +37,19 @@ BEGIN
   INSERT INTO public.user_roles (user_id, role) VALUES (v_fin, 'finance') ON CONFLICT DO NOTHING;
 
   UPDATE public.participants
-  SET full_name = 'DB09 Student', phone = '9876543210', college = 'KIT Varanasi',
+  SET full_name = 'Aarav Sharma', phone = '9876543210', college = 'KIT Varanasi',
       course = 'B.Tech', branch = 'CSE', year = '3rd', city = 'Varanasi', state = 'Uttar Pradesh',
       profile_completed = true
   WHERE user_id IN (v_stu1, v_stu2);
 
   -- Seed coupons (normal capped + zero-total disallowed vs allowed)
   INSERT INTO public.coupons (code, description, discount_type, discount_value, max_uses, allow_zero_total)
-  VALUES
-    ('DB09SAVE50', 'Flat Rs 50 off', 'flat_paise', 5000, 1, false),
-    ('DB09FREE100', '100% off blocked by floor', 'percentage', 100, 5, false)
-  RETURNING id INTO v_free_coupon_id;
+  VALUES ('DB09SAVE50', 'Flat Rs 50 off', 'flat_paise', 5000, 1, false)
+  RETURNING id INTO v_coupon_id;
 
-  SELECT id INTO v_coupon_id FROM public.coupons WHERE code = 'DB09SAVE50';
+  INSERT INTO public.coupons (code, description, discount_type, discount_value, max_uses, allow_zero_total)
+  VALUES ('DB09FREE100', '100% off blocked by floor', 'percentage', 100, 5, false)
+  RETURNING id INTO v_free_coupon_id;
 
   -- 1. Cross-user & anonymous RLS denial checks
   SET LOCAL ROLE authenticated;
