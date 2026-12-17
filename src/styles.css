@@ -476,3 +476,48 @@ html.admin-theme-dark {
   --sidebar-ring: oklch(0.71 0.17 236);
   --shadow-glow: 0 14px 36px -14px oklch(0.05 0.02 258 / 65%);
 }
+
+/*
+ * Public & Student Light Mode Theme Tokens (toggled from SiteNav).
+ * Admin console retains its own independent dark/light tokens above.
+ */
+html.site-theme-light:not(.admin-theme-dark):not(.admin-theme-light) {
+  color-scheme: light;
+  --background: oklch(0.98 0.006 242);
+  --foreground: oklch(0.17 0.03 256);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.17 0.03 256);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.17 0.03 256);
+  --sky: oklch(0.54 0.185 238);
+  --azure: oklch(0.47 0.165 242);
+  --crimson: oklch(0.55 0.21 15);
+  --amber: oklch(0.66 0.165 70);
+  --primary: var(--sky);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.945 0.012 242);
+  --secondary-foreground: oklch(0.22 0.03 256);
+  --muted: oklch(0.945 0.01 245);
+  --muted-foreground: oklch(0.44 0.025 252);
+  --accent: var(--crimson);
+  --accent-foreground: oklch(0.99 0 0);
+  --destructive: oklch(0.55 0.215 24);
+  --destructive-foreground: oklch(0.99 0 0);
+  --success: oklch(0.52 0.165 155);
+  --warning: var(--amber);
+  --border: oklch(0.22 0.025 250 / 12%);
+  --input: oklch(0.22 0.025 250 / 18%);
+  --ring: var(--sky);
+  --shadow-glow: 0 12px 32px -12px oklch(0.48 0.12 238 / 22%);
+}
+
+html.site-theme-light:not(.admin-theme-dark):not(.admin-theme-light) .glass {
+  background: color-mix(in oklch, var(--card) 90%, transparent);
+  box-shadow: 0 10px 30px -12px oklch(0.2 0.04 250 / 12%);
+}
+
+html.site-theme-light:not(.admin-theme-dark):not(.admin-theme-light) .glow-sky {
+  box-shadow:
+    0 0 0 1px oklch(0.54 0.185 238 / 28%),
+    0 12px 32px -10px oklch(0.54 0.185 238 / 20%);
+}

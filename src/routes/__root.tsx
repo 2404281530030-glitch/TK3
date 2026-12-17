@@ -19,9 +19,11 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { Toaster } from "@/components/ui/sonner";
 import { MotionProvider } from "@/lib/motion/MotionProvider";
 import { JsonLd } from "@/components/JsonLd";
+import { useSiteTheme } from "@/hooks/useSiteTheme";
 import { siteSettingsQueryOptions, useSiteSettings } from "@/hooks/usePublicCatalog";
 import { DEFAULT_SITE_NAME, SITE_LOCALE } from "@/lib/date-utils";
 import { buildOrganizationJsonLd } from "@/lib/jsonld";
+import { applySiteDocumentTheme } from "@/lib/site-theme";
 import { formatEditionLabel } from "@/lib/types/events";
 
 const LazyParticleBackground = lazy(() => import("@/components/ParticleBackground"));
@@ -211,6 +213,12 @@ function RootComponent() {
   const isAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
   const isDashboard = pathname === "/dashboard" || pathname.startsWith("/dashboard/");
   const isPrivateWorkspace = isAdmin || isDashboard;
+  const { theme: siteTheme } = useSiteTheme();
+
+  useEffect(() => {
+    if (isAdmin) return;
+    return applySiteDocumentTheme(siteTheme);
+  }, [isAdmin, siteTheme]);
 
   return (
     <QueryClientProvider client={queryClient}>

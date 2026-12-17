@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useRouterState } from "@tanstack/react-router";
+import { useSiteTheme } from "@/hooks/useSiteTheme";
 import { MOTION_CONFIG } from "@/lib/motion/motionConfig";
 import { useMotionMode } from "@/lib/motion/MotionProvider";
 
@@ -36,6 +37,8 @@ const BEAM_PALETTE = [
  */
 export default function ParticleBackground() {
   const { mode, hydrated } = useMotionMode();
+  const { theme } = useSiteTheme();
+  const isLight = theme === "light";
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -244,17 +247,18 @@ export default function ParticleBackground() {
     };
   }, [hydrated, mode, pathname]);
 
-  // Static night-blue gradient fallback for SSR, "none", and "lite" modes
+  // Static gradient fallback for SSR, "none", and "lite" modes
   if (!hydrated || mode !== "full") {
+    const baseBg = isLight ? "#f6f9ff" : "#050914";
     return (
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10"
+        className="pointer-events-none fixed inset-0 -z-10 transition-colors duration-300"
         style={{
           background:
             mode === "lite" && hydrated
-              ? "radial-gradient(circle at 20% 15%, rgba(0, 163, 255, 0.14), transparent 45%), radial-gradient(circle at 82% 22%, rgba(225, 29, 72, 0.1), transparent 40%), #050914"
-              : "radial-gradient(circle at 50% 0%, rgba(0, 163, 255, 0.08), transparent 50%), #050914",
+              ? `radial-gradient(circle at 20% 15%, rgba(0, 163, 255, ${isLight ? "0.1" : "0.14"}), transparent 45%), radial-gradient(circle at 82% 22%, rgba(225, 29, 72, ${isLight ? "0.06" : "0.1"}), transparent 40%), ${baseBg}`
+              : `radial-gradient(circle at 50% 0%, rgba(0, 163, 255, ${isLight ? "0.09" : "0.08"}), transparent 50%), ${baseBg}`,
         }}
       />
     );
@@ -264,10 +268,11 @@ export default function ParticleBackground() {
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 -z-10 h-full w-full"
+      className="pointer-events-none fixed inset-0 -z-10 h-full w-full transition-colors duration-300"
       style={{
-        background:
-          "radial-gradient(circle at 50% 0%, rgba(0, 163, 255, 0.11), transparent 55%), #050914",
+        background: isLight
+          ? "radial-gradient(circle at 50% 0%, rgba(14, 165, 233, 0.12), transparent 55%), #f6f9ff"
+          : "radial-gradient(circle at 50% 0%, rgba(0, 163, 255, 0.11), transparent 55%), #050914",
       }}
     />
   );

@@ -7,9 +7,13 @@ import {
   Clock,
   CreditCard,
   Download,
+  Lock,
   Printer,
+  QrCode,
   Receipt,
   RefreshCw,
+  ShieldCheck,
+  Sparkles,
   Tag,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -220,6 +224,15 @@ export function PaymentCard({
         ...(typeof o.eventsFeePaise === "number" ? { eventsFeePaise: o.eventsFeePaise } : {}),
         ...(typeof o.discountPaise === "number" ? { discountPaise: o.discountPaise } : {}),
       });
+      let resolvedLogo: string | undefined;
+      try {
+        resolvedLogo = new URL(logoUrl || DEFAULT_LOGO_PATH, window.location.origin).toString();
+      } catch {
+        resolvedLogo = undefined;
+      }
+      const isLightTheme =
+        typeof document !== "undefined" &&
+        document.documentElement.classList.contains("site-theme-light");
       const RZ = (
         window as unknown as {
           Razorpay: new (opts: unknown) => {
@@ -233,10 +246,14 @@ export function PaymentCard({
         amount: o.amount,
         currency: "INR",
         order_id: o.orderId,
-        name: "Techkriti 3.0",
-        description: "Registration fee",
+        name: festivalTitle || "Techkriti 3.0",
+        description: `Festival Pass · Up to ${maxEvents} Events`,
+        ...(resolvedLogo ? { image: resolvedLogo } : {}),
         prefill: { name: o.name, email: o.email, contact: o.phone },
-        theme: { color: "#00A3FF" },
+        theme: {
+          color: "#0284C7",
+          backdrop_color: isLightTheme ? "rgba(15, 23, 42, 0.55)" : "rgba(5, 9, 20, 0.80)",
+        },
         retry: { enabled: true },
         handler: async (resp: {
           razorpay_order_id: string;
@@ -307,25 +324,36 @@ export function PaymentCard({
       }`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="section-eyebrow mb-1 text-[10px]">
-            {paid ? "Registration Pass" : "Step 2 · Festival Pass Fee"}
-          </p>
-          <h2 className="font-display mb-0 flex items-center gap-2 text-lg font-bold text-foreground sm:text-xl">
-            <CreditCard className="h-5 w-5 text-primary" aria-hidden="true" />
-            <span>{paid ? "Fee Paid & Pass Active" : "Pay Registration Fee"}</span>
-          </h2>
+        <div className="flex items-start gap-3">
+          <div
+            aria-hidden="true"
+            className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border ${
+              paid
+                ? "border-success/35 bg-success/15 text-success"
+                : "border-primary/35 bg-primary/12 text-primary"
+            }`}
+          >
+            <CreditCard className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="section-eyebrow mb-0.5 text-[10px]">
+              {paid ? "Registration Pass" : "Step 2 · Festival Pass Fee"}
+            </p>
+            <h2 className="font-display mb-0 text-lg font-bold text-foreground sm:text-xl">
+              {paid ? "Fee Paid & Pass Active" : "Pay Registration Fee"}
+            </h2>
+          </div>
         </div>
 
         <Badge
           variant={paid ? "default" : "outline"}
-          className={
+          className={`px-3 py-1 font-mono text-xs font-semibold ${
             paid
               ? "border-success/40 bg-success/15 text-success"
-              : "border-amber/40 bg-amber/10 text-amber"
-          }
+              : "border-primary/35 bg-primary/10 text-primary"
+          }`}
         >
-          {paid ? `Paid · ₹${me.amount_paid}` : `Due · ₹${feeAmount}`}
+          {paid ? `Paid · ₹${me.amount_paid}` : `Pass Fee · ₹${feeAmount}`}
         </Badge>
       </div>
 
@@ -412,22 +440,56 @@ export function PaymentCard({
           )}
         </div>
       ) : (
-        <>
-          <p className="mb-0 mt-3 text-sm text-muted-foreground">
-            ₹{feeAmount} — one-time base pass, covers up to {maxEvents} events. Pay via UPI, card or
-            netbanking.
-          </p>
+        <div className="mt-4 space-y-4">
+          <div className="rounded-2xl border border-border/70 bg-background/50 p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <p className="mb-0 text-xs font-medium text-muted-foreground">
+                  One-time All-Access Festival Pass
+                </p>
+                <p className="font-display mb-0 mt-0.5 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+                  ₹{feeAmount}
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    INR · inclusive of gateway taxes
+                  </span>
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-full border border-success/30 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success">
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                Razorpay Verified
+              </span>
+            </div>
+
+            <div className="mt-3.5 grid gap-2 border-t border-border/60 pt-3.5 text-xs text-muted-foreground sm:grid-cols-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span>Join up to {maxEvents} fest events</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <QrCode className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span>Instant digital Gate Entry QR</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Receipt className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span>Downloadable official fee receipt</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span>UPI, Cards, Netbanking &amp; Wallets</span>
+              </div>
+            </div>
+          </div>
 
           {orderSummary && (
-            <div className="mt-3 rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs">
+            <div className="rounded-xl border border-primary/25 bg-primary/8 p-3.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-foreground">
                 <span>Server-verified order amount</span>
-                <span className="font-mono font-semibold">
+                <span className="font-mono text-sm font-bold text-primary">
                   ₹{Math.round(orderSummary.payablePaise / 100)}
                 </span>
               </div>
               {(orderSummary.discountPaise ?? 0) > 0 && (
-                <p className="mb-0 mt-1 text-success">
+                <p className="mb-0 mt-1 font-medium text-success">
                   Coupon savings applied: -₹{Math.round((orderSummary.discountPaise ?? 0) / 100)}
                 </p>
               )}
@@ -437,7 +499,7 @@ export function PaymentCard({
           {checkoutState === "pending_confirmation" && (
             <div
               role="status"
-              className="mt-3 flex items-start gap-2.5 rounded-xl border border-amber/40 bg-amber/10 p-3 text-xs text-foreground"
+              className="flex items-start gap-2.5 rounded-xl border border-amber/40 bg-amber/10 p-3 text-xs text-foreground"
             >
               <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
               <span>
@@ -450,7 +512,7 @@ export function PaymentCard({
           {actionError && (
             <div
               role="alert"
-              className="mt-4 flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive-foreground"
+              className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs font-medium text-destructive"
             >
               <AlertCircle
                 className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
@@ -460,7 +522,7 @@ export function PaymentCard({
             </div>
           )}
 
-          <div className="mt-4">
+          <div>
             {showCouponInput ? (
               <div className="flex max-w-xs items-center gap-2">
                 <Input
@@ -495,7 +557,7 @@ export function PaymentCard({
                 type="button"
                 disabled={busy || !profileDone || !registrationsOpen}
                 onClick={() => setShowCouponInput(true)}
-                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-primary disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background/50 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
               >
                 <Tag className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Have a coupon code?</span>
@@ -503,13 +565,13 @@ export function PaymentCard({
             )}
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               variant="hero"
               size="lg"
               disabled={!profileDone || busy || !registrationsOpen}
               onClick={pay}
-              className="min-h-11 rounded-xl px-6"
+              className="min-h-11 rounded-xl px-7 shadow-md"
             >
               {checkoutState === "verifying"
                 ? "Verifying…"
@@ -517,7 +579,7 @@ export function PaymentCard({
                   ? "Processing…"
                   : checkoutState === "failed"
                     ? `Retry Pay ₹${orderSummary ? Math.round(orderSummary.payablePaise / 100) : feeAmount}`
-                    : `Pay ₹${feeAmount}`}
+                    : `Pay ₹${feeAmount} & Unlock Pass`}
             </Button>
             {activeOrderId && (
               <Button
@@ -532,13 +594,13 @@ export function PaymentCard({
             )}
           </div>
 
-          <p className="mb-0 mt-3 text-xs text-muted-foreground">
+          <p className="mb-0 text-xs text-muted-foreground">
             Secured by Razorpay. If money was deducted but status didn't update, tap "Already paid?
             Refresh status".
           </p>
 
           {activeOrderId && (
-            <div className="mt-3 rounded-xl border border-border/60 bg-background/40 p-3">
+            <div className="rounded-xl border border-border/60 bg-background/50 p-3">
               <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
                 Pending Razorpay Order ID
               </p>
@@ -553,7 +615,7 @@ export function PaymentCard({
           )}
 
           {!profileDone && (
-            <p className="mb-0 mt-3 text-xs font-medium text-amber">
+            <p className="mb-0 text-xs font-medium text-amber">
               {uiMessages.profile.completeFirstGate}{" "}
               <Link to="/profile" className="text-primary underline underline-offset-2">
                 Go to profile →
@@ -562,11 +624,11 @@ export function PaymentCard({
           )}
 
           {!registrationsOpen && (
-            <p className="mb-0 mt-2 text-xs text-warning">
+            <p className="mb-0 text-xs text-warning">
               Registrations are currently closed by the committee.
             </p>
           )}
-        </>
+        </div>
       )}
 
       {receipt && (

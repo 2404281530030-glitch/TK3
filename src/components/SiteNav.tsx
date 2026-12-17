@@ -1,10 +1,21 @@
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type MouseEvent } from "react";
-import { ChevronDown, LayoutDashboard, LogOut, Menu, ShieldAlert, UserCog, X } from "lucide-react";
+import {
+  ChevronDown,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  ShieldAlert,
+  Sun,
+  UserCog,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { useSiteSettings } from "@/hooks/usePublicCatalog";
+import { useSiteTheme } from "@/hooks/useSiteTheme";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -46,6 +57,7 @@ export function SiteNav() {
   const [signingOut, setSigningOut] = useState(false);
   const { user, loading: authLoading } = useAuth();
   const { data: settings } = useSiteSettings();
+  const { theme, toggleTheme } = useSiteTheme();
   const navigate = useNavigate();
   const router = useRouter();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -160,7 +172,29 @@ export function SiteNav() {
               </Link>
             ))}
 
-            <div className="flex min-w-[168px] items-center justify-end gap-2.5">
+            <div className="flex min-w-[168px] items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={toggleTheme}
+                aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+                title={theme === "dark" ? "Light mode" : "Dark mode"}
+                className="min-h-10 gap-1.5 rounded-full px-3 text-xs"
+              >
+                {theme === "dark" ? (
+                  <>
+                    <Sun className="h-4 w-4 text-amber" aria-hidden="true" />
+                    <span>Light</span>
+                  </>
+                ) : (
+                  <>
+                    <Moon className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <span>Dark</span>
+                  </>
+                )}
+              </Button>
+
               {authLoading ? (
                 <Skeleton className="h-10 w-[160px] rounded-full" aria-hidden="true" />
               ) : user ? (
@@ -233,15 +267,32 @@ export function SiteNav() {
             </div>
           </div>
 
-          <button
-            type="button"
-            className="ml-auto inline-flex h-11 w-11 items-center justify-center rounded-lg md:hidden"
-            aria-label={open ? "Close menu" : "Open menu"}
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            {open ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-          </button>
+          <div className="ml-auto flex items-center gap-1.5 md:hidden">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              className="h-10 w-10 rounded-full"
+            >
+              {theme === "dark" ? (
+                <Sun className="h-4 w-4 text-amber" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4 text-primary" aria-hidden="true" />
+              )}
+            </Button>
+
+            <button
+              type="button"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-lg"
+              aria-label={open ? "Close menu" : "Open menu"}
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+            </button>
+          </div>
         </nav>
 
         {open && (
