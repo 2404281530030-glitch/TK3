@@ -309,7 +309,7 @@ export function StaffRbacManager({
 
   const copyCreatedCredentials = async () => {
     if (!lastCreatedCreds) return;
-    const text = `Techkriti 3.0 (${ROLE_LABELS[lastCreatedCreds.role] ?? lastCreatedCreds.role})\nLogin URL: ${window.location.origin}/auth\nEmail ID: ${lastCreatedCreds.email}\nPassword: ${lastCreatedCreds.password}`;
+    const text = `Techkriti 3.0 (${ROLE_LABELS[lastCreatedCreds.role] ?? lastCreatedCreds.role})\nLogin URL: ${window.location.origin}/admin\nEmail ID: ${lastCreatedCreds.email}\nPassword: ${lastCreatedCreds.password}`;
     try {
       await window.navigator.clipboard.writeText(text);
       setCopiedCreds(true);
@@ -409,8 +409,8 @@ export function StaffRbacManager({
               Add Coordinator / Team Member (Email ID &amp; Password)
             </CardTitle>
             <CardDescription>
-              Creates an immediately usable email + password login. Coordinators &amp; team members
-              can sign in directly from <code>/auth</code> or <code>/admin</code>.
+              Creates an immediately usable email + password login. Coordinators &amp; admins can
+              sign in directly from <code>/admin</code>.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -507,7 +507,23 @@ export function StaffRbacManager({
                     id="coord-acc-role"
                     required
                     value={accRole}
-                    onChange={(e) => setAccRole(e.target.value as SelectableStaffRole | "")}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as SelectableStaffRole | "";
+                      setAccRole(nextRole);
+                      if (nextRole === "coordinator") {
+                        setAccEventIds(
+                          events.map((ev) => ev.id).filter((id): id is string => Boolean(id)),
+                        );
+                        setAccVerifierEnabled(true);
+                        setAccIdentityVerified(true);
+                        setAccCanSeeContact(true);
+                      } else {
+                        setAccEventIds([]);
+                        setAccVerifierEnabled(false);
+                        setAccIdentityVerified(false);
+                        setAccCanSeeContact(false);
+                      }
+                    }}
                     className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
                   >
                     <option value="">Select a role...</option>

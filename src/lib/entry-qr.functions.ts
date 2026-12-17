@@ -12,7 +12,12 @@ import {
   signEntryQrToken,
   verifyEntryQrToken,
 } from "@/lib/entry-qr.server";
-import { AppError, SERVER_NOT_CONFIGURED_MESSAGE, serializeServerError } from "@/lib/errors";
+import {
+  AppError,
+  getRateLimitRetryAfter,
+  SERVER_NOT_CONFIGURED_MESSAGE,
+  serializeServerError,
+} from "@/lib/errors";
 import { getSupabaseAdminSafe } from "@/lib/server-env";
 
 type DynRow = Record<string, unknown>;
@@ -185,10 +190,11 @@ export const getEntryQr = createServerFn({ method: "POST" })
         _max: 20,
         _window_seconds: 600,
       });
-      if (!rateRes.error && typeof rateRes.data === "number" && rateRes.data > 0) {
+      const qrRetryAfter = getRateLimitRetryAfter(rateRes);
+      if (qrRetryAfter !== null) {
         return {
           ok: false as const,
-          message: `QR refresh limit reached. Wait ${rateRes.data}s before trying again.`,
+          message: `QR refresh limit reached. Wait ${qrRetryAfter}s before trying again.`,
         };
       }
 
@@ -351,19 +357,20 @@ async function recordInvalidScanOrCheckLock(
     _max: 10,
     _window_seconds: 300,
   });
-  if (!invalidRes.error && typeof invalidRes.data === "number" && invalidRes.data > 0) {
+  const invalidRetryAfter = getRateLimitRetryAfter(invalidRes);
+  if (invalidRetryAfter !== null) {
     await db
       .from("audit_logs")
       .insert({
         actor_id: verifierId,
         action: "entry.verifier_lockout",
         table_name: "event_entries",
-        new_data: { retry_after_seconds: invalidRes.data },
+        new_data: { retry_after_seconds: invalidRetryAfter },
       })
       .select("id")
       .single()
       .catch(() => {});
-    return { locked: true, retryAfter: invalidRes.data };
+    return { locked: true, retryAfter: invalidRetryAfter };
   }
   return { locked: false };
 }
@@ -386,8 +393,9 @@ export const previewEntry = createServerFn({ method: "POST" })
         _max: 60,
         _window_seconds: 60,
       });
-      if (!scanRate.error && typeof scanRate.data === "number" && scanRate.data > 0) {
-        return { ok: false as const, message: `Too many scans. Retry in ${scanRate.data}s.` };
+      const scanRetryAfter = getRateLimitRetryAfter(scanRate);
+      if (scanRetryAfter !== null) {
+        return { ok: false as const, message: `Too many scans. Retry in ${scanRetryAfter}s.` };
       }
 
       if (!data.success) {
@@ -507,8 +515,9 @@ export const confirmEntry = createServerFn({ method: "POST" })
         _max: 60,
         _window_seconds: 60,
       });
-      if (!scanRate.error && typeof scanRate.data === "number" && scanRate.data > 0) {
-        return { ok: false as const, message: `Too many scans. Retry in ${scanRate.data}s.` };
+      const scanRetryAfter = getRateLimitRetryAfter(scanRate);
+      if (scanRetryAfter !== null) {
+        return { ok: false as const, message: `Too many scans. Retry in ${scanRetryAfter}s.` };
       }
 
       if (!data.success) {
@@ -784,10 +793,11 @@ export const exportMyEventParticipants = createServerFn({ method: "POST" })
         _max: 10,
         _window_seconds: 3600,
       });
-      if (!rateRes.error && typeof rateRes.data === "number" && rateRes.data > 0) {
+      const exportRetryAfter = getRateLimitRetryAfter(rateRes);
+      if (exportRetryAfter !== null) {
         return {
           ok: false as const,
-          message: `Export limit reached (10/hour). Retry in ${rateRes.data}s.`,
+          message: `Export limit reached (10/hour). Retry in ${exportRetryAfter}s.`,
         };
       }
 

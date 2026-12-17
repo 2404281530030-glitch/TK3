@@ -35,6 +35,21 @@ export class AppError extends Error {
   }
 }
 
+/** Extracts retry-after seconds from a `check_rate_limit` RPC error (`rate_limited:<secs>`). */
+export function getRateLimitRetryAfter(rateRes: {
+  data?: unknown;
+  error?: { message?: string | null } | null;
+}): number | null {
+  const errMsg = rateRes.error?.message;
+  if (!errMsg) return null;
+  const match = /rate_limited:(\d+)/i.exec(errMsg);
+  if (match?.[1]) {
+    const secs = Number.parseInt(match[1], 10);
+    if (Number.isFinite(secs) && secs > 0) return secs;
+  }
+  return null;
+}
+
 export interface SerializedAppError {
   ok: false;
   code: AppErrorCode;

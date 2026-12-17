@@ -16,7 +16,12 @@ import {
   encryptBackupPayload,
   type EncryptedBackupEnvelope,
 } from "@/lib/backup-crypto";
-import { AppError, SERVER_NOT_CONFIGURED_MESSAGE, serializeServerError } from "@/lib/errors";
+import {
+  AppError,
+  getRateLimitRetryAfter,
+  SERVER_NOT_CONFIGURED_MESSAGE,
+  serializeServerError,
+} from "@/lib/errors";
 import { checkRoleMutationAllowed } from "@/lib/rbac";
 import { assertServerEnv, getServerEnv, REQUIRED_RAZORPAY_ENV } from "@/lib/server-env";
 import {
@@ -720,10 +725,11 @@ export const sendTestEmailAdmin = createServerFn({ method: "POST" })
       _max: 3,
       _window_seconds: 3600,
     });
-    if (!rateRes.error && typeof rateRes.data === "number" && rateRes.data > 0) {
+    const retryAfter = getRateLimitRetryAfter(rateRes);
+    if (retryAfter !== null) {
       return {
         ok: false as const,
-        message: `Test email limit reached (3 per hour). Try again in ${rateRes.data}s.`,
+        message: `Test email limit reached (3 per hour). Try again in ${retryAfter}s.`,
       };
     }
 
@@ -1017,10 +1023,11 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
       _max: 10,
       _window_seconds: 3600,
     });
-    if (!rateRes.error && typeof rateRes.data === "number" && rateRes.data > 0) {
+    const retryAfter = getRateLimitRetryAfter(rateRes);
+    if (retryAfter !== null) {
       return {
         ok: false as const,
-        message: `Rate limit reached (10 accounts/hour). Try again in ${rateRes.data}s.`,
+        message: `Rate limit reached (10 accounts/hour). Try again in ${retryAfter}s.`,
       };
     }
 
