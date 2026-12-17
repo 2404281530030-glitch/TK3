@@ -26,10 +26,11 @@ import {
 } from "@/lib/admin-ops.functions";
 import { formatKolkataDateTime } from "@/lib/date-utils";
 import {
+  ACTIVE_PANEL_ROLES,
+  ACTIVE_PANEL_ROLE_GROUPS,
   canCallerManageRole,
   evaluatePasswordStrength,
   ROLE_LABELS,
-  ROLE_SELECT_GROUPS,
   type SelectableStaffRole,
 } from "@/lib/rbac";
 import { OPERATIONAL_STAFF_ROLES } from "@/lib/validation/admin";
@@ -185,7 +186,7 @@ export function StaffRbacManager({
   const passwordStrength = useMemo(() => evaluatePasswordStrength(accPassword), [accPassword]);
   const allowedRoleGroups = useMemo(
     () =>
-      ROLE_SELECT_GROUPS.map((g) => ({
+      ACTIVE_PANEL_ROLE_GROUPS.map((g) => ({
         group: g.group,
         options: g.options.filter((opt) => canCallerManageRole(myRoles, opt.value)),
       })).filter((g) => g.options.length > 0),
@@ -966,28 +967,30 @@ export function StaffRbacManager({
               <CardTitle className="font-display text-base">Database Permission Matrix</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              {matrixByRole.map(([roleName, perms]) => (
-                <div key={roleName} className="rounded-xl border border-border p-3">
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <span className="text-xs font-semibold">
-                      {ROLE_LABELS[roleName] ?? roleName}
-                    </span>
-                    <Badge variant="outline" className="text-[10px]">
-                      {perms.length} perms
-                    </Badge>
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {perms.map((p) => (
-                      <span
-                        key={p}
-                        className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
-                      >
-                        {p}
+              {matrixByRole
+                .filter(([roleName]) => ACTIVE_PANEL_ROLES.has(roleName))
+                .map(([roleName, perms]) => (
+                  <div key={roleName} className="rounded-xl border border-border p-3">
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="text-xs font-semibold">
+                        {ROLE_LABELS[roleName] ?? roleName}
                       </span>
-                    ))}
+                      <Badge variant="outline" className="text-[10px]">
+                        {perms.length} perms
+                      </Badge>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {perms.map((p) => (
+                        <span
+                          key={p}
+                          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                        >
+                          {p}
+                        </span>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
             </CardContent>
           </Card>
         </div>

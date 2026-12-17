@@ -53,6 +53,31 @@ export const ROLE_SELECT_GROUPS: readonly {
   },
 ] as const;
 
+export const ACTIVE_PANEL_ROLES = new Set(["coordinator", "admin", "super_admin"]);
+
+/**
+ * Simplified 3-panel role groups shown in the Admin Console UI:
+ * 1. Registration Coordinator (`coordinator`)
+ * 2. Admin (`admin`)
+ * 3. Super Admin (`super_admin`)
+ */
+export const ACTIVE_PANEL_ROLE_GROUPS: readonly {
+  group: RoleOptionMeta["group"];
+  options: readonly RoleOptionMeta[];
+}[] = [
+  {
+    group: "Event roles",
+    options: [{ value: "coordinator", label: "Registration Coordinator", group: "Event roles" }],
+  },
+  {
+    group: "Admin roles",
+    options: [
+      { value: "admin", label: "Admin", group: "Admin roles" },
+      { value: "super_admin", label: "Super Admin", group: "Admin roles" },
+    ],
+  },
+] as const;
+
 export const ROLE_LABELS: Record<string, string> = {
   super_admin: "Super Admin",
   admin: "Admin",
@@ -62,7 +87,7 @@ export const ROLE_LABELS: Record<string, string> = {
   event_manager: "Event Manager",
   content_manager: "Content Manager",
   support_admin: "Support Admin",
-  coordinator: "Event Coordinator",
+  coordinator: "Registration Coordinator",
   viewer: "Viewer (Read-only)",
 };
 
