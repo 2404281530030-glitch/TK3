@@ -2,10 +2,22 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  clearOfflineDeskStorage,
+  loadEncryptedOfflineQueue,
+  loadEncryptedOfflineRoster,
+  lookupOfflineParticipant,
+  parseQrPublicIdSyntaxOnly,
+  reconcileSyncedQueue,
+  saveEncryptedOfflineQueue,
+  saveEncryptedOfflineRoster,
+} from "../src/lib/offline-scan-desk";
+import {
   INVALID_QR_MESSAGE,
+  isStepWithinWindow,
   parseEntryQrToken,
   signEntryQrToken,
   timingSafeEqualBytes,
+  validateQrTokenPreDb,
   verifyEntryQrToken,
 } from "../src/lib/entry-qr.server";
 
@@ -183,5 +195,199 @@ describe("Entry QR rotating HMAC tokens", () => {
       expect(content).not.toContain("getEntryQrSecret");
       expect(content).not.toContain("timingSafeEqualBytes");
     }
+  });
+
+  test("Phase 1 gate hardening: pre-DB rejection, <=60s staff auth cache, and user-keyed lockout", async () => {
+    const now = 1_800_000_000_000;
+    const valid = await signEntryQrToken({
+      rootSecret: TEST_ROOT_SECRET,
+      participantSecret: PARTICIPANT_SECRET,
+      publicId: "AB23CD45EF67",
+      rotation: 0,
+      stepSeconds: 300,
+      nowMs: now,
+    });
+
+    expect(validateQrTokenPreDb("not-even-close", 300, now)).toEqual({
+      valid: false,
+      reason: "malformed",
+    });
+    expect(validateQrTokenPreDb(valid.payload, 300, now + 650_000)).toEqual({
+      valid: false,
+      reason: "expired",
+    });
+    expect(validateQrTokenPreDb(valid.payload, 300, now + 100_000).valid).toBe(true);
+    // Cold-start null stepSeconds accepts valid 300..600s window and still rejects expired steps
+    expect(isStepWithinWindow(valid.step, 600, now)).toBe(false);
+    expect(validateQrTokenPreDb(valid.payload, null, now).valid).toBe(true);
+    expect(validateQrTokenPreDb(valid.payload, null, now + 3_600_000)).toEqual({
+      valid: false,
+      reason: "expired",
+    });
+
+    const authMw = fs.readFileSync(path.join(ROOT, "src/lib/admin-auth-middleware.ts"), "utf8");
+    const ttlMatch = authMw.match(/STAFF_AUTH_CACHE_TTL_MS\s*=\s*([\d_]+)/);
+    expect(ttlMatch).not.toBeNull();
+    const ttlMs = Number((ttlMatch?.[1] ?? "0").replace(/_/g, ""));
+    expect(ttlMs).toBeGreaterThan(0);
+    expect(ttlMs).toBeLessThanOrEqual(60_000);
+    expect(authMw).toContain("get_staff_auth_context");
+
+    const entryFns = fs.readFileSync(path.join(ROOT, "src/lib/entry-qr.functions.ts"), "utf8");
+    expect(entryFns).toContain("validateQrTokenPreDb");
+    expect(entryFns).toContain("gate_scan_preview_context");
+    expect(entryFns).toContain("gate_scan_key_for_confirm");
+    expect(entryFns).toContain("entry_scan_invalid:${verifierId}");
+    expect(entryFns).not.toContain("cf-connecting-ip");
+  });
+
+  test("Phase 2 offline scan desk encrypts roster/queue, expires, isolates staff, and resolves conflicts", async () => {
+    const makeStore = () => {
+      const m = new Map();
+      return {
+        getItem: (k) => (m.has(k) ? m.get(k) : null),
+        setItem: (k, v) => m.set(k, v),
+        removeItem: (k) => m.delete(k),
+        dump: () => Array.from(m.values()).join("\n"),
+      };
+    };
+
+    const localStore = makeStore();
+    const sessionStore = makeStore();
+    const t0 = 1_800_000_000_000;
+
+    await saveEncryptedOfflineRoster(
+      "staff-1",
+      {
+        generatedAt: new Date(t0).toISOString(),
+        events: [
+          { eventId: "ev-1", title: "Hackathon", checkinOpensAt: null, checkinClosesAt: null },
+        ],
+        participants: [
+          {
+            publicId: "AB23CD45EF67",
+            participantCode: "TK3-ABC123",
+            fullName: "Aarav Sharma",
+            college: "KIT Varanasi",
+            branch: "CSE",
+            year: "3rd Year",
+            events: [
+              {
+                registrationId: "reg-1",
+                eventId: "ev-1",
+                eventTitle: "Hackathon",
+                entered: false,
+                enteredAt: null,
+              },
+            ],
+          },
+        ],
+      },
+      600_000,
+      localStore,
+      sessionStore,
+      t0,
+    );
+
+    const rawCiphertext = localStore.dump();
+    expect(rawCiphertext).not.toContain("Aarav Sharma");
+    expect(rawCiphertext).not.toContain("TK3-ABC123");
+    expect(rawCiphertext).not.toContain("AB23CD45EF67");
+
+    // Wrong staff user cannot decrypt
+    expect(
+      await loadEncryptedOfflineRoster("staff-2", localStore, sessionStore, t0 + 1000),
+    ).toBeNull();
+
+    // Valid load & lookups (by QR token syntax OR manual participant code)
+    const loaded = await loadEncryptedOfflineRoster("staff-1", localStore, sessionStore, t0 + 1000);
+    expect(loaded).not.toBeNull();
+
+    const signed = await signEntryQrToken({
+      rootSecret: TEST_ROOT_SECRET,
+      participantSecret: PARTICIPANT_SECRET,
+      publicId: "AB23CD45EF67",
+      rotation: 0,
+      stepSeconds: 300,
+      nowMs: t0,
+    });
+    expect(parseQrPublicIdSyntaxOnly(signed.payload)).toBe("AB23CD45EF67");
+
+    const byQr = lookupOfflineParticipant(loaded, signed.payload, []);
+    expect(byQr?.lookupSource).toBe("qr_unverified_offline");
+    expect(byQr?.participant.participantCode).toBe("TK3-ABC123");
+
+    const byCode = lookupOfflineParticipant(loaded, "tk3-abc123", [
+      {
+        clientEntryId: "q-1",
+        registrationId: "reg-1",
+        eventId: "ev-1",
+        eventTitle: "Hackathon",
+        participantCode: "TK3-ABC123",
+        fullName: "Aarav Sharma",
+        idCardIssued: true,
+        lookupSource: "manual_code",
+        queuedAt: new Date(t0).toISOString(),
+      },
+    ]);
+    expect(byCode?.lookupSource).toBe("manual_code");
+    expect(byCode?.participant.events[0]?.queuedOffline).toBe(true);
+
+    // Queue persistence + conflict reconciliation
+    const queue = [
+      {
+        clientEntryId: "c1",
+        registrationId: "reg-1",
+        eventId: "ev-1",
+        eventTitle: "Hackathon",
+        participantCode: "TK3-ABC123",
+        fullName: "Aarav Sharma",
+        idCardIssued: true,
+        lookupSource: "manual_code",
+        queuedAt: new Date(t0).toISOString(),
+      },
+      {
+        clientEntryId: "c2",
+        registrationId: "reg-2",
+        eventId: "ev-1",
+        eventTitle: "Hackathon",
+        participantCode: "TK3-XYZ999",
+        fullName: "Diya Verma",
+        idCardIssued: false,
+        lookupSource: "qr_unverified_offline",
+        queuedAt: new Date(t0).toISOString(),
+      },
+    ];
+    await saveEncryptedOfflineQueue("staff-1", queue, localStore, sessionStore, t0);
+    const restoredQ = await loadEncryptedOfflineQueue(
+      "staff-1",
+      localStore,
+      sessionStore,
+      t0 + 1000,
+    );
+    expect(restoredQ).toHaveLength(2);
+
+    const rec = reconcileSyncedQueue(restoredQ, [
+      {
+        clientEntryId: "c1",
+        registrationId: "reg-1",
+        outcome: "already_entered",
+        eventTitle: "Hackathon",
+      },
+    ]);
+    expect(rec.conflictItems).toHaveLength(1);
+    expect(rec.remainingQueue).toHaveLength(1);
+    expect(rec.remainingQueue[0]?.clientEntryId).toBe("c2");
+
+    // Auto-expires cleanly
+    expect(
+      await loadEncryptedOfflineRoster("staff-1", localStore, sessionStore, t0 + 700_000),
+    ).toBeNull();
+    clearOfflineDeskStorage("staff-1", localStore, sessionStore);
+
+    // Client offline module must NEVER reference ENTRY_QR_SECRET
+    const offlineSrc = fs.readFileSync(path.join(ROOT, "src/lib/offline-scan-desk.ts"), "utf8");
+    expect(offlineSrc).not.toContain("createHmac");
+    expect(offlineSrc).not.toContain("process.env");
   });
 });

@@ -1,7 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { attachAdminAuth, requireAdminAuth } from "@/lib/admin-auth-middleware";
+import {
+  attachAdminAuth,
+  invalidateStaffAuthCache,
+  requireAdminAuth,
+} from "@/lib/admin-auth-middleware";
 import { isAdminOrSuperAdminRole } from "@/lib/admin-setup-status";
 import { sanitizeCsvCell } from "@/lib/csv";
 import {
@@ -10,6 +14,7 @@ import {
   INVALID_QR_MESSAGE,
   parseEntryQrToken,
   signEntryQrToken,
+  validateQrTokenPreDb,
   verifyEntryQrToken,
 } from "@/lib/entry-qr.server";
 import {
@@ -82,23 +87,29 @@ function safeErr(err: unknown, fallback: string): string {
   return serializeServerError(err, fallback).message;
 }
 
-async function checkActiveCoordinatorOrAdmin(
-  supabaseAdmin: unknown,
-  userId: string,
-  roles: readonly string[],
-): Promise<{ isAdmin: boolean; coordinatorId: string | null }> {
-  if (isAdminOrSuperAdminRole(roles)) {
-    return { isAdmin: true, coordinatorId: null };
+const STEP_CACHE_TTL_MS = 30_000;
+let cachedQrStep: { value: number; expiresAt: number } | null = null;
+
+function readCachedQrStepSeconds(now = Date.now()): number | null {
+  if (!cachedQrStep || cachedQrStep.expiresAt <= now) return null;
+  return cachedQrStep.value;
+}
+
+function writeCachedQrStepSeconds(stepSeconds: number, now = Date.now()): void {
+  if (Number.isFinite(stepSeconds) && stepSeconds >= 300 && stepSeconds <= 600) {
+    cachedQrStep = { value: Math.floor(stepSeconds), expiresAt: now + STEP_CACHE_TTL_MS };
   }
-  const { data: coord } = await asDyn(supabaseAdmin)
-    .from("coordinators")
-    .select("id, status")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (!coord || coord["status"] !== "active") {
-    throw new AppError("UNAUTHENTICATED", "Your coordinator account is not active.", 403);
+}
+
+function decodeHexOrBytesSecret(rawSecret: unknown): Uint8Array | null {
+  if (typeof rawSecret === "string") {
+    const hex = rawSecret.startsWith("\\x") ? rawSecret.slice(2) : rawSecret;
+    return hexToBytes(hex);
   }
-  return { isAdmin: false, coordinatorId: String(coord["id"]) };
+  if (rawSecret instanceof Uint8Array) {
+    return rawSecret;
+  }
+  return null;
 }
 
 async function signShortAvatarUrl(
@@ -111,66 +122,6 @@ async function signShortAvatarUrl(
     .createSignedUrl(avatarPath, 60);
   if (error || !data?.signedUrl) return null;
   return data.signedUrl;
-}
-
-async function lookupAndVerifyToken(params: {
-  supabaseAdmin: Awaited<ReturnType<typeof getSupabaseAdminSafe>>;
-  token: string;
-  rootSecret: string;
-}): Promise<
-  { valid: true; userId: string; publicId: string; step: number } | { valid: false; error: string }
-> {
-  const parsed = parseEntryQrToken(params.token);
-  const db = asDyn(params.supabaseAdmin);
-
-  let keyRow: DynRow | null = null;
-  if (parsed) {
-    const res = await db
-      .from("participant_qr_keys")
-      .select("user_id, public_id, secret, rotation")
-      .eq("public_id", parsed.publicId)
-      .maybeSingle();
-    keyRow = res.data;
-  }
-
-  const { data: settingsRow } = await params.supabaseAdmin
-    .from("settings")
-    .select("entry_qr_step_seconds" as never)
-    .eq("id", 1)
-    .maybeSingle();
-  const stepSeconds = Number(
-    (settingsRow as unknown as { entry_qr_step_seconds?: number } | null)?.entry_qr_step_seconds ??
-      300,
-  );
-
-  // Supabase returns bytea either as "\x<hex>" or Buffer/Uint8Array depending on client
-  let participantSecret: Uint8Array | null = null;
-  const rawSecret = keyRow?.["secret"];
-  if (typeof rawSecret === "string") {
-    const hex = rawSecret.startsWith("\\x") ? rawSecret.slice(2) : rawSecret;
-    participantSecret = hexToBytes(hex);
-  } else if (rawSecret instanceof Uint8Array) {
-    participantSecret = rawSecret;
-  }
-
-  const verified = await verifyEntryQrToken({
-    token: params.token,
-    rootSecret: params.rootSecret,
-    participantSecret,
-    rotation: Number(keyRow?.["rotation"] ?? 0),
-    stepSeconds,
-  });
-
-  if (!verified.valid || !keyRow?.["user_id"]) {
-    return { valid: false, error: INVALID_QR_MESSAGE };
-  }
-
-  return {
-    valid: true,
-    userId: String(keyRow["user_id"]),
-    publicId: verified.publicId,
-    step: verified.step,
-  };
 }
 
 // ===========================================================================
@@ -334,12 +285,14 @@ export const getMyEventContacts = createServerFn({ method: "POST" })
 
 const tokenSchema = z.object({
   token: z.string().trim().min(10).max(120),
+  deviceId: z.string().trim().max(64).optional(),
 });
 
 const confirmEntrySchema = z.object({
   token: z.string().trim().min(10).max(120),
   registrationIds: z.array(z.string().uuid()).min(1).max(20),
   idCardIssued: z.boolean().default(false),
+  deviceId: z.string().trim().max(64).optional(),
 });
 
 const manualOverrideSchema = z.object({
@@ -348,9 +301,11 @@ const manualOverrideSchema = z.object({
   reason: z.string().trim().min(10, "Reason must be at least 10 characters.").max(300),
 });
 
+// Lockout is strictly keyed per authenticated staff UUID (never IP) to protect campus NAT.
 async function recordInvalidScanOrCheckLock(
   db: DynClient,
   verifierId: string,
+  deviceId?: string,
 ): Promise<{ locked: boolean; retryAfter?: number }> {
   const invalidRes = await db.rpc("check_rate_limit", {
     _key: `entry_scan_invalid:${verifierId}`,
@@ -365,7 +320,11 @@ async function recordInvalidScanOrCheckLock(
         actor_id: verifierId,
         action: "entry.verifier_lockout",
         table_name: "event_entries",
-        new_data: { retry_after_seconds: invalidRetryAfter },
+        record_id: verifierId,
+        changes: {
+          retry_after_seconds: invalidRetryAfter,
+          ...(deviceId ? { device_id: deviceId } : {}),
+        },
       })
       .select("id")
       .single()
@@ -381,40 +340,97 @@ export const previewEntry = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     try {
       const rootSecret = getEntryQrSecret();
-      const db = asDyn(context.supabaseAdmin);
-      const { isAdmin } = await checkActiveCoordinatorOrAdmin(
-        context.supabaseAdmin,
-        context.adminUserId,
-        context.roles,
-      );
+      if (!data.success) {
+        return { ok: false as const, message: INVALID_QR_MESSAGE };
+      }
 
-      const scanRate = await db.rpc("check_rate_limit", {
-        _key: `entry_scan:${context.adminUserId}`,
-        _max: 60,
-        _window_seconds: 60,
-      });
+      // Pre-DB gate: reject malformed or expired tokens before touching Postgres.
+      const preCheck = validateQrTokenPreDb(data.data.token, readCachedQrStepSeconds());
+      if (!preCheck.valid) {
+        await verifyEntryQrToken({
+          token: data.data.token,
+          rootSecret,
+          participantSecret: null,
+          stepSeconds: readCachedQrStepSeconds() ?? 300,
+        });
+        return { ok: false as const, message: INVALID_QR_MESSAGE };
+      }
+
+      const db = asDyn(context.supabaseAdmin);
+      const [scanRate, previewRpc] = await Promise.all([
+        db.rpc("check_rate_limit", {
+          _key: `entry_scan:${context.adminUserId}`,
+          _max: 60,
+          _window_seconds: 60,
+        }),
+        db.rpc("gate_scan_preview_context", {
+          _staff: context.adminUserId,
+          _public_id: preCheck.parsed.publicId,
+        }),
+      ]);
+
       const scanRetryAfter = getRateLimitRetryAfter(scanRate);
       if (scanRetryAfter !== null) {
         return { ok: false as const, message: `Too many scans. Retry in ${scanRetryAfter}s.` };
       }
 
-      if (!data.success) {
-        const lock = await recordInvalidScanOrCheckLock(db, context.adminUserId);
-        return {
-          ok: false as const,
-          message: lock.locked
-            ? `Scanner locked for ${Math.ceil((lock.retryAfter ?? 300) / 60)} minutes after repeated invalid scans.`
-            : INVALID_QR_MESSAGE,
-        };
+      if (previewRpc.error || !previewRpc.data) {
+        return { ok: false as const, message: "Could not verify entry pass right now." };
       }
 
-      const verified = await lookupAndVerifyToken({
-        supabaseAdmin: context.supabaseAdmin,
+      const ctx = previewRpc.data as {
+        ok?: boolean;
+        reason?: string;
+        stepSeconds?: number;
+        key?: {
+          userId: string;
+          publicId: string;
+          secretHex: string;
+          rotation: number;
+        } | null;
+        participant?: {
+          userId: string;
+          participantCode: string;
+          fullName: string;
+          college: string;
+          branch: string;
+          year: string;
+          avatarPath: string | null;
+          paymentStatus: string;
+          isBlocked: boolean;
+          deleted: boolean;
+        } | null;
+        matchingEvents?: Array<{
+          registrationId: string;
+          eventId: string;
+          eventTitle: string;
+          status: "can_enter" | "already_entered";
+          enteredAt: string | null;
+        }>;
+      };
+
+      if (ctx.ok === false && ctx.reason === "not_allowed") {
+        throw new AppError("UNAUTHENTICATED", "Your coordinator account is not active.", 403);
+      }
+
+      const stepSeconds = Number(ctx.stepSeconds ?? 300);
+      writeCachedQrStepSeconds(stepSeconds);
+
+      const participantSecret = ctx.key ? decodeHexOrBytesSecret(ctx.key.secretHex) : null;
+      const verified = await verifyEntryQrToken({
         token: data.data.token,
         rootSecret,
+        participantSecret,
+        rotation: Number(ctx.key?.rotation ?? 0),
+        stepSeconds,
       });
-      if (!verified.valid) {
-        const lock = await recordInvalidScanOrCheckLock(db, context.adminUserId);
+
+      if (!verified.valid || !ctx.key?.userId) {
+        const lock = await recordInvalidScanOrCheckLock(
+          db,
+          context.adminUserId,
+          data.data.deviceId,
+        );
         return {
           ok: false as const,
           message: lock.locked
@@ -423,74 +439,29 @@ export const previewEntry = createServerFn({ method: "POST" })
         };
       }
 
-      const { data: participant } = await db
-        .from("participants")
-        .select(
-          "user_id, participant_code, full_name, college, branch, year, avatar_path, payment_status, is_blocked",
-        )
-        .eq("user_id", verified.userId)
-        .maybeSingle();
-
-      if (!participant || participant["is_blocked"] === true) {
+      const participant = ctx.participant;
+      if (!participant || participant.isBlocked || participant.deleted) {
         return { ok: false as const, message: "Participant account is blocked or unavailable." };
       }
-      if (participant["payment_status"] !== "paid") {
+      if (participant.paymentStatus !== "paid") {
         return { ok: false as const, message: "Payment not completed for this participant." };
       }
 
-      const [statusRes, assignedRes, avatarSignedUrl] = await Promise.all([
-        db.rpc("my_entry_status", { _user: verified.userId }),
-        db.rpc("my_assigned_events", { _staff: context.adminUserId }),
-        signShortAvatarUrl(
-          context.supabaseAdmin,
-          participant["avatar_path"] ? String(participant["avatar_path"]) : null,
-        ),
-      ]);
-
-      const participantEvents = ((
-        statusRes.data as { events?: Array<Record<string, unknown>> } | null
-      )?.events ?? []) as Array<{
-        registrationId: string;
-        eventId: string;
-        eventTitle: string;
-        entered: boolean;
-        enteredAt: string | null;
-      }>;
-
-      const approvedEventIds = new Set<string>();
-      if (isAdmin) {
-        for (const ev of participantEvents) approvedEventIds.add(ev.eventId);
-      } else {
-        const assignedRows = (Array.isArray(assignedRes.data) ? assignedRes.data : []) as Array<{
-          event_id: string;
-          can_scan_entry: boolean;
-        }>;
-        for (const row of assignedRows) {
-          if (row.can_scan_entry) approvedEventIds.add(row.event_id);
-        }
-      }
-
-      const matchingEvents = participantEvents
-        .filter((ev) => approvedEventIds.has(ev.eventId))
-        .map((ev) => ({
-          registrationId: ev.registrationId,
-          eventId: ev.eventId,
-          eventTitle: ev.eventTitle,
-          status: ev.entered ? ("already_entered" as const) : ("can_enter" as const),
-          enteredAt: ev.enteredAt,
-        }));
+      const avatarSignedUrl = participant.avatarPath
+        ? await signShortAvatarUrl(context.supabaseAdmin, participant.avatarPath)
+        : null;
 
       return {
         ok: true as const,
         participant: {
-          fullName: String(participant["full_name"] ?? "Participant"),
-          participantCode: String(participant["participant_code"] ?? ""),
-          college: String(participant["college"] ?? ""),
-          branch: String(participant["branch"] ?? ""),
-          year: String(participant["year"] ?? ""),
+          fullName: participant.fullName || "Participant",
+          participantCode: participant.participantCode || "",
+          college: participant.college || "",
+          branch: participant.branch || "",
+          year: participant.year || "",
           avatarUrl: avatarSignedUrl,
         },
-        matchingEvents,
+        matchingEvents: Array.isArray(ctx.matchingEvents) ? ctx.matchingEvents : [],
       };
     } catch (err) {
       return { ok: false as const, message: safeErr(err, INVALID_QR_MESSAGE) };
@@ -503,34 +474,67 @@ export const confirmEntry = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     try {
       const rootSecret = getEntryQrSecret();
-      const db = asDyn(context.supabaseAdmin);
-      await checkActiveCoordinatorOrAdmin(
-        context.supabaseAdmin,
-        context.adminUserId,
-        context.roles,
-      );
+      if (!data.success) {
+        return { ok: false as const, message: INVALID_QR_MESSAGE };
+      }
 
-      const scanRate = await db.rpc("check_rate_limit", {
-        _key: `entry_scan:${context.adminUserId}`,
-        _max: 60,
-        _window_seconds: 60,
-      });
+      const preCheck = validateQrTokenPreDb(data.data.token, readCachedQrStepSeconds());
+      if (!preCheck.valid) {
+        await verifyEntryQrToken({
+          token: data.data.token,
+          rootSecret,
+          participantSecret: null,
+          stepSeconds: readCachedQrStepSeconds() ?? 300,
+        });
+        return { ok: false as const, message: INVALID_QR_MESSAGE };
+      }
+
+      const db = asDyn(context.supabaseAdmin);
+      const [scanRate, keyRpc] = await Promise.all([
+        db.rpc("check_rate_limit", {
+          _key: `entry_scan:${context.adminUserId}`,
+          _max: 60,
+          _window_seconds: 60,
+        }),
+        db.rpc("gate_scan_key_for_confirm", {
+          _public_id: preCheck.parsed.publicId,
+        }),
+      ]);
+
       const scanRetryAfter = getRateLimitRetryAfter(scanRate);
       if (scanRetryAfter !== null) {
         return { ok: false as const, message: `Too many scans. Retry in ${scanRetryAfter}s.` };
       }
 
-      if (!data.success) {
-        return { ok: false as const, message: INVALID_QR_MESSAGE };
-      }
+      const keyPayload = (keyRpc.data ?? {}) as {
+        stepSeconds?: number;
+        key?: {
+          userId: string;
+          publicId: string;
+          secretHex: string;
+          rotation: number;
+        } | null;
+      };
+      const stepSeconds = Number(keyPayload.stepSeconds ?? 300);
+      writeCachedQrStepSeconds(stepSeconds);
 
-      const verified = await lookupAndVerifyToken({
-        supabaseAdmin: context.supabaseAdmin,
+      const participantSecret = keyPayload.key
+        ? decodeHexOrBytesSecret(keyPayload.key.secretHex)
+        : null;
+      const verified = await verifyEntryQrToken({
         token: data.data.token,
         rootSecret,
+        participantSecret,
+        rotation: Number(keyPayload.key?.rotation ?? 0),
+        stepSeconds,
       });
-      if (!verified.valid) {
-        const lock = await recordInvalidScanOrCheckLock(db, context.adminUserId);
+
+      if (!verified.valid || !keyPayload.key?.userId) {
+        const lock = await recordInvalidScanOrCheckLock(
+          db,
+          context.adminUserId,
+          data.data.deviceId,
+        );
         return {
           ok: false as const,
           message: lock.locked
@@ -556,7 +560,7 @@ export const confirmEntry = createServerFn({ method: "POST" })
           registrationId: string;
           eventId?: string;
           eventTitle?: string;
-          outcome: "entered" | "already_entered" | "rejected";
+          outcome: "entered" | "already_entered" | "not_registered" | "not_allowed" | "rejected";
           enteredAt?: string;
           reason?: string;
         }>;
@@ -631,11 +635,7 @@ export const getMyPortalEvents = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
   .handler(async ({ context }) => {
     try {
-      const { isAdmin } = await checkActiveCoordinatorOrAdmin(
-        context.supabaseAdmin,
-        context.adminUserId,
-        context.roles,
-      );
+      const isAdmin = isAdminOrSuperAdminRole(context.roles);
       if (isAdmin) {
         const { data, error } = await asDyn(context.supabaseAdmin)
           .from("events")
@@ -704,11 +704,6 @@ export const getEventPortal = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     if (!data.success) return { ok: false as const, message: "Invalid filter parameters." };
     try {
-      await checkActiveCoordinatorOrAdmin(
-        context.supabaseAdmin,
-        context.adminUserId,
-        context.roles,
-      );
       const res = await asDyn(context.supabaseAdmin).rpc("event_portal_participants", {
         _staff: context.adminUserId,
         _event: data.data.eventId,
@@ -756,11 +751,6 @@ export const getEventPortalStats = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     if (!data.success) return { ok: false as const, message: "Invalid event ID." };
     try {
-      await checkActiveCoordinatorOrAdmin(
-        context.supabaseAdmin,
-        context.adminUserId,
-        context.roles,
-      );
       const res = await asDyn(context.supabaseAdmin).rpc("event_portal_stats", {
         _staff: context.adminUserId,
         _event: data.data.eventId,
@@ -782,11 +772,6 @@ export const exportMyEventParticipants = createServerFn({ method: "POST" })
     if (!data.success) return { ok: false as const, message: "Invalid event ID." };
     try {
       const db = asDyn(context.supabaseAdmin);
-      await checkActiveCoordinatorOrAdmin(
-        context.supabaseAdmin,
-        context.adminUserId,
-        context.roles,
-      );
 
       const rateRes = await db.rpc("check_rate_limit", {
         _key: `portal_export:${context.adminUserId}`,
@@ -864,7 +849,7 @@ export const exportMyEventParticipants = createServerFn({ method: "POST" })
           action: "portal.export",
           table_name: "event_registrations",
           record_id: data.data.eventId,
-          new_data: { row_count: allItems.length },
+          changes: { row_count: allItems.length },
         })
         .select("id")
         .single()
@@ -932,17 +917,20 @@ export const updateCoordinatorAssignmentAdmin = createServerFn({ method: "POST" 
     const v = data.data;
     const db = asDyn(context.supabaseAdmin);
 
-    const { error: coordErr } = await db
+    const { data: coordUpdated, error: coordErr } = await db
       .from("coordinators")
       .update({
         public_contact_phone: v.publicContactPhone || null,
         show_contact_to_entered: v.showContactToEntered,
       })
       .eq("id", v.coordinatorId)
-      .select("id")
+      .select("id, user_id")
       .single();
 
     if (coordErr) return { ok: false as const, message: coordErr.message };
+    if (coordUpdated?.["user_id"]) {
+      invalidateStaffAuthCache(String(coordUpdated["user_id"]));
+    }
 
     await db.from("coordinator_events").delete().eq("coordinator_id", v.coordinatorId);
 
@@ -1006,4 +994,154 @@ export const getAdminEntryOverview = createServerFn({ method: "POST" })
     );
 
     return { ok: true as const, rows: stats };
+  });
+
+export const downloadOfflineRoster = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    try {
+      const db = asDyn(context.supabaseAdmin);
+      const rateRes = await db.rpc("check_rate_limit", {
+        _key: `offline_roster:${context.adminUserId}`,
+        _max: 12,
+        _window_seconds: 3600,
+      });
+      const retryAfter = getRateLimitRetryAfter(rateRes);
+      if (retryAfter !== null) {
+        return {
+          ok: false as const,
+          message: `Offline roster download limit reached. Retry in ${retryAfter}s.`,
+        };
+      }
+
+      const rpcRes = await db.rpc("gate_offline_roster", {
+        _staff: context.adminUserId,
+      });
+      if (rpcRes.error || !rpcRes.data) {
+        return {
+          ok: false as const,
+          message: rpcRes.error?.message || "Could not prepare offline gate roster.",
+        };
+      }
+
+      const payload = rpcRes.data as {
+        ok?: boolean;
+        reason?: string;
+        generatedAt?: string;
+        ttlSeconds?: number;
+        events?: Array<{
+          eventId: string;
+          title: string;
+          checkinOpensAt: string | null;
+          checkinClosesAt: string | null;
+        }>;
+        participants?: Array<{
+          publicId: string | null;
+          participantCode: string;
+          fullName: string;
+          college: string;
+          branch: string;
+          year: string;
+          events: Array<{
+            registrationId: string;
+            eventId: string;
+            eventTitle: string;
+            entered: boolean;
+            enteredAt: string | null;
+          }>;
+        }>;
+      };
+
+      if (!payload.ok) {
+        return {
+          ok: false as const,
+          message: "No gate scan events are assigned to your account.",
+        };
+      }
+
+      const events = payload.events ?? [];
+      const participants = payload.participants ?? [];
+
+      await db.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: "offline_roster.download",
+        table_name: "event_entries",
+        record_id: context.adminUserId,
+        changes: {
+          new: { eventCount: events.length, participantCount: participants.length },
+        },
+      });
+
+      return {
+        ok: true as const,
+        staffUserId: context.adminUserId,
+        generatedAt: payload.generatedAt ?? new Date().toISOString(),
+        ttlSeconds: Number(payload.ttlSeconds ?? 14400),
+        events,
+        participants,
+      };
+    } catch (err) {
+      return { ok: false as const, message: safeErr(err, "Could not download offline roster.") };
+    }
+  });
+
+const syncOfflineSchema = z.object({
+  entries: z
+    .array(
+      z.object({
+        clientEntryId: z.string().min(1).max(64),
+        registrationId: z.string().uuid(),
+        idCardIssued: z.boolean(),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+
+export const syncOfflineEntries = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => syncOfflineSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    if (!data.success) {
+      return { ok: false as const, message: "Invalid offline queue payload." };
+    }
+    try {
+      const db = asDyn(context.supabaseAdmin);
+      const rateRes = await db.rpc("check_rate_limit", {
+        _key: `offline_sync:${context.adminUserId}`,
+        _max: 60,
+        _window_seconds: 60,
+      });
+      const retryAfter = getRateLimitRetryAfter(rateRes);
+      if (retryAfter !== null) {
+        return { ok: false as const, message: `Too many sync attempts. Retry in ${retryAfter}s.` };
+      }
+
+      const rpcRes = await db.rpc("confirm_offline_entries_batch", {
+        _verifier: context.adminUserId,
+        _items: data.data.entries,
+      });
+      if (rpcRes.error) {
+        return { ok: false as const, message: rpcRes.error.message };
+      }
+
+      const payload = (rpcRes.data ?? { results: [] }) as {
+        results?: Array<{
+          clientEntryId: string;
+          registrationId: string;
+          eventId?: string;
+          eventTitle?: string;
+          outcome: "entered" | "already_entered" | "not_registered" | "not_allowed" | "rejected";
+          enteredAt?: string;
+          reason?: string;
+        }>;
+      };
+
+      return {
+        ok: true as const,
+        results: payload.results ?? [],
+      };
+    } catch (err) {
+      return { ok: false as const, message: safeErr(err, "Could not sync offline entries.") };
+    }
   });

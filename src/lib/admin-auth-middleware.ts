@@ -8,6 +8,57 @@ import { getServerEnv, getSupabaseAdminSafe } from "@/lib/server-env";
 import type { Database } from "@/integrations/supabase/types";
 
 export const ADMIN_AUTH_HEADER = "X-Admin-Authorization";
+export const STAFF_AUTH_CACHE_TTL_MS = 30_000;
+const MAX_STAFF_CACHE_ENTRIES = 500;
+
+interface CachedStaffContext {
+  roles: string[];
+  permissions: string[];
+  expiresAt: number;
+}
+
+const staffAuthCache = new Map<string, CachedStaffContext>();
+
+/** Invalidates short-lived per-user isolate staff auth cache (never cached across users). */
+export function invalidateStaffAuthCache(userId?: string): void {
+  if (userId) {
+    staffAuthCache.delete(userId);
+    return;
+  }
+  staffAuthCache.clear();
+}
+
+function readStaffAuthCache(userId: string, now = Date.now()): CachedStaffContext | null {
+  const entry = staffAuthCache.get(userId);
+  if (!entry) return null;
+  if (entry.expiresAt <= now) {
+    staffAuthCache.delete(userId);
+    return null;
+  }
+  return entry;
+}
+
+function writeStaffAuthCache(
+  userId: string,
+  roles: string[],
+  permissions: string[],
+  now = Date.now(),
+): void {
+  if (staffAuthCache.size >= MAX_STAFF_CACHE_ENTRIES) {
+    for (const [key, val] of staffAuthCache) {
+      if (val.expiresAt <= now) staffAuthCache.delete(key);
+    }
+    if (staffAuthCache.size >= MAX_STAFF_CACHE_ENTRIES) {
+      const oldestKey = staffAuthCache.keys().next().value;
+      if (oldestKey) staffAuthCache.delete(oldestKey);
+    }
+  }
+  staffAuthCache.set(userId, {
+    roles: [...roles],
+    permissions: [...permissions],
+    expiresAt: now + STAFF_AUTH_CACHE_TTL_MS,
+  });
+}
 
 const LEGACY_ADMIN_FALLBACK_PERMS = [
   "dashboard.view",
@@ -132,6 +183,74 @@ export const requireAdminAuth = createMiddleware({ type: "function" }).server(as
 
   const supabaseAdmin = await getSupabaseAdminSafe();
 
+  const cached = readStaffAuthCache(adminUserId);
+  if (cached) {
+    return next({
+      context: {
+        adminUserId,
+        roles: cached.roles,
+        permissions: cached.permissions,
+        supabaseAdmin,
+      },
+    });
+  }
+
+  // Fast single-hop staff auth lookup via 0026_gate_scan_perf.sql
+  const ctxRpc = await (
+    supabaseAdmin as unknown as {
+      rpc: (
+        fn: string,
+        args: Record<string, unknown>,
+      ) => Promise<{
+        data: {
+          roles?: unknown;
+          coordinatorStatus?: unknown;
+          permissions?: unknown;
+        } | null;
+        error: { message: string } | null;
+      }>;
+    }
+  ).rpc("get_staff_auth_context", { _user_id: adminUserId });
+
+  if (!ctxRpc.error && ctxRpc.data && Array.isArray(ctxRpc.data.roles)) {
+    const staffRoles = ctxRpc.data.roles.map((r) => String(r)).filter((role) => role !== "user");
+    if (staffRoles.length === 0) {
+      throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
+    }
+    if (
+      staffRoles.length === 1 &&
+      staffRoles[0] === "coordinator" &&
+      ctxRpc.data.coordinatorStatus !== "active"
+    ) {
+      throw new AppError(
+        "UNAUTHENTICATED",
+        "Your coordinator account is disabled or not yet active.",
+        403,
+      );
+    }
+    const rawPerms = Array.isArray(ctxRpc.data.permissions)
+      ? ctxRpc.data.permissions.map((p) => String(p))
+      : [];
+    const permissions =
+      rawPerms.length > 0
+        ? rawPerms
+        : staffRoles.includes("admin") || staffRoles.includes("super_admin")
+          ? [...LEGACY_ADMIN_FALLBACK_PERMS]
+          : [];
+    if (permissions.length === 0) {
+      throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
+    }
+    writeStaffAuthCache(adminUserId, staffRoles, permissions);
+    return next({
+      context: {
+        adminUserId,
+        roles: staffRoles,
+        permissions,
+        supabaseAdmin,
+      },
+    });
+  }
+
   const { data: roleRows, error: rolesErr } = await supabaseAdmin
     .from("user_roles")
     .select("role")
@@ -202,6 +321,8 @@ export const requireAdminAuth = createMiddleware({ type: "function" }).server(as
   } else {
     throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
   }
+
+  writeStaffAuthCache(adminUserId, staffRoles, permissions);
 
   return next({
     context: {

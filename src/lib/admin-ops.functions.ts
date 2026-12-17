@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   assertAdminPermission,
   attachAdminAuth,
+  invalidateStaffAuthCache,
   requireAdminAuth,
 } from "@/lib/admin-auth-middleware";
 import {
@@ -1285,14 +1286,17 @@ export const toggleCoordinatorStatusAdmin = createServerFn({ method: "POST" })
       return { ok: false as const, message: "Invalid status input." };
     }
 
-    const { error } = await asDyn(context.supabaseAdmin)
+    const { data: updatedCoord, error } = await asDyn(context.supabaseAdmin)
       .from("coordinators")
       .update({ status: data.data.status })
       .eq("id", data.data.coordinatorId)
-      .select("id")
+      .select("id, user_id")
       .single();
 
     if (error) return { ok: false as const, message: error.message };
+    if (updatedCoord?.["user_id"]) {
+      invalidateStaffAuthCache(String(updatedCoord["user_id"]));
+    }
     return {
       ok: true as const,
       message:
@@ -1379,6 +1383,7 @@ export const revokeStaffRoleAdmin = createServerFn({ method: "POST" })
       _target: data.data.userId,
     });
     if (error) return { ok: false as const, message: error.message };
+    invalidateStaffAuthCache(data.data.userId);
     return { ok: true as const, message: "Staff access deactivated." };
   });
 

@@ -150,6 +150,45 @@ export function parseEntryQrToken(
   return { publicId, step, macBytes };
 }
 
+export function isStepWithinWindow(step: number, stepSeconds = 300, nowMs = Date.now()): boolean {
+  const safeStepSec = Math.max(300, Math.min(600, Math.floor(stepSeconds)));
+  const currentStep = Math.floor(Math.floor(nowMs / 1000) / safeStepSec);
+  return step === currentStep || step === currentStep - 1;
+}
+
+/**
+ * Validates token format and coarse rotation step expiry BEFORE touching any database.
+ * Prevents expired or malformed tokens from consuming Postgres/PostgREST capacity.
+ */
+export function validateQrTokenPreDb(
+  token: string,
+  knownStepSeconds: number | null = null,
+  nowMs = Date.now(),
+):
+  | { valid: true; parsed: { publicId: string; step: number; macBytes: Uint8Array } }
+  | { valid: false; reason: "malformed" | "expired" } {
+  const parsed = parseEntryQrToken(token);
+  if (!parsed) {
+    return { valid: false, reason: "malformed" };
+  }
+  if (knownStepSeconds !== null) {
+    if (!isStepWithinWindow(parsed.step, knownStepSeconds, nowMs)) {
+      return { valid: false, reason: "expired" };
+    }
+    return { valid: true, parsed };
+  }
+  const nowSec = Math.floor(nowMs / 1000);
+  const candidateStepSeconds = parsed.step > 0 ? Math.floor(nowSec / parsed.step) : 0;
+  if (
+    candidateStepSeconds < 300 ||
+    candidateStepSeconds > 600 ||
+    !isStepWithinWindow(parsed.step, candidateStepSeconds, nowMs)
+  ) {
+    return { valid: false, reason: "expired" };
+  }
+  return { valid: true, parsed };
+}
+
 /**
  * Verifies an entry QR token against current step and immediate previous step (grace).
  * Performs dummy work on malformed tokens and returns a uniform error on all failures.
