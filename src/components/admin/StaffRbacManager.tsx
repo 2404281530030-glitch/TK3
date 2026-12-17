@@ -150,7 +150,7 @@ export function StaffRbacManager({
   const [accFullName, setAccFullName] = useState("");
   const [accEmail, setAccEmail] = useState("");
   const [accPassword, setAccPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [showPassword, setShowPassword] = useState(true);
   const [accPhone, setAccPhone] = useState("");
   const [accRole, setAccRole] = useState<SelectableStaffRole | "">("");
   const [accEventIds, setAccEventIds] = useState<string[]>([]);
@@ -414,12 +414,16 @@ export function StaffRbacManager({
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <form onSubmit={handleCreateAccount} className="space-y-4">
+            <form onSubmit={handleCreateAccount} autoComplete="off" className="space-y-4">
               <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="coord-acc-name">Full Name</Label>
                   <Input
                     id="coord-acc-name"
+                    name="staff_member_full_name"
+                    autoComplete="off"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
                     required
                     value={accFullName}
                     onChange={(e) => setAccFullName(e.target.value)}
@@ -430,7 +434,11 @@ export function StaffRbacManager({
                   <Label htmlFor="coord-acc-email">Login Email ID</Label>
                   <Input
                     id="coord-acc-email"
+                    name="staff_member_contact_email"
                     type="email"
+                    autoComplete="new-password"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
                     required
                     value={accEmail}
                     onChange={(e) => setAccEmail(e.target.value)}
@@ -443,7 +451,11 @@ export function StaffRbacManager({
                     <div className="relative flex-1">
                       <Input
                         id="coord-acc-password"
+                        name="staff_member_temp_secret"
                         type={showPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        data-lpignore="true"
+                        data-1p-ignore="true"
                         required
                         minLength={12}
                         value={accPassword}
@@ -861,7 +873,11 @@ export function StaffRbacManager({
             <div className="min-w-[220px] flex-1">
               <Label>Staff Email</Label>
               <Input
+                name="staff_invite_contact_email"
                 type="email"
+                autoComplete="new-password"
+                data-lpignore="true"
+                data-1p-ignore="true"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="lead@kashiit.ac.in"
@@ -1022,13 +1038,17 @@ export function StaffRbacManager({
               the new password.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleResetPassword} className="space-y-3">
+          <form onSubmit={handleResetPassword} autoComplete="off" className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="reset-staff-pass">Temporary Password (min 12 characters)</Label>
               <div className="flex gap-2">
                 <Input
                   id="reset-staff-pass"
+                  name="staff_reset_temp_secret"
                   type="text"
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
                   required
                   minLength={12}
                   value={resetNewPass}
