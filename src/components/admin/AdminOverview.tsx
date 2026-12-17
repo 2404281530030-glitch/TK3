@@ -13,6 +13,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import {
+  type AdminAnalyticsSnapshot,
   buildCollegeEventBreakdown,
   buildCollegeLeaderboard,
   buildDailyRegistrationSeries,
@@ -96,6 +97,7 @@ export function AdminOverview({
   regs,
   teams,
   eventsMeta,
+  snapshot = null,
   loading,
   onNavigate,
 }: {
@@ -103,21 +105,31 @@ export function AdminOverview({
   regs: readonly AdminRegistrationRecord[];
   teams: readonly AdminTeamRecord[];
   eventsMeta: readonly AdminEventMetaRecord[];
+  snapshot?: AdminAnalyticsSnapshot | null;
   loading: boolean;
   onNavigate: (tab: string) => void;
 }) {
-  const summary = useMemo(() => buildPaymentBreakdown(people), [people]);
-  const dailySeries = useMemo(() => buildDailyRegistrationSeries(people, 14), [people]);
-  const eventRows = useMemo(
+  const localSummary = useMemo(() => buildPaymentBreakdown(people), [people]);
+  const localDailySeries = useMemo(() => buildDailyRegistrationSeries(people, 14), [people]);
+  const localEventRows = useMemo(
     () => buildEventPerformanceRows(eventsMeta, regs, teams, people),
     [eventsMeta, regs, teams, people],
   );
-  const topColleges = useMemo(() => buildCollegeLeaderboard(people, 6), [people]);
-  const collegeEventRows = useMemo(
+  const localTopColleges = useMemo(() => buildCollegeLeaderboard(people, 6), [people]);
+  const localCollegeEventRows = useMemo(
     () => buildCollegeEventBreakdown(people, regs, eventsMeta),
     [people, regs, eventsMeta],
   );
-  const distinctColleges = useMemo(() => extractDistinctColleges(people), [people]);
+  const localDistinctColleges = useMemo(() => extractDistinctColleges(people), [people]);
+
+  const summary = snapshot ? snapshot.summary : localSummary;
+  const dailySeries = snapshot ? snapshot.dailySeries : localDailySeries;
+  const eventRows = snapshot ? snapshot.eventRows : localEventRows;
+  const topColleges = snapshot ? snapshot.topColleges : localTopColleges;
+  const collegeEventRows = snapshot ? snapshot.collegeEventRows : localCollegeEventRows;
+  const distinctColleges = snapshot ? snapshot.distinctColleges : localDistinctColleges;
+  const totalRegsCount = snapshot ? snapshot.summary.totalRegistrations : regs.length;
+  const totalTeamsCount = snapshot ? snapshot.summary.totalTeams : teams.length;
 
   const [matrixCollege, setMatrixCollege] = useState("all");
   const [matrixEvent, setMatrixEvent] = useState("all");
@@ -144,17 +156,24 @@ export function AdminOverview({
     [filteredCollegeEventRows],
   );
 
-  const recentRegistrations = useMemo(() => people.slice(0, 6), [people]);
+  const recentRegistrations = useMemo(
+    () => (snapshot ? snapshot.recentRegistrations : people.slice(0, 6)),
+    [snapshot, people],
+  );
   const recentTransactions = useMemo(
     () =>
-      people.filter((p) => p.payment_status === "paid" || Boolean(p.razorpay_order_id)).slice(0, 6),
-    [people],
+      snapshot
+        ? snapshot.recentTransactions
+        : people
+            .filter((p) => p.payment_status === "paid" || Boolean(p.razorpay_order_id))
+            .slice(0, 6),
+    [snapshot, people],
   );
 
   const publishedEvents = eventsMeta.filter((e) => e.status === "published").length;
   const maxEventRegs = Math.max(1, ...eventRows.map((row) => row.registrations));
 
-  if (loading && people.length === 0) {
+  if (loading && people.length === 0 && !snapshot) {
     return (
       <div className="space-y-6">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -197,8 +216,8 @@ export function AdminOverview({
         />
         <KpiCard
           label="Event Entries"
-          value={regs.length.toLocaleString("en-IN")}
-          hint={`${publishedEvents} live events · ${teams.length} teams`}
+          value={totalRegsCount.toLocaleString("en-IN")}
+          hint={`${publishedEvents} live events · ${totalTeamsCount} teams`}
           icon={CalendarDays}
           accentClass="bg-azure/12 text-azure"
         />

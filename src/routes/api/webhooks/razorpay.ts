@@ -77,17 +77,30 @@ export const Route = createFileRoute("/api/webhooks/razorpay")({
           rpc: (
             fn: string,
             args: Record<string, unknown>,
-          ) => Promise<{ error: { message: string } | null }>;
+          ) => Promise<{ data?: unknown; error: { message: string } | null }>;
         };
 
-        await rpc
-          .rpc("record_payment_event", {
+        let isDuplicateEvent = false;
+        try {
+          const recRes = await rpc.rpc("record_payment_event", {
             _gateway_event_id: eventId,
             _event_type: eventName,
             _payload: parsed as unknown as Record<string, unknown>,
             _signature_valid: true,
-          })
-          .catch(() => {});
+          });
+          if (!recRes.error && recRes.data === false) {
+            isDuplicateEvent = true;
+          }
+        } catch {
+          // Proceed cleanly if idempotency log transiently fails
+        }
+
+        if (isDuplicateEvent) {
+          return new Response(JSON.stringify({ ok: true, duplicate: true }), {
+            status: 200,
+            headers: { "content-type": "application/json", "cache-control": "no-store" },
+          });
+        }
 
         const paymentEntity = parsed.payload?.payment?.entity;
         if (
@@ -96,29 +109,37 @@ export const Route = createFileRoute("/api/webhooks/razorpay")({
           paymentEntity.order_id &&
           typeof paymentEntity.amount === "number"
         ) {
-          await rpc
-            .rpc("finalize_payment", {
+          let finalizedViaRpc = false;
+          try {
+            const finalizeRes = await rpc.rpc("finalize_payment", {
               _gateway_order_id: paymentEntity.order_id,
               _gateway_payment_id: paymentEntity.id,
               _amount_paise: paymentEntity.amount,
               _currency: paymentEntity.currency ?? "INR",
               _method: paymentEntity.method ?? "razorpay",
               _source: "webhook",
-            })
-            .catch(() => {});
+            });
+            if (!finalizeRes.error) {
+              finalizedViaRpc = true;
+            }
+          } catch {
+            finalizedViaRpc = false;
+          }
 
-          // Also keep legacy participants record synchronized on pre-0015 schemas
-          await supabaseAdmin
-            .from("participants")
-            .update({
-              payment_status: "paid",
-              razorpay_payment_id: paymentEntity.id,
-              amount_paid: Math.round(paymentEntity.amount / 100),
-              paid_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            })
-            .eq("razorpay_order_id", paymentEntity.order_id)
-            .neq("payment_status", "paid");
+          // Run legacy participant sync only when finalize_payment did not already update it (e.g. pass-only orders)
+          if (!finalizedViaRpc) {
+            await supabaseAdmin
+              .from("participants")
+              .update({
+                payment_status: "paid",
+                razorpay_payment_id: paymentEntity.id,
+                amount_paid: Math.round(paymentEntity.amount / 100),
+                paid_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              })
+              .eq("razorpay_order_id", paymentEntity.order_id)
+              .neq("payment_status", "paid");
+          }
         }
 
         const refundEntity = parsed.payload?.refund?.entity;

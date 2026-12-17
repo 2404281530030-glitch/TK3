@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { publicPageHeaders } from "@/lib/cache-headers";
 import GalleryPage from "../screens/GalleryPage.jsx";
 import { siteSettingsQueryOptions } from "@/hooks/usePublicCatalog";
 import { DEFAULT_SITE_NAME } from "@/lib/date-utils";
@@ -6,6 +7,7 @@ import { buildSeoHead } from "@/lib/seo";
 import { formatEditionLabel } from "@/lib/types/events";
 
 export const Route = createFileRoute("/gallery")({
+  headers: publicPageHeaders,
   loader: async ({ context }) => {
     const settings = await context.queryClient
       .ensureQueryData(siteSettingsQueryOptions())

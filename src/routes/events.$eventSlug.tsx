@@ -1,4 +1,5 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
+import { publicPageHeaders } from "@/lib/cache-headers";
 import EventDetailPage from "../screens/EventDetailPage.jsx";
 import { JsonLd } from "@/components/JsonLd";
 import { eventBySlugQueryOptions, siteSettingsQueryOptions } from "@/hooks/usePublicCatalog";
@@ -9,6 +10,7 @@ import { formatEditionLabel, type PublicEvent, type PublicSiteSettings } from "@
 import { slugSchema } from "@/lib/validation/event";
 
 export const Route = createFileRoute("/events/$eventSlug")({
+  headers: publicPageHeaders,
   loader: async ({ params, context }) => {
     const parsedSlug = slugSchema.safeParse(params.eventSlug);
     if (!parsedSlug.success) {

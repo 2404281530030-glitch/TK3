@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { publicPageHeaders } from "@/lib/cache-headers";
 import EventsPage from "../screens/EventsPage.jsx";
 import {
   eventDepartmentsQueryOptions,
@@ -10,6 +11,7 @@ import { buildSeoHead } from "@/lib/seo";
 import { formatEditionLabel } from "@/lib/types/events";
 
 export const Route = createFileRoute("/events/")({
+  headers: publicPageHeaders,
   loader: async ({ context }) => {
     const [settings, events] = await Promise.all([
       context.queryClient.ensureQueryData(siteSettingsQueryOptions()).catch(() => null),

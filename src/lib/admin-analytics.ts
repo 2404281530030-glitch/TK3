@@ -131,6 +131,49 @@ export interface CollegeEventBreakdownRow {
   grossPaid: number;
 }
 
+export interface AdminAnalyticsSnapshot {
+  summary: PaymentBreakdownSummary & { totalRegistrations: number; totalTeams: number };
+  dailySeries: DailySeriesPoint[];
+  eventRows: Array<{
+    slug: string;
+    title: string;
+    status: string;
+    seatsTotal: number | null;
+    registrations: number;
+    paidRegistrations: number;
+    collectedRevenue: number;
+    teamsCount: number;
+  }>;
+  topColleges: CollegeSummaryRow[];
+  distinctColleges: string[];
+  collegeEventRows: Array<{
+    college: string;
+    eventSlug: string;
+    eventTitle: string;
+    totalStudents: number;
+    paidStudents: number;
+    totalPaid: number;
+  }>;
+  recentRegistrations: Array<{
+    user_id: string;
+    participant_code: string;
+    full_name: string;
+    email: string;
+    college: string;
+    payment_status: string;
+  }>;
+  recentTransactions: Array<{
+    user_id: string;
+    participant_code: string;
+    full_name: string;
+    payment_status: string;
+    amount_paid: number;
+    razorpay_payment_id: string | null;
+    razorpay_order_id: string | null;
+    paid_at: string | null;
+  }>;
+}
+
 export function extractDistinctColleges(people: readonly AdminParticipantRecord[]): string[] {
   const byKey = new Map<string, string>();
   for (const p of people) {

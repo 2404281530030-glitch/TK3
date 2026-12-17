@@ -1,6 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { type AdminAnalyticsSnapshot } from "@/lib/admin-analytics";
 import { attachAdminAuth, requireAdminAuth } from "@/lib/admin-auth-middleware";
+import { isAdminOrSuperAdminRole } from "@/lib/admin-setup-status";
 import { AppError, SERVER_NOT_CONFIGURED_MESSAGE, serializeServerError } from "@/lib/errors";
 import { assertServerEnv, REQUIRED_RAZORPAY_ENV } from "@/lib/server-env";
 import { isConfirmedPayment, type GatewayOrder, type GatewayPayment } from "./payment-validation";
@@ -208,4 +210,57 @@ export const removeEventRegistrationAdmin = createServerFn({ method: "POST" })
       };
     }
     return { ok: true, message: "Registration removed." };
+  });
+
+const ANALYTICS_CACHE_TTL_MS = 30_000;
+let cachedAnalyticsSnapshot: { value: AdminAnalyticsSnapshot; expiresAt: number } | null = null;
+let inflightAnalyticsSnapshot: Promise<AdminAnalyticsSnapshot | null> | null = null;
+
+export const getAdminOverviewAnalytics = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => {
+    const parsed = z.object({ forceRefresh: z.boolean().optional() }).safeParse(raw ?? {});
+    return parsed.success ? parsed.data : {};
+  })
+  .handler(async ({ data, context }) => {
+    const canView =
+      isAdminOrSuperAdminRole(context.roles) || context.permissions.includes("dashboard.view");
+    if (!canView) {
+      return { ok: false as const, message: "Insufficient permissions for global analytics." };
+    }
+
+    const now = Date.now();
+    if (!data.forceRefresh && cachedAnalyticsSnapshot && cachedAnalyticsSnapshot.expiresAt > now) {
+      return { ok: true as const, cached: true, snapshot: cachedAnalyticsSnapshot.value };
+    }
+
+    try {
+      if (!inflightAnalyticsSnapshot || data.forceRefresh) {
+        inflightAnalyticsSnapshot = (async () => {
+          const res = await (
+            context.supabaseAdmin as unknown as {
+              rpc: (
+                fn: string,
+                args: Record<string, unknown>,
+              ) => Promise<{ data: unknown; error: { message: string } | null }>;
+            }
+          ).rpc("admin_full_analytics_snapshot", { _days: 14 });
+
+          if (res.error || !res.data) return null;
+          return res.data as AdminAnalyticsSnapshot;
+        })();
+      }
+
+      const snapshot = await inflightAnalyticsSnapshot;
+      if (!snapshot) {
+        return { ok: false as const, message: "Analytics snapshot unavailable." };
+      }
+      cachedAnalyticsSnapshot = { value: snapshot, expiresAt: Date.now() + ANALYTICS_CACHE_TTL_MS };
+      return { ok: true as const, cached: false, snapshot };
+    } catch (err) {
+      const serialized = serializeServerError(err, "Could not load analytics.");
+      return { ok: false as const, message: serialized.message };
+    } finally {
+      inflightAnalyticsSnapshot = null;
+    }
   });

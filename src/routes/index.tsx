@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { publicPageHeaders } from "@/lib/cache-headers";
 import HomePage from "../screens/HomePage.jsx";
 import { JsonLd } from "@/components/JsonLd";
 import {
@@ -13,6 +14,7 @@ import { buildSeoHead } from "@/lib/seo";
 import { formatEditionLabel } from "@/lib/types/events";
 
 export const Route = createFileRoute("/")({
+  headers: publicPageHeaders,
   loader: async ({ context }) => {
     const [settings] = await Promise.all([
       context.queryClient.ensureQueryData(siteSettingsQueryOptions()).catch(() => null),

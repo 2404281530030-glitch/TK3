@@ -1,4 +1,5 @@
 import { Outlet, createFileRoute, useMatchRoute, useNavigate } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -21,12 +22,13 @@ import {
 import { adminClient as supabase } from "@/lib/admin-client";
 import { fromExtendedTable } from "@/lib/admin-extended";
 import { completeFirstLoginPasswordChange } from "@/lib/admin-ops.functions";
-import { verifyAdminServerSession } from "@/lib/admin.functions";
+import { getAdminOverviewAnalytics, verifyAdminServerSession } from "@/lib/admin.functions";
 import { evaluatePasswordStrength } from "@/lib/rbac";
 import {
   ADMIN_PARTICIPANT_COLUMNS,
   ADMIN_REGISTRATION_COLUMNS,
   ADMIN_TEAM_COLUMNS,
+  type AdminAnalyticsSnapshot,
   type AdminEventMetaRecord,
   type AdminParticipantRecord,
   type AdminRegistrationRecord,
@@ -380,6 +382,7 @@ function AdminConsole({
   onSignOut: () => Promise<void>;
 }) {
   const navigate = useNavigate();
+  const analyticsFn = useServerFn(getAdminOverviewAnalytics);
   const matchRoute = useMatchRoute();
   const isPortalRoute = Boolean(matchRoute({ to: "/admin/portal" }));
   const isScanRoute = Boolean(matchRoute({ to: "/admin/scan" }));
@@ -389,6 +392,7 @@ function AdminConsole({
   const [regs, setRegs] = useState<AdminRegistrationRecord[]>([]);
   const [teams, setTeams] = useState<AdminTeamRecord[]>([]);
   const [eventsMeta, setEventsMeta] = useState<AdminEventMetaRecord[]>([]);
+  const [analyticsSnapshot, setAnalyticsSnapshot] = useState<AdminAnalyticsSnapshot | null>(null);
   const [busy, setBusy] = useState(true);
   const [auditRefreshToken, setAuditRefreshToken] = useState(0);
 
@@ -398,46 +402,53 @@ function AdminConsole({
     !roles.includes("admin") &&
     !roles.includes("super_admin");
 
-  const load = useCallback(async () => {
-    setBusy(true);
-    if (isCoordinatorOnly) {
-      const ev = await fromExtendedTable(supabase as never, "events")
-        .select(
-          "id, slug, title, department, type_label, min_team, max_team, fee_amount, seats_total, status, sort_order",
-        )
-        .order("sort_order", { ascending: true })
-        .order("slug", { ascending: true });
+  const load = useCallback(
+    async (forceRefresh = false) => {
+      setBusy(true);
+      if (isCoordinatorOnly) {
+        const ev = await fromExtendedTable(supabase as never, "events")
+          .select(
+            "id, slug, title, department, type_label, min_team, max_team, fee_amount, seats_total, status, sort_order",
+          )
+          .order("sort_order", { ascending: true })
+          .order("slug", { ascending: true });
+        setEventsMeta((ev.data ?? []) as AdminEventMetaRecord[]);
+        setBusy(false);
+        return;
+      }
+
+      const [p, r, t, ev, snapRes] = await Promise.all([
+        supabase
+          .from("participants")
+          .select(ADMIN_PARTICIPANT_COLUMNS)
+          .order("created_at", { ascending: false }),
+        supabase.from("event_registrations").select(ADMIN_REGISTRATION_COLUMNS),
+        supabase.from("teams").select(ADMIN_TEAM_COLUMNS),
+        fromExtendedTable(supabase as never, "events")
+          .select(
+            "id, slug, title, department, type_label, min_team, max_team, fee_amount, seats_total, status, sort_order",
+          )
+          .order("sort_order", { ascending: true })
+          .order("slug", { ascending: true }),
+        analyticsFn({ data: { forceRefresh } }).catch(() => ({ ok: false as const })),
+      ]);
+
+      const failure = [p.error, r.error, t.error, ev.error].find(Boolean);
+      if (failure) {
+        toast.error("Could not refresh all data. Please try again.");
+      }
+      setPeople((p.data ?? []) as unknown as AdminParticipantRecord[]);
+      setRegs((r.data ?? []) as unknown as AdminRegistrationRecord[]);
+      setTeams((t.data ?? []) as unknown as AdminTeamRecord[]);
       setEventsMeta((ev.data ?? []) as AdminEventMetaRecord[]);
+      if (snapRes.ok) {
+        setAnalyticsSnapshot(snapRes.snapshot);
+      }
+      setAuditRefreshToken((n) => n + 1);
       setBusy(false);
-      return;
-    }
-
-    const [p, r, t, ev] = await Promise.all([
-      supabase
-        .from("participants")
-        .select(ADMIN_PARTICIPANT_COLUMNS)
-        .order("created_at", { ascending: false }),
-      supabase.from("event_registrations").select(ADMIN_REGISTRATION_COLUMNS),
-      supabase.from("teams").select(ADMIN_TEAM_COLUMNS),
-      fromExtendedTable(supabase as never, "events")
-        .select(
-          "id, slug, title, department, type_label, min_team, max_team, fee_amount, seats_total, status, sort_order",
-        )
-        .order("sort_order", { ascending: true })
-        .order("slug", { ascending: true }),
-    ]);
-
-    const failure = [p.error, r.error, t.error, ev.error].find(Boolean);
-    if (failure) {
-      toast.error("Could not refresh all data. Please try again.");
-    }
-    setPeople((p.data ?? []) as unknown as AdminParticipantRecord[]);
-    setRegs((r.data ?? []) as unknown as AdminRegistrationRecord[]);
-    setTeams((t.data ?? []) as unknown as AdminTeamRecord[]);
-    setEventsMeta((ev.data ?? []) as AdminEventMetaRecord[]);
-    setAuditRefreshToken((n) => n + 1);
-    setBusy(false);
-  }, [isCoordinatorOnly]);
+    },
+    [analyticsFn, isCoordinatorOnly],
+  );
 
   useEffect(() => {
     void load();
@@ -620,7 +631,7 @@ function AdminConsole({
       theme={theme}
       onToggleTheme={onToggleTheme}
       busy={busy}
-      onRefresh={() => void load()}
+      onRefresh={() => void load(true)}
       onSignOut={onSignOut}
     >
       {isChildRoute ? (
@@ -640,6 +651,7 @@ function AdminConsole({
               regs={regs}
               teams={teams}
               eventsMeta={eventsMeta}
+              snapshot={analyticsSnapshot}
               loading={busy}
               onNavigate={setTab}
             />
