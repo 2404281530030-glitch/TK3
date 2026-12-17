@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { PUBLIC_PAGE_CACHE_CONTROL, publicPageHeaders } from "../src/lib/cache-headers";
+import {
+  buildPublicEdgeCacheControl,
+  PUBLIC_PAGE_CACHE_CONTROL,
+  publicPageHeaders,
+} from "../src/lib/cache-headers";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 
@@ -72,10 +76,11 @@ describe("Phase 3 registration burst, cache headers & webhook fast-path", () => 
     expect(src).toContain("finalizedViaRpc");
   });
 
-  test("public routes send stale-while-revalidate Cache-Control while private/admin routes never do", () => {
-    expect(PUBLIC_PAGE_CACHE_CONTROL).toContain("s-maxage=");
-    expect(PUBLIC_PAGE_CACHE_CONTROL).toContain("stale-while-revalidate=");
-    expect(publicPageHeaders()).toEqual({ "Cache-Control": PUBLIC_PAGE_CACHE_CONTROL });
+  test("public routes keep HTML CSP nonces uncached while public catalog JSON and private routes enforce isolation", () => {
+    expect(PUBLIC_PAGE_CACHE_CONTROL).toBe("private, no-store");
+    expect(publicPageHeaders()["Cache-Control"]).toBe("private, no-store");
+    expect(buildPublicEdgeCacheControl(60, 300)).toContain("s-maxage=60");
+    expect(buildPublicEdgeCacheControl(60, 300)).toContain("stale-while-revalidate=300");
 
     const publicRoutes = [
       "src/routes/index.tsx",
@@ -95,14 +100,13 @@ describe("Phase 3 registration burst, cache headers & webhook fast-path", () => 
       "src/routes/admin.tsx",
       "src/routes/admin.scan.tsx",
       "src/routes/admin.portal.tsx",
-      "src/routes/register.tsx",
       "src/routes/_authenticated/route.tsx",
       "src/routes/_authenticated/dashboard.tsx",
       "src/routes/_authenticated/profile.tsx",
     ];
     for (const rel of privateRoutes) {
       const src = fs.readFileSync(path.join(ROOT, rel), "utf8");
-      expect(src).not.toContain("publicPageHeaders");
+      expect(src).toContain("headers: privateNoStoreHeaders");
       expect(src).not.toContain("s-maxage");
     }
   });
@@ -110,7 +114,7 @@ describe("Phase 3 registration burst, cache headers & webhook fast-path", () => 
   test("admin overview analytics uses server aggregation snapshot with short cache and preserves motion ban", () => {
     const fns = fs.readFileSync(path.join(ROOT, "src/lib/admin.functions.ts"), "utf8");
     expect(fns).toContain("admin_full_analytics_snapshot");
-    expect(fns).toContain("ANALYTICS_CACHE_TTL_MS = 30_000");
+    expect(fns).toContain("ANALYTICS_CACHE_TTL_SECONDS = 120");
 
     const overview = fs.readFileSync(
       path.join(ROOT, "src/components/admin/AdminOverview.tsx"),

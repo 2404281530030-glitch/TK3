@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { privateNoStoreHeaders } from "@/lib/cache-headers";
 import { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, RefreshCw } from "lucide-react";
@@ -42,6 +43,7 @@ import {
 import type { Invite, Reg, Roster, Team } from "@/components/dashboard/types";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
+  headers: privateNoStoreHeaders,
   head: () => ({
     meta: [
       { title: "My Dashboard | Techकृति 3.0" },

@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { buildPublicEdgeCacheControl, PRIVATE_NO_STORE_CACHE_CONTROL } from "@/lib/cache-headers";
 import { slugSchema } from "@/lib/validation/event";
 import type {
   PublicDepartment,
@@ -7,16 +8,36 @@ import type {
   PublicSiteSettings,
 } from "@/lib/types/events";
 
-export const PUBLIC_CATALOG_CACHE_CONTROL =
-  "public, max-age=30, s-maxage=60, stale-while-revalidate=300";
+export const PUBLIC_CATALOG_CACHE_CONTROL = buildPublicEdgeCacheControl(60, 300);
 
-async function applyPublicCacheControlHeaderIfServerFn(): Promise<void> {
+async function applyPublicCacheControlHeaderIfServerFn(
+  sMaxAgeSeconds: number,
+  staleWhileRevalidateSeconds = 300,
+): Promise<void> {
   try {
-    const { getRequestUrl, setResponseHeader } = await import("@tanstack/react-start/server");
+    const { getRequest, getRequestUrl, setResponseHeader } =
+      await import("@tanstack/react-start/server");
     const reqUrl = getRequestUrl();
-    if (reqUrl.pathname.includes("/_serverFn")) {
-      setResponseHeader("Cache-Control", PUBLIC_CATALOG_CACHE_CONTROL);
+    if (!reqUrl.pathname.includes("/_serverFn")) return;
+
+    const req = getRequest();
+    const hasCallerAuth = Boolean(
+      req?.headers.get("authorization") ||
+      req?.headers.get("x-admin-authorization") ||
+      req?.headers.get("cookie"),
+    );
+
+    if (hasCallerAuth) {
+      setResponseHeader("Cache-Control", PRIVATE_NO_STORE_CACHE_CONTROL);
+      setResponseHeader("Vary", "Authorization, Cookie");
+      return;
     }
+
+    setResponseHeader(
+      "Cache-Control",
+      buildPublicEdgeCacheControl(sMaxAgeSeconds, staleWhileRevalidateSeconds),
+    );
+    setResponseHeader("Vary", "Accept-Encoding");
   } catch {
     // Non-HTTP test invocation context
   }
@@ -24,7 +45,7 @@ async function applyPublicCacheControlHeaderIfServerFn(): Promise<void> {
 
 export const getPublishedEvents = createServerFn({ method: "GET" }).handler(
   async (): Promise<PublicEvent[]> => {
-    await applyPublicCacheControlHeaderIfServerFn();
+    await applyPublicCacheControlHeaderIfServerFn(60, 300);
     const { fetchPublishedEventsCached } = await import("@/lib/supabase-public.server");
     return await fetchPublishedEventsCached();
   },
@@ -35,14 +56,14 @@ export const getEventBySlug = createServerFn({ method: "GET" })
     return slugSchema.parse(raw);
   })
   .handler(async ({ data: slug }): Promise<PublicEvent | null> => {
-    await applyPublicCacheControlHeaderIfServerFn();
+    await applyPublicCacheControlHeaderIfServerFn(60, 300);
     const { fetchEventBySlugCached } = await import("@/lib/supabase-public.server");
     return await fetchEventBySlugCached(slug);
   });
 
 export const getEventDepartments = createServerFn({ method: "GET" }).handler(
   async (): Promise<PublicDepartment[]> => {
-    await applyPublicCacheControlHeaderIfServerFn();
+    await applyPublicCacheControlHeaderIfServerFn(300, 600);
     const { fetchEventDepartmentsCached } = await import("@/lib/supabase-public.server");
     return await fetchEventDepartmentsCached();
   },
@@ -50,14 +71,14 @@ export const getEventDepartments = createServerFn({ method: "GET" }).handler(
 
 export const getSiteSettings = createServerFn({ method: "GET" }).handler(
   async (): Promise<PublicSiteSettings> => {
-    await applyPublicCacheControlHeaderIfServerFn();
+    await applyPublicCacheControlHeaderIfServerFn(120, 300);
     const { fetchSiteSettingsCached } = await import("@/lib/supabase-public.server");
     return await fetchSiteSettingsCached();
   },
 );
 
 export const getFaqs = createServerFn({ method: "GET" }).handler(async (): Promise<PublicFaq[]> => {
-  await applyPublicCacheControlHeaderIfServerFn();
+  await applyPublicCacheControlHeaderIfServerFn(300, 600);
   const { fetchFaqsCached } = await import("@/lib/supabase-public.server");
   return await fetchFaqsCached();
 });

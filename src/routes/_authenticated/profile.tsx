@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { privateNoStoreHeaders } from "@/lib/cache-headers";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -43,6 +44,7 @@ import {
 } from "@/components/ui/alert-dialog";
 
 export const Route = createFileRoute("/_authenticated/profile")({
+  headers: privateNoStoreHeaders,
   validateSearch: (search: Record<string, unknown>): { returnTo?: string } =>
     typeof search["returnTo"] === "string"
       ? { returnTo: sanitizeReturnPath(search["returnTo"], "/events") }

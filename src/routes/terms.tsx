@@ -1,7 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { publicHtmlHeaders } from "@/lib/cache-headers";
 import { DEFAULT_SITE_NAME } from "@/lib/date-utils";
 
 export const Route = createFileRoute("/terms")({
+  headers: publicHtmlHeaders,
   head: () => ({
     meta: [
       { title: `Terms of Participation | ${DEFAULT_SITE_NAME}` },

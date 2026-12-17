@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { privateNoStoreHeaders } from "@/lib/cache-headers";
 import { Suspense, lazy } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -7,6 +8,7 @@ const LazyEventPortalView = lazy(() =>
 );
 
 export const Route = createFileRoute("/admin/portal")({
+  headers: privateNoStoreHeaders,
   head: () => ({
     meta: [
       { title: "Event Portal · Techkriti 3.0" },

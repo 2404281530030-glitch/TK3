@@ -20,6 +20,7 @@ import {
   UserCog,
 } from "lucide-react";
 import { adminClient as supabase } from "@/lib/admin-client";
+import { privateNoStoreHeaders } from "@/lib/cache-headers";
 import { fromExtendedTable } from "@/lib/admin-extended";
 import { completeFirstLoginPasswordChange } from "@/lib/admin-ops.functions";
 import { getAdminOverviewAnalytics, verifyAdminServerSession } from "@/lib/admin.functions";
@@ -108,6 +109,7 @@ const LazyEntryScanView = lazy(() =>
 
 export const Route = createFileRoute("/admin")({
   ssr: false,
+  headers: privateNoStoreHeaders,
   head: () => ({
     meta: [
       { title: "Admin Control Room · Techkriti 3.0" },

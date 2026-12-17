@@ -1,5 +1,6 @@
 import { createStart, createCsrfMiddleware, createMiddleware } from "@tanstack/react-start";
 
+import { enforceCacheControlSafety } from "./lib/cache-headers";
 import { renderErrorPage } from "./lib/error-page";
 import { applySecurityHeaders, generateCspNonce } from "./lib/security-headers";
 import { attachSupabaseAuth } from "@/integrations/supabase/auth-attacher";
@@ -23,9 +24,10 @@ const securityHeadersMiddleware = createMiddleware().server(async ({ request, ne
     supabaseUrl,
     nonce: cspNonce,
   });
+  const cacheSafe = enforceCacheControlSafety(request, hardened);
 
-  if (hardened !== result.response) {
-    return { ...result, response: hardened };
+  if (cacheSafe !== result.response) {
+    return { ...result, response: cacheSafe };
   }
   return result;
 });

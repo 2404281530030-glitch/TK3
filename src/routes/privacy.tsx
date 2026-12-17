@@ -1,7 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { publicHtmlHeaders } from "@/lib/cache-headers";
 import { DEFAULT_SITE_NAME } from "@/lib/date-utils";
 
 export const Route = createFileRoute("/privacy")({
+  headers: publicHtmlHeaders,
   head: () => ({
     meta: [
       { title: `Privacy Policy | ${DEFAULT_SITE_NAME}` },

@@ -1,10 +1,12 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import { privateNoStoreHeaders } from "@/lib/cache-headers";
 import { getDevPreviewUser, isDashboardDevPreview } from "@/components/dashboard/dev-preview";
 import { supabase } from "@/integrations/supabase/client";
 import { sanitizeReturnPath } from "@/lib/return-to";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
+  headers: privateNoStoreHeaders,
   head: () => ({
     meta: [{ name: "robots", content: "noindex, nofollow" }],
   }),

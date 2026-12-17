@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { publicHtmlHeaders } from "@/lib/cache-headers";
 import RegisterPage from "../screens/RegisterPage.jsx";
 import { publishedEventsQueryOptions, siteSettingsQueryOptions } from "@/hooks/usePublicCatalog";
 import { DEFAULT_SITE_NAME, formatSiteDateRange } from "@/lib/date-utils";
@@ -6,6 +7,7 @@ import { buildSeoHead } from "@/lib/seo";
 import { formatEditionLabel } from "@/lib/types/events";
 
 export const Route = createFileRoute("/register")({
+  headers: publicHtmlHeaders,
   loader: async ({ context }) => {
     const [settings] = await Promise.all([
       context.queryClient.ensureQueryData(siteSettingsQueryOptions()).catch(() => null),

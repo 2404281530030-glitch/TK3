@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { privateNoStoreHeaders } from "@/lib/cache-headers";
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, ExternalLink, Lock, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -33,6 +34,7 @@ import { Button } from "@/components/ui/button";
 const LazyEnvelopeReveal = lazy(() => import("@/components/welcome/EnvelopeReveal"));
 
 export const Route = createFileRoute("/auth")({
+  headers: privateNoStoreHeaders,
   validateSearch: (search: Record<string, unknown>): { returnTo?: string } =>
     typeof search["returnTo"] === "string"
       ? { returnTo: sanitizeReturnPath(search["returnTo"], "/dashboard") }
