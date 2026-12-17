@@ -40,7 +40,11 @@ export function buildCspReportOnly(
   if (options.nonce) {
     scriptSrc.push(`'nonce-${options.nonce}'`);
   }
-  scriptSrc.push("https://checkout.razorpay.com", "https://challenges.cloudflare.com");
+  scriptSrc.push(
+    "https://checkout.razorpay.com",
+    "https://cdn.razorpay.com",
+    "https://challenges.cloudflare.com",
+  );
 
   const isCoveredByWildcard =
     customSupabase !== null &&
@@ -53,7 +57,9 @@ export function buildCspReportOnly(
     "blob:",
     ...SUPABASE_FALLBACK_HTTPS,
     ...(customSupabase && !isCoveredByWildcard ? [customSupabase.https] : []),
-    "https://*.razorpay.com",
+    "https://cdn.razorpay.com",
+    "https://checkout.razorpay.com",
+    "https://api.razorpay.com",
   ];
 
   const connectSrc = [
@@ -63,6 +69,7 @@ export function buildCspReportOnly(
     ...(customSupabase && !isCoveredByWildcard ? [customSupabase.https, customSupabase.wss] : []),
     "https://api.razorpay.com",
     "https://checkout.razorpay.com",
+    "https://cdn.razorpay.com",
     "https://lumberjack.razorpay.com",
     "https://accounts.google.com",
     "https://oauth.lovable.app",
@@ -74,7 +81,6 @@ export function buildCspReportOnly(
     "'self'",
     "https://api.razorpay.com",
     "https://checkout.razorpay.com",
-    "https://*.razorpay.com",
     "https://accounts.google.com",
     "https://oauth.lovable.app",
     "https://lovable.dev",

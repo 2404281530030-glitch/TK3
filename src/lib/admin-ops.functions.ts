@@ -23,8 +23,14 @@ import {
   SERVER_NOT_CONFIGURED_MESSAGE,
   serializeServerError,
 } from "@/lib/errors";
+import { extractSafeGatewayErrorMeta } from "@/lib/payment-validation";
 import { checkRoleMutationAllowed } from "@/lib/rbac";
-import { assertServerEnv, getServerEnv, REQUIRED_RAZORPAY_ENV } from "@/lib/server-env";
+import {
+  assertServerEnv,
+  getServerEnv,
+  isFeatureFlagEnabled,
+  REQUIRED_RAZORPAY_ENV,
+} from "@/lib/server-env";
 import {
   announcementSchema,
   blockParticipantSchema,
@@ -413,6 +419,12 @@ export const issueRefundAdmin = createServerFn({ method: "POST" })
   .inputValidator((raw: unknown) => refundRequestSchema.safeParse(raw))
   .handler(async ({ data, context }) => {
     assertAdminPermission(context.permissions, "refunds.manage");
+    if (!isFeatureFlagEnabled("PAYMENTS_RAZORPAY_ENABLED", true)) {
+      return {
+        ok: false as const,
+        message: "Online payment actions are temporarily paused by administrator configuration.",
+      };
+    }
     if (!data.success) {
       return {
         ok: false as const,
@@ -431,6 +443,22 @@ export const issueRefundAdmin = createServerFn({ method: "POST" })
     const amountPaise = v.amountRupees * 100;
     const db = asDyn(context.supabaseAdmin);
 
+    const rateRes = await db.rpc("check_rate_limit", {
+      _key: `admin_refund:${context.adminUserId}`,
+      _max: 20,
+      _window_seconds: 3600,
+    });
+    if (rateRes.error) {
+      const retryAfter = getRateLimitRetryAfter(rateRes);
+      return {
+        ok: false as const,
+        message:
+          retryAfter !== null
+            ? `Too many refund requests. Try again in ${retryAfter}s.`
+            : "Could not verify refund rate limit right now.",
+      };
+    }
+
     const payRes = await db
       .from("payments")
       .select("id, gateway_payment_id, amount_paise, status")
@@ -446,6 +474,23 @@ export const issueRefundAdmin = createServerFn({ method: "POST" })
     if (payRes.error || !payRow || !payRow.gateway_payment_id) {
       return { ok: false as const, message: "Captured Razorpay payment record not found." };
     }
+    if (payRow.status !== "captured") {
+      return {
+        ok: false as const,
+        message: `Only captured payments can be refunded (current status: ${payRow.status}).`,
+      };
+    }
+    if (amountPaise > payRow.amount_paise) {
+      return {
+        ok: false as const,
+        message: "Refund amount cannot exceed captured payment amount.",
+      };
+    }
+
+    const bucket30s = Math.floor(Date.now() / 30_000);
+    const refundIdempotencyKey = v.idempotencyKey
+      ? `refund:${payRow.id}:${v.idempotencyKey}`
+      : `refund:${payRow.id}:${amountPaise}:${context.adminUserId}:${bucket30s}`;
 
     const reqRes = await db.rpc("request_refund", {
       _actor: context.adminUserId,
@@ -453,7 +498,7 @@ export const issueRefundAdmin = createServerFn({ method: "POST" })
       _registration: null,
       _amount_paise: amountPaise,
       _reason: v.reason,
-      _idempotency_key: `refund:${payRow.id}:${Date.now()}`,
+      _idempotency_key: refundIdempotencyKey,
     });
 
     if (reqRes.error || !reqRes.data) {
@@ -472,18 +517,24 @@ export const issueRefundAdmin = createServerFn({ method: "POST" })
         },
         body: JSON.stringify({
           amount: amountPaise,
-          notes: { reason: v.reason, admin_user_id: context.adminUserId },
+          notes: {
+            refund_id: refundId,
+            reason: v.reason,
+            admin_user_id: context.adminUserId,
+          },
         }),
       },
     );
 
     if (!rzResp.ok) {
-      const errBody = await rzResp.text();
-      console.error(`[admin] Razorpay refund failed [${rzResp.status}]: ${errBody}`);
+      const safeMeta = extractSafeGatewayErrorMeta(rzResp.status, await rzResp.text());
+      console.error("[admin] Razorpay refund failed", safeMeta);
       await db.rpc("set_refund_status", {
         _gateway_refund_id: null,
         _status: "failed",
-        _failure_reason: `Gateway HTTP ${rzResp.status}`,
+        _failure_reason: safeMeta.errorCode
+          ? `Gateway ${safeMeta.errorCode} (${safeMeta.httpStatus})`
+          : `Gateway HTTP ${safeMeta.httpStatus}`,
         _cancel_registration: false,
         _refund_id: refundId,
       });
@@ -491,13 +542,35 @@ export const issueRefundAdmin = createServerFn({ method: "POST" })
     }
 
     const rzData = (await rzResp.json()) as { id: string; status?: string };
+    const nextStatus = rzData.status === "processed" ? "refunded" : "processing";
     await db.rpc("set_refund_status", {
       _gateway_refund_id: rzData.id,
-      _status: rzData.status === "processed" ? "processed" : "pending",
+      _status: nextStatus,
       _failure_reason: null,
       _cancel_registration: v.cancelRegistration,
       _refund_id: refundId,
     });
+
+    try {
+      await db.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: "refund.submitted",
+        table_name: "payments",
+        record_id: payRow.id,
+        changes: {
+          refund_id: refundId,
+          gateway_refund_id: rzData.id,
+          amount_paise: amountPaise,
+          status: nextStatus,
+          cancel_registration: v.cancelRegistration,
+        },
+      });
+    } catch {
+      // Secondary audit insert error does not undo gateway refund
+    }
+
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:*");
 
     return { ok: true as const, message: `Refund submitted (${rzData.id}).` };
   });

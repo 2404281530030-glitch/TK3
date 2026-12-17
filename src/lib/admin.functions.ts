@@ -1,11 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { type AdminAnalyticsSnapshot } from "@/lib/admin-analytics";
-import { attachAdminAuth, requireAdminAuth } from "@/lib/admin-auth-middleware";
+import {
+  assertAdminPermission,
+  attachAdminAuth,
+  requireAdminAuth,
+} from "@/lib/admin-auth-middleware";
 import { isAdminOrSuperAdminRole } from "@/lib/admin-setup-status";
 import { AppError, SERVER_NOT_CONFIGURED_MESSAGE, serializeServerError } from "@/lib/errors";
 import { assertServerEnv, REQUIRED_RAZORPAY_ENV } from "@/lib/server-env";
-import { isConfirmedPayment, type GatewayOrder, type GatewayPayment } from "./payment-validation";
 
 export type AdminReconcileResult =
   | {
@@ -29,18 +32,6 @@ export type AdminActionResult =
       message: string;
     };
 
-async function rzAdminGet<T>(path: string, id: string, secret: string): Promise<T> {
-  const res = await fetch(`https://api.razorpay.com/v1${path}`, {
-    headers: { Authorization: "Basic " + Buffer.from(`${id}:${secret}`).toString("base64") },
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    console.error(`[admin] Razorpay GET ${path} failed [${res.status}]: ${text}`);
-    throw new Error("Could not reach Razorpay API right now. Please try again.");
-  }
-  return (await res.json()) as T;
-}
-
 export const verifyAdminServerSession = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
   .handler(async ({ context }) => {
@@ -58,7 +49,7 @@ const reconcileInputSchema = z.object({
 
 /**
  * Server-side payment reconciliation against Razorpay's API.
- * Never trusts client-submitted status or fee amount; uses `isConfirmedPayment`.
+ * Enforces `payments.manage`, never trusts client status/fees, and settles atomically via RPC.
  */
 export const reconcileParticipantOrder = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
@@ -67,17 +58,13 @@ export const reconcileParticipantOrder = createServerFn({ method: "POST" })
     return parsed.success ? parsed.data : null;
   })
   .handler(async ({ data, context }): Promise<AdminReconcileResult> => {
+    assertAdminPermission(context.permissions, "payments.manage");
     if (!data) {
       return { ok: false, code: "VALIDATION", message: "Valid participant ID is required." };
     }
 
-    let razorpayKeys: { RAZORPAY_KEY_ID: string; RAZORPAY_KEY_SECRET: string };
     try {
-      const env = assertServerEnv(REQUIRED_RAZORPAY_ENV);
-      razorpayKeys = {
-        RAZORPAY_KEY_ID: env.RAZORPAY_KEY_ID,
-        RAZORPAY_KEY_SECRET: env.RAZORPAY_KEY_SECRET,
-      };
+      assertServerEnv(REQUIRED_RAZORPAY_ENV);
     } catch (err) {
       if (err instanceof AppError && err.code === "SERVER_NOT_CONFIGURED") {
         return {
@@ -100,7 +87,45 @@ export const reconcileParticipantOrder = createServerFn({ method: "POST" })
       return { ok: false, code: "NOT_FOUND", message: "Participant record was not found." };
     }
 
-    if (participant.payment_status === "paid") {
+    const { data: openPayRows } = await (
+      context.supabaseAdmin.from("payments") as unknown as {
+        select: (cols: string) => {
+          eq: (
+            c: string,
+            v: string,
+          ) => {
+            in: (
+              c2: string,
+              vals: string[],
+            ) => {
+              order: (
+                c3: string,
+                opts: { ascending: boolean },
+              ) => {
+                limit: (n: number) => Promise<{
+                  data: Array<{ gateway_order_id: string }> | null;
+                }>;
+              };
+            };
+          };
+        };
+      }
+    )
+      .select("gateway_order_id")
+      .eq("user_id", data.userId)
+      .in("status", ["created", "initiated", "pending", "failed", "verification_pending"])
+      .order("created_at", { ascending: false })
+      .limit(5);
+
+    const candidateOrders = new Set<string>();
+    for (const row of openPayRows ?? []) {
+      candidateOrders.add(row.gateway_order_id);
+    }
+    if (participant.razorpay_order_id) {
+      candidateOrders.add(participant.razorpay_order_id);
+    }
+
+    if (participant.payment_status === "paid" && (openPayRows?.length ?? 0) === 0) {
       return {
         ok: true,
         status: "already_paid",
@@ -110,7 +135,7 @@ export const reconcileParticipantOrder = createServerFn({ method: "POST" })
       };
     }
 
-    if (!participant.razorpay_order_id) {
+    if (candidateOrders.size === 0) {
       return {
         ok: true,
         status: "no_order",
@@ -119,59 +144,68 @@ export const reconcileParticipantOrder = createServerFn({ method: "POST" })
     }
 
     try {
-      const [paymentsList, order] = await Promise.all([
-        rzAdminGet<{ items: GatewayPayment[] }>(
-          `/orders/${encodeURIComponent(participant.razorpay_order_id)}/payments`,
-          razorpayKeys.RAZORPAY_KEY_ID,
-          razorpayKeys.RAZORPAY_KEY_SECRET,
-        ),
-        rzAdminGet<GatewayOrder>(
-          `/orders/${encodeURIComponent(participant.razorpay_order_id)}`,
-          razorpayKeys.RAZORPAY_KEY_ID,
-          razorpayKeys.RAZORPAY_KEY_SECRET,
-        ),
-      ]);
+      const { commitVerifiedPaymentAtomically, fetchVerifiedCapturedPaymentForOrder } =
+        await import("@/lib/payment-settlement.server");
 
-      const confirmed = paymentsList.items.find((p) => isConfirmedPayment(p, order));
-      if (!confirmed) {
+      for (const orderId of candidateOrders) {
+        const confirmed = await fetchVerifiedCapturedPaymentForOrder(orderId);
+        if (!confirmed) continue;
+
+        const settlement = await commitVerifiedPaymentAtomically(context.supabaseAdmin, {
+          gatewayOrderId: confirmed.order.id,
+          gatewayPaymentId: confirmed.payment.id,
+          amountPaise: confirmed.payment.amount,
+          currency: confirmed.payment.currency,
+          method: confirmed.payment.method ?? "razorpay",
+          source: "reconcile",
+          expectedUserId: participant.user_id,
+        });
+
+        if (!settlement.ok) {
+          return {
+            ok: false,
+            code: "INTERNAL_ERROR",
+            message:
+              settlement.reason === "verification_pending"
+                ? "Payment requires manual ledger verification due to amount mismatch."
+                : "Payment is captured on Razorpay, but atomic ledger settlement failed.",
+          };
+        }
+
+        const amountRupees = Math.round(confirmed.payment.amount / 100);
+        try {
+          await context.supabaseAdmin.from("audit_logs").insert({
+            actor_id: context.adminUserId,
+            action: "payment.admin_reconcile_settled",
+            table_name: "participants",
+            record_id: participant.user_id,
+            changes: {
+              gateway_order_id: confirmed.order.id,
+              gateway_payment_id: confirmed.payment.id,
+              amount_paise: confirmed.payment.amount,
+              used_ledger: settlement.usedLedger,
+            },
+          });
+        } catch {
+          // Ignore secondary audit failure
+        }
+
+        const { invalidate } = await import("@/lib/cache.server");
+        await invalidate("tk:v1:admin:*");
+
         return {
           ok: true,
-          status: "not_captured",
-          message: "No captured Razorpay payment found on this order yet.",
+          status: "confirmed_paid",
+          message: `Verified captured Razorpay payment (${confirmed.payment.id}) for ₹${amountRupees}.`,
+          paymentId: confirmed.payment.id,
+          amountPaid: amountRupees,
         };
       }
 
-      const amountRupees = Math.round(confirmed.amount / 100);
-      const { error: updateErr } = await context.supabaseAdmin
-        .from("participants")
-        .update({
-          payment_status: "paid",
-          razorpay_payment_id: confirmed.id,
-          amount_paid: amountRupees,
-          paid_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .eq("user_id", participant.user_id)
-        .eq("razorpay_order_id", confirmed.order_id)
-        .neq("payment_status", "paid");
-
-      if (updateErr) {
-        console.error("[admin] reconcileParticipantOrder update failed", { code: updateErr.code });
-        return {
-          ok: false,
-          code: "INTERNAL_ERROR",
-          message: "Payment is captured on Razorpay, but could not update participant record.",
-        };
-      }
-
-      const { invalidate } = await import("@/lib/cache.server");
-      await invalidate("tk:v1:admin:*");
       return {
         ok: true,
-        status: "confirmed_paid",
-        message: `Verified captured Razorpay payment (${confirmed.id}) for ₹${amountRupees}.`,
-        paymentId: confirmed.id,
-        amountPaid: amountRupees,
+        status: "not_captured",
+        message: "No captured Razorpay payment found on open order(s) yet.",
       };
     } catch (err) {
       const serialized = serializeServerError(err, "Could not verify payment with Razorpay.");

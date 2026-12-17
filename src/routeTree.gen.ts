@@ -28,6 +28,7 @@ import { Route as AdminScanRouteImport } from './routes/admin.scan'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as EventsIndexRouteImport } from './routes/events.index'
 import { Route as EventsEventSlugRouteImport } from './routes/events.$eventSlug'
+import { Route as ApiCronPaymentsRouteImport } from './routes/api/cron/payments'
 import { Route as ApiWebhooksRazorpayRouteImport } from './routes/api/webhooks/razorpay'
 
 const IndexRoute = IndexRouteImport.update({
@@ -124,6 +125,11 @@ const EventsEventSlugRoute = EventsEventSlugRouteImport.update({
   path: '/events/$eventSlug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCronPaymentsRoute = ApiCronPaymentsRouteImport.update({
+  id: '/api/cron/payments',
+  path: '/api/cron/payments',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiWebhooksRazorpayRoute = ApiWebhooksRazorpayRouteImport.update({
   id: '/api/webhooks/razorpay',
   path: '/api/webhooks/razorpay',
@@ -149,6 +155,7 @@ export interface FileRoutesByFullPath {
   '/api/health': typeof ApiHealthRoute
   '/events/$eventSlug': typeof EventsEventSlugRoute
   '/events/': typeof EventsIndexRoute
+  '/api/cron/payments': typeof ApiCronPaymentsRoute
   '/api/webhooks/razorpay': typeof ApiWebhooksRazorpayRoute
 }
 export interface FileRoutesByTo {
@@ -170,6 +177,7 @@ export interface FileRoutesByTo {
   '/api/health': typeof ApiHealthRoute
   '/events/$eventSlug': typeof EventsEventSlugRoute
   '/events': typeof EventsIndexRoute
+  '/api/cron/payments': typeof ApiCronPaymentsRoute
   '/api/webhooks/razorpay': typeof ApiWebhooksRazorpayRoute
 }
 export interface FileRoutesById {
@@ -193,6 +201,7 @@ export interface FileRoutesById {
   '/api/health': typeof ApiHealthRoute
   '/events/$eventSlug': typeof EventsEventSlugRoute
   '/events/': typeof EventsIndexRoute
+  '/api/cron/payments': typeof ApiCronPaymentsRoute
   '/api/webhooks/razorpay': typeof ApiWebhooksRazorpayRoute
 }
 export interface FileRouteTypes {
@@ -216,6 +225,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/events/$eventSlug'
     | '/events/'
+    | '/api/cron/payments'
     | '/api/webhooks/razorpay'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -237,6 +247,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/events/$eventSlug'
     | '/events'
+    | '/api/cron/payments'
     | '/api/webhooks/razorpay'
   id:
     | '__root__'
@@ -259,6 +270,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/events/$eventSlug'
     | '/events/'
+    | '/api/cron/payments'
     | '/api/webhooks/razorpay'
   fileRoutesById: FileRoutesById
 }
@@ -278,6 +290,7 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   EventsEventSlugRoute: typeof EventsEventSlugRoute
   EventsIndexRoute: typeof EventsIndexRoute
+  ApiCronPaymentsRoute: typeof ApiCronPaymentsRoute
   ApiWebhooksRazorpayRoute: typeof ApiWebhooksRazorpayRoute
 }
 
@@ -416,6 +429,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EventsEventSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/cron/payments': {
+      id: '/api/cron/payments'
+      path: '/api/cron/payments'
+      fullPath: '/api/cron/payments'
+      preLoaderRoute: typeof ApiCronPaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/webhooks/razorpay': {
       id: '/api/webhooks/razorpay'
       path: '/api/webhooks/razorpay'
@@ -467,6 +487,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   EventsEventSlugRoute: EventsEventSlugRoute,
   EventsIndexRoute: EventsIndexRoute,
+  ApiCronPaymentsRoute: ApiCronPaymentsRoute,
   ApiWebhooksRazorpayRoute: ApiWebhooksRazorpayRoute,
 }
 export const routeTree = rootRouteImport

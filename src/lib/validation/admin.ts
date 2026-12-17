@@ -298,6 +298,11 @@ export const refundRequestSchema = z
     amountRupees: z.number().int().positive("Refund amount must be positive."),
     reason: safeSingleText(3, 300, "Refund reason"),
     cancelRegistration: z.boolean().default(false),
+    idempotencyKey: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9:_-]{8,100}$/, "Invalid refund idempotency key.")
+      .optional(),
   })
   .strict();
 

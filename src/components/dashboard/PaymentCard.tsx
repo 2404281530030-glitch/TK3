@@ -1,18 +1,20 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   CreditCard,
   Download,
   Printer,
   Receipt,
   RefreshCw,
+  Tag,
 } from "lucide-react";
 import { toast } from "sonner";
 import { createFeeOrder, syncFeePayment, verifyFeePayment } from "@/lib/payments.functions";
-import { loadRazorpay } from "@/lib/csv";
+import { loadRazorpay } from "@/lib/load-razorpay";
 import { DEFAULT_LOGO_PATH, DEFAULT_SITE_NAME, formatKolkataDateTime } from "@/lib/date-utils";
 import { buildFeeReceiptData, downloadFeeReceiptPng } from "@/lib/receipt";
 import { isValidCollegeName } from "@/lib/validation/profile";
@@ -25,9 +27,27 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { uiMessages } from "@/config/messages";
 import { DashboardCardError, DashboardCardSkeleton } from "./CardStateShell";
 import type { Participant } from "./types";
+
+type CheckoutUiState = "idle" | "verifying" | "pending_confirmation" | "failed";
+
+interface OrderQuoteSummary {
+  orderId: string;
+  payablePaise: number;
+  passFeePaise?: number;
+  eventsFeePaise?: number;
+  discountPaise?: number;
+}
+
+function makeAttemptKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `tk3_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export function PaymentCard({
   me,
@@ -65,14 +85,20 @@ export function PaymentCard({
   const sync = useServerFn(syncFeePayment);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [checkoutState, setCheckoutState] = useState<CheckoutUiState>("idle");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [couponCode, setCouponCode] = useState("");
+  const [showCouponInput, setShowCouponInput] = useState(false);
+  const [orderSummary, setOrderSummary] = useState<OrderQuoteSummary | null>(null);
   const [internalReceiptOpen, setInternalReceiptOpen] = useState(false);
+  const attemptKeyRef = useRef<string>(makeAttemptKey());
   const isReceiptOpen = receiptOpen ?? internalReceiptOpen;
   const setReceiptOpen = onReceiptOpenChange ?? setInternalReceiptOpen;
 
   const paid = me.payment_status === "paid";
   const profileDone = Boolean(me.profile_completed) && isValidCollegeName(me.college ?? "");
   const previewMode = Boolean(import.meta.env.DEV && isDevPreview);
+  const activeOrderId = orderSummary?.orderId ?? me.razorpay_order_id ?? null;
 
   const receipt = useMemo(
     () =>
@@ -123,23 +149,33 @@ export function PaymentCard({
     }
   };
 
-  const checkStatus = async (silent = false) => {
+  const checkStatus = async (silent = false, targetOrderId?: string): Promise<boolean> => {
     setChecking(true);
-    setActionError(null);
+    if (!silent) setActionError(null);
     try {
-      const r = await sync();
+      const r = await sync({
+        data:
+          (targetOrderId ?? activeOrderId)
+            ? { orderId: targetOrderId ?? activeOrderId ?? undefined }
+            : {},
+      });
       if (r.paid) {
+        setCheckoutState("idle");
         toast.success("Payment confirmed!");
         onPaymentConfirmed();
-      } else if (!silent) {
+        return true;
+      }
+      if (!silent) {
         toast.info("No completed payment found yet.");
       }
+      return false;
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Could not check status";
       if (!silent) {
         setActionError(msg);
         toast.error(msg);
       }
+      return false;
     } finally {
       setChecking(false);
     }
@@ -147,18 +183,43 @@ export function PaymentCard({
 
   useEffect(() => {
     if (me.razorpay_order_id && me.payment_status !== "paid") {
-      void checkStatus(true);
+      void checkStatus(true, me.razorpay_order_id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const pollPendingConfirmation = async (orderId: string) => {
+    setCheckoutState("pending_confirmation");
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      const confirmed = await checkStatus(true, orderId);
+      if (confirmed) return;
+    }
+  };
+
   const pay = async () => {
+    if (busy) return;
     setBusy(true);
     setActionError(null);
+    setCheckoutState("idle");
+    const trimmedCoupon = couponCode.trim().toUpperCase();
+
     try {
       const ok = await loadRazorpay();
       if (!ok) throw new Error("Could not load Razorpay. Check your connection.");
-      const o = await createOrder();
+      const o = await createOrder({
+        data: {
+          couponCode: trimmedCoupon || undefined,
+          idempotencyKey: attemptKeyRef.current,
+        },
+      });
+      setOrderSummary({
+        orderId: o.orderId,
+        payablePaise: o.amount,
+        ...(typeof o.passFeePaise === "number" ? { passFeePaise: o.passFeePaise } : {}),
+        ...(typeof o.eventsFeePaise === "number" ? { eventsFeePaise: o.eventsFeePaise } : {}),
+        ...(typeof o.discountPaise === "number" ? { discountPaise: o.discountPaise } : {}),
+      });
       const RZ = (
         window as unknown as {
           Razorpay: new (opts: unknown) => {
@@ -182,15 +243,21 @@ export function PaymentCard({
           razorpay_payment_id: string;
           razorpay_signature: string;
         }) => {
+          setCheckoutState("verifying");
           try {
-            await verify({ data: resp });
-            toast.success("Payment successful! You can now pick your events.");
-            onPaymentConfirmed();
+            const verification = await verify({ data: resp });
+            if (verification?.ok) {
+              setCheckoutState("idle");
+              toast.success("Payment successful! You can now pick your events.");
+              onPaymentConfirmed();
+            } else {
+              await pollPendingConfirmation(o.orderId);
+            }
           } catch (e) {
-            const msg = e instanceof Error ? e.message : "Verification failed";
+            const msg = e instanceof Error ? e.message : "Verification pending";
             setActionError(msg);
-            toast.error(msg);
-            await checkStatus(true);
+            toast.info("Confirming payment with Razorpay...");
+            await pollPendingConfirmation(o.orderId);
           } finally {
             setBusy(false);
           }
@@ -199,12 +266,19 @@ export function PaymentCard({
       });
       rz.on("payment.failed", (r) => {
         const msg = r?.error?.description ?? "Payment failed. Please try again.";
+        setCheckoutState("failed");
         setActionError(msg);
+        setBusy(false);
+        attemptKeyRef.current = makeAttemptKey();
         toast.error(msg);
       });
       rz.open();
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Payment could not start";
+      if (msg.includes("Refresh status")) {
+        await checkStatus(true);
+      }
+      setCheckoutState("failed");
       setActionError(msg);
       toast.error(msg);
       setBusy(false);
@@ -344,6 +418,35 @@ export function PaymentCard({
             netbanking.
           </p>
 
+          {orderSummary && (
+            <div className="mt-3 rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-foreground">
+                <span>Server-verified order amount</span>
+                <span className="font-mono font-semibold">
+                  ₹{Math.round(orderSummary.payablePaise / 100)}
+                </span>
+              </div>
+              {(orderSummary.discountPaise ?? 0) > 0 && (
+                <p className="mb-0 mt-1 text-success">
+                  Coupon savings applied: -₹{Math.round((orderSummary.discountPaise ?? 0) / 100)}
+                </p>
+              )}
+            </div>
+          )}
+
+          {checkoutState === "pending_confirmation" && (
+            <div
+              role="status"
+              className="mt-3 flex items-start gap-2.5 rounded-xl border border-amber/40 bg-amber/10 p-3 text-xs text-foreground"
+            >
+              <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
+              <span>
+                Payment submitted — awaiting server confirmation from Razorpay. Keep this page open
+                or tap Refresh status shortly.
+              </span>
+            </div>
+          )}
+
           {actionError && (
             <div
               role="alert"
@@ -357,7 +460,50 @@ export function PaymentCard({
             </div>
           )}
 
-          <div className="mt-5 flex flex-wrap items-center gap-3">
+          <div className="mt-4">
+            {showCouponInput ? (
+              <div className="flex max-w-xs items-center gap-2">
+                <Input
+                  value={couponCode}
+                  disabled={busy || !profileDone || !registrationsOpen}
+                  onChange={(e) => {
+                    setCouponCode(e.target.value.toUpperCase());
+                    attemptKeyRef.current = makeAttemptKey();
+                  }}
+                  placeholder="PROMO CODE"
+                  maxLength={32}
+                  aria-label="Coupon code"
+                  className="h-9 font-mono text-xs uppercase"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setCouponCode("");
+                    setShowCouponInput(false);
+                    attemptKeyRef.current = makeAttemptKey();
+                  }}
+                  className="h-9 text-xs"
+                >
+                  Clear
+                </Button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy || !profileDone || !registrationsOpen}
+                onClick={() => setShowCouponInput(true)}
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-primary disabled:opacity-50"
+              >
+                <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Have a coupon code?</span>
+              </button>
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <Button
               variant="hero"
               size="lg"
@@ -365,13 +511,19 @@ export function PaymentCard({
               onClick={pay}
               className="min-h-11 rounded-xl px-6"
             >
-              {busy ? "Processing…" : `Pay ₹${feeAmount}`}
+              {checkoutState === "verifying"
+                ? "Verifying…"
+                : busy
+                  ? "Processing…"
+                  : checkoutState === "failed"
+                    ? `Retry Pay ₹${orderSummary ? Math.round(orderSummary.payablePaise / 100) : feeAmount}`
+                    : `Pay ₹${feeAmount}`}
             </Button>
-            {me.razorpay_order_id && (
+            {activeOrderId && (
               <Button
                 variant="outline"
                 disabled={checking}
-                onClick={() => checkStatus(false)}
+                onClick={() => checkStatus(false, activeOrderId)}
                 className="min-h-11 rounded-xl"
               >
                 <RefreshCw className={`h-4 w-4 ${checking ? "animate-spin" : ""}`} />
@@ -385,13 +537,13 @@ export function PaymentCard({
             Refresh status".
           </p>
 
-          {me.razorpay_order_id && (
+          {activeOrderId && (
             <div className="mt-3 rounded-xl border border-border/60 bg-background/40 p-3">
               <p className="mb-0 text-[11px] uppercase tracking-wider text-muted-foreground">
                 Pending Razorpay Order ID
               </p>
               <p className="mb-0 mt-1 break-all font-mono text-xs text-foreground">
-                {me.razorpay_order_id}
+                {activeOrderId}
               </p>
               <p className="mb-0 mt-1.5 text-xs text-muted-foreground">
                 An existing checkout retains its original order amount. Confirm the amount shown by

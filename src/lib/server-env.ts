@@ -99,3 +99,19 @@ export async function getSupabaseAdminSafe() {
     throw err;
   }
 }
+
+/**
+ * Reads an explicit boolean feature flag from server environment variables.
+ * Defaults to `defaultValue` when unset so feature rollouts remain safe and reversible.
+ */
+export function isFeatureFlagEnabled(
+  name: string,
+  defaultValue = true,
+  envBinding?: EnvBinding,
+): boolean {
+  const raw = getServerEnv(name, envBinding)?.toLowerCase();
+  if (!raw) return defaultValue;
+  if (raw === "false" || raw === "0" || raw === "off" || raw === "no") return false;
+  if (raw === "true" || raw === "1" || raw === "on" || raw === "yes") return true;
+  return defaultValue;
+}
