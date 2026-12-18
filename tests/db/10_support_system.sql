@@ -73,9 +73,19 @@ BEGIN
 
   SELECT id INTO v_ev FROM public.events WHERE status = 'published' LIMIT 1;
   IF v_ev IS NULL THEN
-    INSERT INTO public.events (slug, title, department, status)
-    VALUES ('sup-ev-' || v_run, 'Support Test Event', 'Technical', 'published')
-    RETURNING id INTO v_ev;
+    SELECT id INTO v_ev FROM public.events LIMIT 1;
+    IF v_ev IS NOT NULL THEN
+      UPDATE public.events SET status = 'published' WHERE id = v_ev;
+    ELSE
+      INSERT INTO public.events (slug, title, department, status)
+      VALUES (
+        'sup-ev-' || v_run,
+        'Support Test Event',
+        COALESCE((SELECT name FROM public.event_departments ORDER BY sort_order ASC LIMIT 1), 'Flagship'),
+        'published'
+      )
+      RETURNING id INTO v_ev;
+    END IF;
   END IF;
 
   INSERT INTO public.coordinators (email, full_name, status, user_id, can_handle_support)
@@ -90,8 +100,8 @@ BEGIN
     ('sup-c1-' || v_run || '@example.org', 'Support Desk One', 'active', v_sup1, true),
     ('sup-c2-' || v_run || '@example.org', 'Support Desk Two', 'active', v_sup2, true);
 
-  INSERT INTO public.checkouts (user_id, idempotency_key, total_paise, expires_at)
-  VALUES (v_stu_a, 'sup_co_' || v_run, 19900, now() + interval '1 hour')
+  INSERT INTO public.checkouts (user_id, idempotency_key, pass_fee_paise, events_fee_paise, total_paise, expires_at)
+  VALUES (v_stu_a, 'sup_co_' || v_run, 19900, 0, 19900, now() + interval '1 hour')
   RETURNING id INTO v_checkout_a;
 
   -- 2. Student A creates ticket -> SUP-XXXXXX + IDOR check for Student B

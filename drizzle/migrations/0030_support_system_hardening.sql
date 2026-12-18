@@ -231,6 +231,26 @@ CREATE INDEX IF NOT EXISTS idx_support_queries_event_created
   ON public.support_queries (event_id, created_at DESC)
   WHERE event_id IS NOT NULL;
 
+CREATE INDEX IF NOT EXISTS idx_support_queries_related_payment
+  ON public.support_queries (related_payment_id)
+  WHERE related_payment_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_support_queries_related_checkout
+  ON public.support_queries (related_checkout_id)
+  WHERE related_checkout_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_support_queries_assigned_by
+  ON public.support_queries (assigned_by)
+  WHERE assigned_by IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_support_queries_resolved_by
+  ON public.support_queries (resolved_by)
+  WHERE resolved_by IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_support_queries_reopened_by
+  ON public.support_queries (reopened_by)
+  WHERE reopened_by IS NOT NULL;
+
 -- Messages table hardening
 ALTER TABLE public.support_query_messages
   ADD COLUMN IF NOT EXISTS author_label text NOT NULL DEFAULT '';
@@ -268,9 +288,6 @@ BEGIN
       CHECK (char_length(author_label) <= 80 AND NOT public.has_unsafe_text_chars(author_label, false));
   END IF;
 END $$;
-
-CREATE INDEX IF NOT EXISTS idx_support_query_messages_query_created
-  ON public.support_query_messages (query_id, created_at ASC);
 
 -- ---------------------------------------------------------------------------
 -- 3. Default Ticket Trigger, State Machine Guard & Audit Triggers
@@ -603,7 +620,7 @@ BEGIN
     RAISE EXCEPTION 'validation:Description must be 5-3000 characters without < or > characters.';
   END IF;
 
-  PERFORM public.check_rate_limit('support_create:' || _actor::text, 5, 3600);
+  PERFORM public.check_rate_limit('support_create_attempts:' || _actor::text, 20, 3600);
 
   SELECT user_id, full_name, email, phone
   INTO v_part
@@ -651,6 +668,8 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'duplicate_query:Identical query was just submitted. Please wait a moment.';
   END IF;
+
+  PERFORM public.check_rate_limit('support_create:' || _actor::text, 5, 3600);
 
   SELECT u.email INTO v_auth_email FROM auth.users u WHERE u.id = _actor LIMIT 1;
   v_name := COALESCE(NULLIF(trim(COALESCE(v_part.full_name, '')), ''), 'Participant');
