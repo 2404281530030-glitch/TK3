@@ -71,7 +71,7 @@ describe("Phase 2 server-side order creation hardening", () => {
     const src = fs.readFileSync(path.join(ROOT, "src/lib/payments.functions.ts"), "utf8");
     expect(src).toContain("requireSupabaseAuth");
     expect(src).toContain("PAYMENTS_RAZORPAY_ENABLED");
-    expect(src).toContain("PAYMENTS_LEDGER_V2_ENABLED");
+    expect(src).toContain("resolveGatewayPaymentMode");
     expect(src).toContain("check_rate_limit");
     expect(src).toContain("payment_order:");
     expect(src).toContain("create_checkout_with_coupon");

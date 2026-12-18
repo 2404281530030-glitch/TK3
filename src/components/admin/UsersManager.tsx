@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { Ban, Download, Eye, Pencil, Search, ShieldOff, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
-import { adminClient as supabase } from "@/lib/admin-client";
 import {
   extractDistinctColleges,
   type AdminEventMetaRecord,
@@ -11,7 +10,11 @@ import {
   type AdminTeamRecord,
 } from "@/lib/admin-analytics";
 import { removeEventRegistrationAdmin } from "@/lib/admin.functions";
-import { setParticipantBlockedAdmin, softDeleteParticipantAdmin } from "@/lib/admin-ops.functions";
+import {
+  setParticipantBlockedAdmin,
+  softDeleteParticipantAdmin,
+  updateParticipantProfileAdmin,
+} from "@/lib/admin-ops.functions";
 import { downloadCsv } from "@/lib/csv";
 import { formatKolkataDateTime } from "@/lib/date-utils";
 import { Badge } from "@/components/ui/badge";
@@ -346,13 +349,29 @@ export function UsersManager({
                       </div>
                     </td>
                     <td className="p-3.5">
-                      <Badge
-                        variant={p.payment_status === "paid" ? "default" : "outline"}
-                        className="capitalize"
-                      >
-                        {p.payment_status}
-                        {p.payment_status === "paid" ? ` · ₹${p.amount_paid}` : ""}
-                      </Badge>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge
+                          variant={p.payment_status === "paid" ? "default" : "outline"}
+                          className="capitalize"
+                        >
+                          {p.payment_status}
+                          {p.payment_status === "paid" ? ` · ₹${p.amount_paid}` : ""}
+                        </Badge>
+                        {(p.test_captured_paise ?? 0) > 0 && (
+                          <Badge
+                            variant="outline"
+                            className="border-amber/50 text-[10px] text-amber"
+                            title="Razorpay test-mode payment excluded from live totals"
+                          >
+                            Test ₹{Math.round((p.test_captured_paise ?? 0) / 100)}
+                          </Badge>
+                        )}
+                        {(p.quarantined_count ?? 0) > 0 && (
+                          <Badge variant="destructive" className="text-[10px]">
+                            Quarantined
+                          </Badge>
+                        )}
+                      </div>
                     </td>
                     <td className="p-3.5 text-right">
                       <div className="inline-flex items-center gap-1">
@@ -678,126 +697,85 @@ function EditParticipantDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [f, setF] = useState({ ...p, notes: p.notes ?? "" });
+  const updateProfileFn = useServerFn(updateParticipantProfileAdmin);
+  const [f, setF] = useState({
+    full_name: p.full_name,
+    phone: p.phone,
+    college: p.college,
+    branch: p.branch,
+    year: p.year,
+    notes: p.notes ?? "",
+  });
   const [saving, setSaving] = useState(false);
-  const [confirmOverrideOpen, setConfirmOverrideOpen] = useState(false);
 
   const set =
-    (k: keyof typeof f) =>
-    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
-      setF({ ...f, [k]: k === "amount_paid" ? Number(e.target.value) || 0 : e.target.value });
+    (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      setF({ ...f, [k]: e.target.value });
 
-  const executeSave = async () => {
+  const handleSaveClick = async () => {
+    if (!f.full_name.trim()) {
+      toast.error("Participant full name is required.");
+      return;
+    }
     setSaving(true);
-    const markPaid = f.payment_status === "paid" && p.payment_status !== "paid";
-    const { error } = await supabase
-      .from("participants")
-      .update({
-        full_name: f.full_name.trim(),
-        phone: f.phone.trim(),
-        college: f.college.trim(),
-        branch: f.branch.trim(),
-        year: f.year.trim(),
-        payment_status: f.payment_status,
-        amount_paid: f.amount_paid,
-        notes: f.notes || null,
-        ...(markPaid ? { paid_at: new Date().toISOString() } : {}),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("user_id", p.user_id);
-    setSaving(false);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      const res = await updateProfileFn({
+        data: {
+          userId: p.user_id,
+          fullName: f.full_name.trim(),
+          phone: f.phone.trim(),
+          college: f.college.trim(),
+          branch: f.branch.trim(),
+          year: f.year.trim(),
+          notes: f.notes.trim() || null,
+        },
+      });
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      toast.success("Participant profile updated");
+      onSaved();
+    } catch {
+      toast.error("Could not save participant profile right now.");
+    } finally {
+      setSaving(false);
     }
-    toast.success("Participant updated");
-    onSaved();
-  };
-
-  const handleSaveClick = () => {
-    if (!f.full_name.trim() || !Number.isSafeInteger(f.amount_paid) || f.amount_paid < 0) {
-      toast.error("Enter a valid name and non-negative whole amount.");
-      return;
-    }
-    if (f.payment_status !== p.payment_status || f.amount_paid !== p.amount_paid) {
-      setConfirmOverrideOpen(true);
-      return;
-    }
-    void executeSave();
   };
 
   return (
-    <>
-      <Dialog open onOpenChange={(o) => !o && onClose()}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Edit {p.participant_code}</DialogTitle>
-            <DialogDescription>{p.email}</DialogDescription>
-          </DialogHeader>
-          <div className="grid grid-cols-2 gap-3">
-            {(["full_name", "phone", "college", "branch", "year"] as const).map((k) => (
-              <div key={k} className={k === "full_name" || k === "college" ? "col-span-2" : ""}>
-                <Label className="capitalize">{k.replace("_", " ")}</Label>
-                <Input value={f[k]} onChange={set(k)} />
-              </div>
-            ))}
-            <div>
-              <Label>Payment status</Label>
-              <select
-                value={f.payment_status}
-                onChange={set("payment_status")}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              >
-                <option value="pending">pending</option>
-                <option value="paid">paid</option>
-                <option value="refunded">refunded</option>
-              </select>
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Edit {p.participant_code}</DialogTitle>
+          <DialogDescription>{p.email}</DialogDescription>
+        </DialogHeader>
+        <div className="grid grid-cols-2 gap-3">
+          {(["full_name", "phone", "college", "branch", "year"] as const).map((k) => (
+            <div key={k} className={k === "full_name" || k === "college" ? "col-span-2" : ""}>
+              <Label className="capitalize">{k.replace("_", " ")}</Label>
+              <Input value={f[k]} onChange={set(k)} />
             </div>
-            <div>
-              <Label>Amount paid (₹)</Label>
-              <Input type="number" value={f.amount_paid} onChange={set("amount_paid")} />
-            </div>
-            <div className="col-span-2">
-              <Label>Internal notes</Label>
-              <Textarea value={f.notes} onChange={set("notes")} />
-            </div>
+          ))}
+          <div className="col-span-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            Payment status ({p.payment_status}, ₹{p.amount_paid}) is read-only and derived strictly
+            from verified live Razorpay ledger entries. Use Payments → Verify Razorpay to reconcile
+            gateway payments.
           </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button onClick={handleSaveClick} disabled={saving}>
-              {saving ? "Saving…" : "Save changes"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <AlertDialog open={confirmOverrideOpen} onOpenChange={setConfirmOverrideOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Confirm manual payment override?</AlertDialogTitle>
-            <AlertDialogDescription>
-              You are changing payment details for <strong>{p.participant_code}</strong> to{" "}
-              <strong>
-                {f.payment_status} (₹{f.amount_paid})
-              </strong>
-              . Online Razorpay payments should normally be verified via server reconciliation.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                setConfirmOverrideOpen(false);
-                void executeSave();
-              }}
-            >
-              Confirm &amp; save
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+          <div className="col-span-2">
+            <Label>Internal notes</Label>
+            <Textarea value={f.notes} onChange={set("notes")} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => void handleSaveClick()} disabled={saving}>
+            {saving ? "Saving…" : "Save profile"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

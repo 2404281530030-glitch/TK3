@@ -9,6 +9,7 @@ import {
 import {
   canSeeEmailSecretDetails,
   checkSchemaReadiness,
+  isAdminOrSuperAdminRole,
   isSuperAdminRole,
   shouldShowMigrationBanner,
 } from "@/lib/admin-setup-status";
@@ -39,6 +40,8 @@ import {
   createStaffAccountSchema,
   issueCertificatesSchema,
   notificationBroadcastSchema,
+  participantProfileEditSchema,
+  quarantinePaymentSchema,
   refundRequestSchema,
   resetStaffPasswordSchema,
   revokeCertificateSchema,
@@ -66,6 +69,12 @@ interface DynamicRpcClient {
       ) => {
         maybeSingle: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
         single: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
+      };
+      ilike: (
+        col: string,
+        pattern: string,
+      ) => {
+        maybeSingle: () => Promise<{ data: JsonObject | null; error: { message: string } | null }>;
       };
       in: (
         col: string,
@@ -893,12 +902,25 @@ async function findAuthUserByEmail(
   supabaseAdmin: {
     auth: {
       admin: {
+        getUserById: (id: string) => Promise<{
+          data: {
+            user: {
+              id: string;
+              email?: string;
+              last_sign_in_at?: string | null;
+              app_metadata?: Record<string, unknown>;
+              user_metadata?: Record<string, unknown>;
+            } | null;
+          };
+          error: { message: string } | null;
+        }>;
         listUsers: (params?: { page?: number; perPage?: number }) => Promise<{
           data: {
             users: Array<{
               id: string;
               email?: string;
               last_sign_in_at?: string | null;
+              app_metadata?: Record<string, unknown>;
               user_metadata?: Record<string, unknown>;
             }>;
           };
@@ -910,19 +932,34 @@ async function findAuthUserByEmail(
   email: string,
 ) {
   const normalized = email.trim().toLowerCase();
-  const { data: partRow } = await asDyn(supabaseAdmin)
-    .from("participants")
-    .select("user_id")
-    .eq("email", normalized)
-    .maybeSingle();
-  const partUserId = partRow?.["user_id"] ? String(partRow["user_id"]) : null;
+  const [partRes, coordRes] = await Promise.all([
+    asDyn(supabaseAdmin)
+      .from("participants")
+      .select("user_id")
+      .ilike("email", normalized)
+      .maybeSingle(),
+    asDyn(supabaseAdmin)
+      .from("coordinators")
+      .select("user_id")
+      .ilike("email", normalized)
+      .maybeSingle(),
+  ]);
 
-  for (let page = 1; page <= 10; page += 1) {
+  const candidateIds = new Set<string>();
+  if (partRes.data?.["user_id"]) candidateIds.add(String(partRes.data["user_id"]));
+  if (coordRes.data?.["user_id"]) candidateIds.add(String(coordRes.data["user_id"]));
+
+  for (const uid of candidateIds) {
+    const byId = await supabaseAdmin.auth.admin.getUserById(uid);
+    if (byId.data?.user && byId.data.user.email?.trim().toLowerCase() === normalized) {
+      return byId.data.user;
+    }
+  }
+
+  for (let page = 1; page <= 100; page += 1) {
     const res = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 200 });
     const users = res.data?.users ?? [];
-    const found = users.find(
-      (u) => u.email?.toLowerCase() === normalized || (partUserId && u.id === partUserId),
-    );
+    const found = users.find((u) => u.email?.trim().toLowerCase() === normalized);
     if (found) return found;
     if (users.length < 200) break;
   }
@@ -1087,7 +1124,8 @@ async function recordDeniedAdminAudit(
         actor_id: params.actorId,
         action: "rbac.denied",
         table_name: "user_roles",
-        new_data: {
+        record_id: params.target ?? params.actorId,
+        changes: {
           attempted_action: params.attemptedAction,
           reason: params.reason,
           target: params.target ?? null,
@@ -1216,6 +1254,34 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
       }
       targetUserId = createRes.data.user.id;
       createdNewUser = true;
+    }
+
+    // Ensure an 'email' row in auth.identities and 'email' in app_metadata.providers exist even
+    // when promoting/resetting an existing Google student user (Google OAuth login remains intact).
+    const identRes = await db.rpc("ensure_staff_email_identity", {
+      _user_id: targetUserId,
+      _email: v.email,
+    });
+    if (identRes.error && identRes.error.code !== "42883" && identRes.error.code !== "PGRST202") {
+      return {
+        ok: false as const,
+        message: "Account created, but email identity linking failed. Apply migration 0031.",
+      };
+    }
+
+    try {
+      await context.supabaseAdmin.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: createdNewUser ? "staff.account_created" : "staff.account_updated",
+        table_name: "user_roles",
+        record_id: targetUserId,
+        changes: {
+          role: v.role,
+          event_count: v.eventIds.length,
+        },
+      });
+    } catch {
+      // Do not block staff creation if secondary audit log insert fails
     }
 
     // Grant requested operational role (schema already excludes super_admin)
@@ -1361,9 +1427,19 @@ export const resetStaffPasswordAdmin = createServerFn({ method: "POST" })
     }
 
     const userRes = await context.supabaseAdmin.auth.admin.getUserById(userId);
+    const existingUser = userRes.data?.user;
+    if (!existingUser) {
+      return { ok: false as const, message: "Auth user record not found for password reset." };
+    }
     const existingMeta =
-      (userRes.data?.user as unknown as { app_metadata?: Record<string, unknown> } | undefined)
-        ?.app_metadata ?? {};
+      (existingUser as unknown as { app_metadata?: Record<string, unknown> }).app_metadata ?? {};
+    const targetEmail = existingUser.email?.trim().toLowerCase();
+
+    if (targetEmail) {
+      await asDyn(context.supabaseAdmin)
+        .from("signup_allowlist")
+        .upsert({ email: targetEmail, note: "Staff password reset" }, { onConflict: "email" });
+    }
 
     const res = await context.supabaseAdmin.auth.admin.updateUserById(userId, {
       password,
@@ -1371,6 +1447,26 @@ export const resetStaffPasswordAdmin = createServerFn({ method: "POST" })
       app_metadata: { ...existingMeta, must_change_password: true },
     });
     if (res.error) return { ok: false as const, message: res.error.message };
+
+    if (targetEmail) {
+      await asDyn(context.supabaseAdmin).rpc("ensure_staff_email_identity", {
+        _user_id: userId,
+        _email: targetEmail,
+      });
+    }
+
+    await invalidateStaffAuthCache(userId);
+    try {
+      await context.supabaseAdmin.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: "staff.password_reset",
+        table_name: "user_roles",
+        record_id: userId,
+        changes: { must_change_password: true },
+      });
+    } catch {
+      // Secondary audit failure does not undo password reset
+    }
     return {
       ok: true as const,
       message: "Temporary password updated (change required on sign-in).",
@@ -1385,6 +1481,20 @@ export const completeFirstLoginPasswordChange = createServerFn({ method: "POST" 
       return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid password." };
     }
 
+    const db = asDyn(context.supabaseAdmin);
+    const rateRes = await db.rpc("check_rate_limit", {
+      _key: `staff_pw_change:${context.adminUserId}`,
+      _max: 10,
+      _window_seconds: 3600,
+    });
+    const retryAfter = getRateLimitRetryAfter(rateRes);
+    if (retryAfter !== null) {
+      return {
+        ok: false as const,
+        message: `Too many password change attempts. Try again in ${retryAfter}s.`,
+      };
+    }
+
     const userRes = await context.supabaseAdmin.auth.admin.getUserById(context.adminUserId);
     const existingMeta =
       (userRes.data?.user as unknown as { app_metadata?: Record<string, unknown> } | undefined)
@@ -1395,6 +1505,27 @@ export const completeFirstLoginPasswordChange = createServerFn({ method: "POST" 
       app_metadata: { ...existingMeta, must_change_password: false },
     });
     if (res.error) return { ok: false as const, message: res.error.message };
+
+    const myEmail = userRes.data?.user?.email?.trim().toLowerCase();
+    if (myEmail) {
+      await db.rpc("ensure_staff_email_identity", {
+        _user_id: context.adminUserId,
+        _email: myEmail,
+      });
+    }
+
+    await invalidateStaffAuthCache(context.adminUserId);
+    try {
+      await context.supabaseAdmin.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: "staff.first_login_password_changed",
+        table_name: "auth.users",
+        record_id: context.adminUserId,
+        changes: { must_change_password: false },
+      });
+    } catch {
+      // Non-blocking audit telemetry
+    }
     return { ok: true as const, message: "Your personal password is set." };
   });
 
@@ -1420,8 +1551,19 @@ export const toggleCoordinatorStatusAdmin = createServerFn({ method: "POST" })
       .single();
 
     if (error) return { ok: false as const, message: error.message };
-    if (updatedCoord?.["user_id"]) {
-      await invalidateStaffAuthCache(String(updatedCoord["user_id"]));
+    await invalidateStaffAuthCache(
+      updatedCoord?.["user_id"] ? String(updatedCoord["user_id"]) : undefined,
+    );
+    try {
+      await context.supabaseAdmin.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: "coordinator.status_changed",
+        table_name: "coordinators",
+        record_id: data.data.coordinatorId,
+        changes: { status: data.data.status },
+      });
+    } catch {
+      // Secondary audit write should not fail toggle
     }
     const { invalidate } = await import("@/lib/cache.server");
     await invalidate("tk:v1:admin:entry_overview:*");
@@ -1474,7 +1616,14 @@ export const inviteStaffAdmin = createServerFn({ method: "POST" })
 
 export const revokeStaffRoleAdmin = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
-  .inputValidator((raw: unknown) => z.object({ userId: z.string().uuid() }).safeParse(raw))
+  .inputValidator((raw: unknown) =>
+    z
+      .object({
+        userId: z.string().uuid(),
+        reason: z.string().trim().min(3).max(300).optional(),
+      })
+      .safeParse(raw),
+  )
   .handler(async ({ data, context }) => {
     assertAdminPermission(context.permissions, "team.manage");
     if (!data.success) return { ok: false as const, message: "Invalid user ID." };
@@ -1509,6 +1658,7 @@ export const revokeStaffRoleAdmin = createServerFn({ method: "POST" })
     const { error } = await asDyn(context.supabaseAdmin).rpc("deactivate_staff", {
       _actor: context.adminUserId,
       _target: data.data.userId,
+      _reason: data.data.reason ?? "Deactivated by administrator from RBAC & Staff",
     });
     if (error) return { ok: false as const, message: error.message };
     await invalidateStaffAuthCache(data.data.userId);
@@ -1691,4 +1841,289 @@ export const verifyEncryptedBackupAdmin = createServerFn({ method: "POST" })
         message: err instanceof Error ? err.message : "Could not decrypt or verify backup.",
       };
     }
+  });
+
+// ---------------------------------------------------------------------------
+// 9. Payment Ledger Summary, Profile Edit & Quarantine Integrity Controls
+// ---------------------------------------------------------------------------
+export interface ParticipantLedgerSummaryRow {
+  user_id: string;
+  effective_payment_status: "paid" | "refunded" | "pending";
+  effective_amount_paid: number;
+  live_order_id: string | null;
+  live_payment_id: string | null;
+  live_paid_at: string | null;
+  test_captured_paise: number;
+  quarantined_count: number;
+}
+
+export const updateParticipantProfileAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => participantProfileEditSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    assertAdminPermission(context.permissions, "students.edit");
+    if (!data.success) {
+      return {
+        ok: false as const,
+        message: data.error.issues[0]?.message ?? "Invalid participant profile fields.",
+      };
+    }
+
+    const input = data.data;
+    const { data: existing, error: fetchErr } = await context.supabaseAdmin
+      .from("participants")
+      .select("user_id, full_name, phone, college, branch, year, notes")
+      .eq("user_id", input.userId)
+      .maybeSingle();
+
+    if (fetchErr || !existing) {
+      return { ok: false as const, message: "Participant record was not found." };
+    }
+
+    const { error } = await context.supabaseAdmin
+      .from("participants")
+      .update({
+        full_name: input.fullName,
+        phone: input.phone,
+        college: input.college,
+        branch: input.branch,
+        year: input.year,
+        notes: input.notes ?? null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("user_id", input.userId);
+
+    if (error) {
+      return { ok: false as const, message: error.message };
+    }
+
+    try {
+      await context.supabaseAdmin.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: "participant.profile_updated",
+        table_name: "participants",
+        record_id: input.userId,
+        changes: {
+          full_name: input.fullName,
+          college: input.college,
+          branch: input.branch,
+          year: input.year,
+        },
+      });
+    } catch {
+      // Secondary audit write should not fail already saved profile
+    }
+
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:*");
+    return { ok: true as const, message: "Participant profile updated." };
+  });
+
+export const listParticipantLedgerSummariesAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    const canView =
+      isAdminOrSuperAdminRole(context.roles) ||
+      context.permissions.includes("students.view") ||
+      context.permissions.includes("payments.view") ||
+      context.permissions.includes("dashboard.view");
+    if (!canView) {
+      throw new AppError(
+        "UNAUTHENTICATED",
+        "You do not have permission to view participant summaries.",
+        403,
+      );
+    }
+
+    const res = await asDyn(context.supabaseAdmin).rpc("admin_list_participant_ledger_summaries");
+    if (res.error) {
+      return {
+        ok: false as const,
+        migrationRequired: true,
+        summaries: [] as ParticipantLedgerSummaryRow[],
+      };
+    }
+
+    const rawList = Array.isArray(res.data) ? (res.data as unknown[]) : [];
+    const summaries: ParticipantLedgerSummaryRow[] = rawList.map((raw) => {
+      const r = (raw ?? {}) as Record<string, unknown>;
+      const statusRaw = String(r["effective_payment_status"] ?? "pending");
+      return {
+        user_id: String(r["user_id"] ?? ""),
+        effective_payment_status:
+          statusRaw === "paid" || statusRaw === "refunded" ? statusRaw : "pending",
+        effective_amount_paid: Number(r["effective_amount_paid"] ?? 0) || 0,
+        live_order_id: r["live_order_id"] ? String(r["live_order_id"]) : null,
+        live_payment_id: r["live_payment_id"] ? String(r["live_payment_id"]) : null,
+        live_paid_at: r["live_paid_at"] ? String(r["live_paid_at"]) : null,
+        test_captured_paise: Number(r["test_captured_paise"] ?? 0) || 0,
+        quarantined_count: Number(r["quarantined_count"] ?? 0) || 0,
+      };
+    });
+
+    return { ok: true as const, migrationRequired: false, summaries };
+  });
+
+export const quarantinePaymentAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => quarantinePaymentSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    if (!isSuperAdminRole(context.roles)) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: "payment.quarantine",
+        reason: "Requires super_admin role",
+        target: data.success ? data.data.paymentId : "invalid",
+      });
+      throw new AppError(
+        "UNAUTHENTICATED",
+        "Only Super Admin can quarantine or restore ledger payments.",
+        403,
+      );
+    }
+
+    if (!data.success) {
+      return {
+        ok: false as const,
+        message:
+          data.error.issues[0]?.message ??
+          "Valid payment ID and reason (5-300 chars) are required.",
+      };
+    }
+
+    const res = await asDyn(context.supabaseAdmin).rpc("admin_quarantine_payment", {
+      _actor: context.adminUserId,
+      _payment_id: data.data.paymentId,
+      _reason: data.data.reason,
+      _quarantine: data.data.quarantine,
+    });
+
+    if (res.error) {
+      return { ok: false as const, message: res.error.message };
+    }
+
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:*");
+    return {
+      ok: true as const,
+      message: data.data.quarantine
+        ? "Payment quarantined and excluded from verified paid totals."
+        : "Payment restored to verified ledger and participant status recomputed.",
+    };
+  });
+
+export interface LedgerIntegrityAnomaly {
+  participantCode: string;
+  userId: string;
+  participantPaymentStatus: string;
+  participantAmountPaid: number;
+  ledgerAmountInr: number;
+  issue: string;
+}
+
+export const getPaymentLedgerIntegrityAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    assertAdminPermission(context.permissions, "payments.view");
+
+    const res = await asDyn(context.supabaseAdmin).rpc("check_payment_ledger_integrity");
+    if (res.error) {
+      return {
+        ok: false as const,
+        migrationRequired: true,
+        anomalyCount: 0,
+        unsealedLiveCount: 0,
+        testCapturedCount: 0,
+        quarantinedCount: 0,
+        sealMismatchCount: 0,
+        anomalies: [] as LedgerIntegrityAnomaly[],
+      };
+    }
+
+    const data = (res.data ?? {}) as Record<string, unknown>;
+    let sealMismatchCount = 0;
+
+    const sealSecret = getServerEnv("PAYMENT_LEDGER_HMAC_SECRET");
+    if (sealSecret) {
+      const { verifyPaymentLedgerSeal } = await import("@/lib/payment-settlement.server");
+      const sealedRes = await (
+        context.supabaseAdmin.from("payments") as unknown as {
+          select: (cols: string) => {
+            eq: (
+              col: string,
+              val: string,
+            ) => {
+              limit: (n: number) => Promise<{
+                data: Array<{
+                  id: string;
+                  user_id: string;
+                  checkout_id: string;
+                  gateway_order_id: string;
+                  gateway_payment_id: string | null;
+                  amount_paise: number;
+                  currency: string;
+                  status: string;
+                  gateway_env: string;
+                  ledger_seal: string | null;
+                }> | null;
+              }>;
+            };
+          };
+        }
+      )
+        .select(
+          "id, user_id, checkout_id, gateway_order_id, gateway_payment_id, amount_paise, currency, status, gateway_env, ledger_seal",
+        )
+        .eq("gateway_env", "live")
+        .limit(200);
+
+      for (const row of sealedRes.data ?? []) {
+        const seal = row.ledger_seal;
+        const payId = row.gateway_payment_id;
+        if (!seal || !payId) continue;
+        const baseFields = {
+          paymentId: row.id,
+          userId: row.user_id,
+          checkoutId: row.checkout_id,
+          gatewayOrderId: row.gateway_order_id,
+          gatewayPaymentId: payId,
+          amountPaise: Number(row.amount_paise ?? 0),
+          currency: String(row.currency ?? "INR"),
+          gatewayEnv: String(row.gateway_env ?? "live").toLowerCase(),
+        };
+        const st = String(row.status ?? "").toLowerCase();
+        const valid =
+          verifyPaymentLedgerSeal({ ...baseFields, status: st }, seal, sealSecret) ||
+          (["partially_refunded", "refunded", "disputed", "dispute_won", "dispute_lost"].includes(
+            st,
+          ) &&
+            verifyPaymentLedgerSeal({ ...baseFields, status: "captured" }, seal, sealSecret));
+        if (!valid) {
+          sealMismatchCount += 1;
+        }
+      }
+    }
+
+    const rawAnomalies = Array.isArray(data["anomalies"])
+      ? (data["anomalies"] as Array<Record<string, unknown>>)
+      : [];
+    const anomalies: LedgerIntegrityAnomaly[] = rawAnomalies.map((item) => ({
+      participantCode: String(item["participantCode"] ?? ""),
+      userId: String(item["userId"] ?? ""),
+      participantPaymentStatus: String(item["participantPaymentStatus"] ?? ""),
+      participantAmountPaid: Number(item["participantAmountPaid"] ?? 0) || 0,
+      ledgerAmountInr: Number(item["ledgerAmountInr"] ?? 0) || 0,
+      issue: String(item["issue"] ?? ""),
+    }));
+
+    return {
+      ok: true as const,
+      migrationRequired: false,
+      anomalyCount: Number(data["anomalyCount"] ?? 0) + sealMismatchCount,
+      unsealedLiveCount: Number(data["unsealedLiveCount"] ?? 0),
+      testCapturedCount: Number(data["testCapturedCount"] ?? 0),
+      quarantinedCount: Number(data["quarantinedCount"] ?? 0),
+      sealMismatchCount,
+      anomalies,
+    };
   });

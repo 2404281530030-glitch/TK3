@@ -48,6 +48,9 @@ export interface AdminParticipantRecord {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  test_captured_paise?: number;
+  quarantined_count?: number;
+  ledger_derived?: boolean;
 }
 
 export interface AdminRegistrationRecord {

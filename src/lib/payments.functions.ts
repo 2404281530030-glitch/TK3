@@ -165,10 +165,11 @@ export const createFeeOrder = createServerFn({ method: "POST" })
     }
 
     const { id: keyId } = keys();
-    const { rzGet } = await import("@/lib/payment-settlement.server");
-    const useLedgerV2 = isFeatureFlagEnabled("PAYMENTS_LEDGER_V2_ENABLED", true);
+    const { resolveGatewayPaymentMode, rzGet } = await import("@/lib/payment-settlement.server");
+    resolveGatewayPaymentMode({ keyId });
 
-    if (useLedgerV2) {
+    // All orders flow strictly through the normalized checkouts + payments ledger.
+    {
       const isPlainBasePass = data.eventIds.length === 0 && !data.couponCode;
 
       // Reuse unexpired active base-pass order first (safe across double-clicks and page reloads)
@@ -423,50 +424,9 @@ export const createFeeOrder = createServerFn({ method: "POST" })
           phone: me.phone,
         };
       }
+
+      throw new Error("Could not initialize ledger checkout. Please retry.");
     }
-
-    // Legacy pass fallback when PAYMENTS_LEDGER_V2_ENABLED=false or pre-0029 DB
-    if (me.razorpay_order_id) {
-      const existing = await rzGet<GatewayOrder>(
-        `/orders/${encodeURIComponent(me.razorpay_order_id)}`,
-      );
-      if (existing.status === "paid") {
-        throw new Error("Payment received. Use Refresh status to confirm it.");
-      }
-      return {
-        orderId: existing.id,
-        amount: existing.amount,
-        keyId,
-        currency: "INR" as const,
-        name: me.full_name,
-        email: me.email,
-        phone: me.phone,
-      };
-    }
-
-    const legacyAmountPaise = legacyFeeRupees * 100;
-    const order = await createRazorpayGatewayOrder({
-      amountPaise: legacyAmountPaise,
-      receipt: buildRazorpayReceipt(me.participant_code),
-      notes: { user_id: userId, participant_code: me.participant_code },
-    });
-
-    const saved = await supabaseAdmin
-      .from("participants")
-      .update({ razorpay_order_id: order.id })
-      .eq("user_id", userId)
-      .is("razorpay_order_id", null);
-    if (saved.error) throw new Error("Could not save the payment order. Please try again.");
-
-    return {
-      orderId: order.id,
-      amount: order.amount,
-      keyId,
-      currency: "INR" as const,
-      name: me.full_name,
-      email: me.email,
-      phone: me.phone,
-    };
   });
 
 export const verifyFeePayment = createServerFn({ method: "POST" })
@@ -475,11 +435,14 @@ export const verifyFeePayment = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const supabaseAdmin = await getAdminClientNormalized();
     const rpcClient = asExtendedRpc(supabaseAdmin);
+    const { id: keyId, secret } = keys();
     const {
       commitVerifiedPaymentAtomically,
       fetchVerifiedCapturedPaymentForOrder,
+      resolveGatewayPaymentMode,
       verifyHmacSha256Hex,
     } = await import("@/lib/payment-settlement.server");
+    resolveGatewayPaymentMode({ keyId });
 
     // Per-user fail-closed rate limit (NAT-safe)
     const rateRes = await rpcClient.rpc<number>("check_rate_limit", {
@@ -495,7 +458,9 @@ export const verifyFeePayment = createServerFn({ method: "POST" })
       throw new Error("Could not verify payment request limit. Please try again.");
     }
 
-    const { secret } = keys();
+    const { secret: _secretUnused, ..._restKeys } = (() => ({ secret }))();
+    void _secretUnused;
+    void _restKeys;
     const signatureValid = verifyHmacSha256Hex(
       `${data.razorpay_order_id}|${data.razorpay_payment_id}`,
       data.razorpay_signature,
@@ -548,7 +513,7 @@ export const verifyFeePayment = createServerFn({ method: "POST" })
         .single(),
     ]);
 
-    const ownsOrder = Boolean(ownedPayment) || me?.razorpay_order_id === data.razorpay_order_id;
+    const ownsOrder = Boolean(ownedPayment);
     if (!ownsOrder) {
       throw new Error("Order mismatch");
     }
@@ -612,8 +577,12 @@ export const syncFeePayment = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const supabaseAdmin = await getAdminClientNormalized();
     const rpcClient = asExtendedRpc(supabaseAdmin);
-    const { commitVerifiedPaymentAtomically, fetchVerifiedCapturedPaymentForOrder } =
-      await import("@/lib/payment-settlement.server");
+    const {
+      commitVerifiedPaymentAtomically,
+      fetchVerifiedCapturedPaymentForOrder,
+      resolveGatewayPaymentMode,
+    } = await import("@/lib/payment-settlement.server");
+    const mode = resolveGatewayPaymentMode();
 
     const rateRes = await rpcClient.rpc<number>("check_rate_limit", {
       _key: `payment_sync:${context.userId}`,
@@ -628,7 +597,7 @@ export const syncFeePayment = createServerFn({ method: "POST" })
       throw new Error("Could not check payment status right now. Please try again.");
     }
 
-    const [{ data: pendingPayRows }, { data: me }] = await Promise.all([
+    const [{ data: payRows }, { data: me }] = await Promise.all([
       (
         supabaseAdmin.from("payments") as unknown as {
           select: (cols: string) => {
@@ -636,28 +605,28 @@ export const syncFeePayment = createServerFn({ method: "POST" })
               c: string,
               v: string,
             ) => {
-              in: (
+              order: (
                 c2: string,
-                v2: string[],
+                opts: { ascending: boolean },
               ) => {
-                order: (
-                  c3: string,
-                  opts: { ascending: boolean },
-                ) => {
-                  limit: (n: number) => Promise<{
-                    data: Array<{ gateway_order_id: string }> | null;
-                  }>;
-                };
+                limit: (n: number) => Promise<{
+                  data: Array<{
+                    id: string;
+                    gateway_order_id: string;
+                    status: string;
+                    gateway_env?: string | null;
+                    quarantined_at?: string | null;
+                  }> | null;
+                }>;
               };
             };
           };
         }
       )
-        .select("gateway_order_id")
+        .select("id, gateway_order_id, status, gateway_env, quarantined_at")
         .eq("user_id", context.userId)
-        .in("status", ["created", "initiated", "pending", "failed", "verification_pending"])
         .order("created_at", { ascending: false })
-        .limit(5),
+        .limit(10),
       supabaseAdmin
         .from("participants")
         .select("razorpay_order_id, payment_status")
@@ -665,30 +634,39 @@ export const syncFeePayment = createServerFn({ method: "POST" })
         .single(),
     ]);
 
+    const pendingPayRows = (payRows ?? []).filter((p) =>
+      ["created", "initiated", "pending", "failed", "verification_pending"].includes(p.status),
+    );
+    const hasVerifiedLivePayment = (payRows ?? []).some(
+      (p) =>
+        (p.gateway_env ?? "live") === "live" &&
+        !p.quarantined_at &&
+        ["captured", "partially_refunded", "disputed", "dispute_won"].includes(p.status),
+    );
+
     const candidateOrders = new Set<string>();
     if (data.orderId) {
       const ownsSpecific =
-        pendingPayRows?.some((p) => p.gateway_order_id === data.orderId) ||
+        (payRows ?? []).some((p) => p.gateway_order_id === data.orderId) ||
         me?.razorpay_order_id === data.orderId;
       if (!ownsSpecific) {
-        if (me?.payment_status === "paid") return { paid: true };
-        return { paid: false };
+        return { paid: hasVerifiedLivePayment };
       }
       candidateOrders.add(data.orderId);
     } else {
-      for (const row of pendingPayRows ?? []) {
+      for (const row of pendingPayRows) {
         candidateOrders.add(row.gateway_order_id);
       }
-      if (me?.razorpay_order_id) {
+      if (me?.razorpay_order_id && pendingPayRows.length === 0 && !hasVerifiedLivePayment) {
         candidateOrders.add(me.razorpay_order_id);
       }
     }
 
-    if (me?.payment_status === "paid" && (pendingPayRows?.length ?? 0) === 0 && !data.orderId) {
+    if (hasVerifiedLivePayment && pendingPayRows.length === 0 && !data.orderId) {
       return { paid: true };
     }
     if (candidateOrders.size === 0) {
-      return { paid: me?.payment_status === "paid" };
+      return { paid: hasVerifiedLivePayment };
     }
 
     for (const orderId of candidateOrders) {
@@ -706,9 +684,13 @@ export const syncFeePayment = createServerFn({ method: "POST" })
       });
 
       if (settled.ok) {
-        return { paid: true, status: settled.status };
+        return {
+          paid: mode.gatewayEnv === "live",
+          status: settled.status,
+          gatewayEnv: settled.gatewayEnv ?? mode.gatewayEnv,
+        };
       }
     }
 
-    return { paid: me?.payment_status === "paid" };
+    return { paid: hasVerifiedLivePayment };
   });

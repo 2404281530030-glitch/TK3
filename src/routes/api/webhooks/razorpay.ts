@@ -227,20 +227,31 @@ export const Route = createFileRoute("/api/webhooks/razorpay")({
             if (!capturedPayId || !capturedOrderId || typeof capturedAmount !== "number") {
               processingError = "unverified_or_non_captured_payload";
             } else {
-              const settlement = await commitVerifiedPaymentAtomically(supabaseAdmin, {
-                gatewayOrderId: capturedOrderId,
-                gatewayPaymentId: capturedPayId,
-                amountPaise: capturedAmount,
-                currency: capturedCurrency,
-                method: capturedMethod,
-                source: "webhook",
-              });
-
-              if (settlement.transientError) {
-                return jsonReply({ ok: false, error: "Temporary settlement error" }, 503);
+              const { resolveGatewayPaymentMode } = await import("@/lib/payment-settlement.server");
+              let allowedMode = true;
+              try {
+                resolveGatewayPaymentMode();
+              } catch {
+                allowedMode = false;
+                processingError = "test_mode_rejected_in_live";
               }
-              if (!settlement.ok) {
-                processingError = settlement.reason ?? settlement.status;
+
+              if (allowedMode) {
+                const settlement = await commitVerifiedPaymentAtomically(supabaseAdmin, {
+                  gatewayOrderId: capturedOrderId,
+                  gatewayPaymentId: capturedPayId,
+                  amountPaise: capturedAmount,
+                  currency: capturedCurrency,
+                  method: capturedMethod,
+                  source: "webhook",
+                });
+
+                if (settlement.transientError) {
+                  return jsonReply({ ok: false, error: "Temporary settlement error" }, 503);
+                }
+                if (!settlement.ok) {
+                  processingError = settlement.reason ?? settlement.status;
+                }
               }
             }
           } else if (eventName === "payment.authorized") {

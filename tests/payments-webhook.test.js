@@ -112,9 +112,15 @@ describe("Phase 3 verification and webhook hardening", () => {
     expect(fnSrc).toContain("fetchVerifiedCapturedPaymentForOrder");
     expect(fnSrc).toContain("commitVerifiedPaymentAtomically");
 
+    const sql0031 = fs.readFileSync(
+      path.join(ROOT, "drizzle/migrations/0031_payment_integrity_and_staff_login.sql"),
+      "utf8",
+    );
+
     expect(serverSrc).toContain("timingSafeEqual");
-    expect(serverSrc).toContain("finalize_payment");
-    expect(serverSrc).toContain("ensure_participant_qr_key");
+    expect(serverSrc).toContain("record_verified_payment");
+    expect(serverSrc).toContain("resolveGatewayPaymentMode");
+    expect(sql0031).toContain("ensure_participant_qr_key");
     expect(serverSrc).toContain("extractSafeGatewayErrorMeta");
   });
 });

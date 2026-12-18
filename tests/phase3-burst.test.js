@@ -67,13 +67,19 @@ describe("Phase 3 registration burst, cache headers & webhook fast-path", () => 
     expect(seatsTaken).toBe(10);
   });
 
-  test("Razorpay webhook keeps signature check, short-circuits duplicates, and skips redundant updates after finalize_payment", () => {
+  test("Razorpay webhook keeps signature check, short-circuits duplicates, and settles atomically", () => {
     const src = fs.readFileSync(path.join(ROOT, "src/routes/api/webhooks/razorpay.ts"), "utf8");
-    expect(src).toContain("timingSafeEqual");
-    expect(src).toContain("record_payment_event");
-    expect(src).toContain("isDuplicateEvent");
+    const settlementSrc = fs.readFileSync(
+      path.join(ROOT, "src/lib/payment-settlement.server.ts"),
+      "utf8",
+    );
+    expect(src).toContain("verifyHmacSha256Hex");
+    expect(settlementSrc).toContain("timingSafeEqual");
+    expect(src).toContain("record_payment_event_v2");
+    expect(src).toContain("recRes.data === false");
     expect(src).toContain("duplicate: true");
-    expect(src).toContain("finalizedViaRpc");
+    expect(src).toContain("commitVerifiedPaymentAtomically");
+    expect(settlementSrc).toContain("record_verified_payment");
   });
 
   test("public routes keep HTML CSP nonces uncached while public catalog JSON and private routes enforce isolation", () => {

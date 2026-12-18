@@ -24,7 +24,10 @@ import {
 import { adminClient as supabase } from "@/lib/admin-client";
 import { privateNoStoreHeaders } from "@/lib/cache-headers";
 import { fromExtendedTable } from "@/lib/admin-extended";
-import { completeFirstLoginPasswordChange } from "@/lib/admin-ops.functions";
+import {
+  completeFirstLoginPasswordChange,
+  listParticipantLedgerSummariesAdmin,
+} from "@/lib/admin-ops.functions";
 import { getAdminOverviewAnalytics, verifyAdminServerSession } from "@/lib/admin.functions";
 import { evaluatePasswordStrength } from "@/lib/rbac";
 import {
@@ -263,9 +266,10 @@ function ForcePasswordChangeCard({
 }
 
 function AdminGate() {
-  const [status, setStatus] = useState<"loading" | "out" | "ok">("loading");
+  const [status, setStatus] = useState<"loading" | "out" | "error" | "ok">("loading");
+  const [authError, setAuthError] = useState("");
   const [email, setEmail] = useState("");
-  const [roles, setRoles] = useState<string[]>(["admin"]);
+  const [roles, setRoles] = useState<string[]>([]);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [theme, setTheme] = useState<AdminTheme>(() => readStoredAdminTheme());
@@ -283,6 +287,7 @@ function AdminGate() {
   }, []);
 
   const verify = useCallback(async () => {
+    setAuthError("");
     const { data } = await supabase.auth.getUser();
     if (!data.user) {
       setStatus("out");
@@ -300,20 +305,33 @@ function AdminGate() {
 
     if (!role.data && !staff.data) {
       await supabase.auth.signOut();
+      setRoles([]);
+      setPermissions([]);
       setStatus("out");
       return;
     }
 
     try {
       const serverSession = await verifyAdminServerSession();
-      if (serverSession?.ok) {
-        setRoles(serverSession.roles ?? ["admin"]);
-        setPermissions(serverSession.permissions ?? []);
+      if (!serverSession?.ok) {
+        setRoles([]);
+        setPermissions([]);
+        setAuthError("Could not verify organiser session on server.");
+        setStatus("error");
+        return;
       }
-    } catch {
-      // Fallback safely if server secrets are temporarily missing; DB RLS still enforces access.
-      setRoles(["admin"]);
+      setRoles(serverSession.roles ?? []);
+      setPermissions(serverSession.permissions ?? []);
+    } catch (err) {
+      setRoles([]);
       setPermissions([]);
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : "Organiser server verification failed. Please sign in again.",
+      );
+      setStatus("error");
+      return;
     }
 
     const appMeta = (data.user.app_metadata ?? {}) as Record<string, unknown>;
@@ -328,8 +346,9 @@ function AdminGate() {
       if (event === "SIGNED_OUT") {
         setStatus("out");
         setEmail("");
-        setRoles(["admin"]);
+        setRoles([]);
         setPermissions([]);
+        setAuthError("");
       }
     });
     return () => data.subscription.unsubscribe();
@@ -346,6 +365,41 @@ function AdminGate() {
   if (status === "out") {
     return (
       <AdminLogin onSignedIn={() => void verify()} theme={theme} onToggleTheme={toggleTheme} />
+    );
+  }
+
+  if (status === "error") {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12 text-foreground">
+        <div className="w-full max-w-md space-y-4 rounded-2xl border border-destructive/40 bg-card p-6 shadow-sm">
+          <h1 className="font-display text-lg font-semibold">Organiser verification failed</h1>
+          <p className="text-sm text-muted-foreground">
+            {authError || "Your organiser permissions could not be confirmed on the server."}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setStatus("loading");
+                void verify();
+              }}
+              className="inline-flex h-10 flex-1 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground"
+            >
+              Retry check
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await supabase.auth.signOut();
+                setStatus("out");
+              }}
+              className="inline-flex h-10 items-center justify-center rounded-xl border border-border px-4 text-xs font-medium"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </main>
     );
   }
 
@@ -395,6 +449,7 @@ function AdminConsole({
 }) {
   const navigate = useNavigate();
   const analyticsFn = useServerFn(getAdminOverviewAnalytics);
+  const ledgerSummaryFn = useServerFn(listParticipantLedgerSummariesAdmin);
   const matchRoute = useMatchRoute();
   const isPortalRoute = Boolean(matchRoute({ to: "/admin/portal" }));
   const isScanRoute = Boolean(matchRoute({ to: "/admin/scan" }));
@@ -431,7 +486,7 @@ function AdminConsole({
         return;
       }
 
-      const [p, r, t, ev, snapRes, supUnassigned] = await Promise.all([
+      const [p, r, t, ev, snapRes, ledgerSummaryRes, supUnassigned] = await Promise.all([
         supabase
           .from("participants")
           .select(ADMIN_PARTICIPANT_COLUMNS)
@@ -445,6 +500,19 @@ function AdminConsole({
           .order("sort_order", { ascending: true })
           .order("slug", { ascending: true }),
         analyticsFn({ data: { forceRefresh } }).catch(() => ({ ok: false as const })),
+        ledgerSummaryFn().catch(() => ({
+          ok: false as const,
+          summaries: [] as Array<{
+            user_id: string;
+            effective_payment_status: "paid" | "refunded" | "pending";
+            effective_amount_paid: number;
+            live_order_id: string | null;
+            live_payment_id: string | null;
+            live_paid_at: string | null;
+            test_captured_paise: number;
+            quarantined_count: number;
+          }>,
+        })),
         supabase
           .from("support_queries")
           .select("id", { count: "exact", head: true })
@@ -456,7 +524,29 @@ function AdminConsole({
       if (failure) {
         toast.error("Could not refresh all data. Please try again.");
       }
-      setPeople((p.data ?? []) as unknown as AdminParticipantRecord[]);
+      const rawPeople = (p.data ?? []) as unknown as AdminParticipantRecord[];
+      if (ledgerSummaryRes.ok && ledgerSummaryRes.summaries.length > 0) {
+        const byUser = new Map(ledgerSummaryRes.summaries.map((s) => [s.user_id, s]));
+        setPeople(
+          rawPeople.map((row) => {
+            const summary = byUser.get(row.user_id);
+            if (!summary) return row;
+            return {
+              ...row,
+              payment_status: summary.effective_payment_status,
+              amount_paid: summary.effective_amount_paid,
+              razorpay_order_id: summary.live_order_id,
+              razorpay_payment_id: summary.live_payment_id,
+              paid_at: summary.live_paid_at,
+              test_captured_paise: summary.test_captured_paise,
+              quarantined_count: summary.quarantined_count,
+              ledger_derived: true,
+            };
+          }),
+        );
+      } else {
+        setPeople(rawPeople);
+      }
       setRegs((r.data ?? []) as unknown as AdminRegistrationRecord[]);
       setTeams((t.data ?? []) as unknown as AdminTeamRecord[]);
       setEventsMeta((ev.data ?? []) as AdminEventMetaRecord[]);
@@ -469,7 +559,7 @@ function AdminConsole({
       setAuditRefreshToken((n) => n + 1);
       setBusy(false);
     },
-    [analyticsFn, isCoordinatorOnly],
+    [analyticsFn, isCoordinatorOnly, ledgerSummaryFn],
   );
 
   useEffect(() => {
@@ -743,7 +833,11 @@ function AdminConsole({
             />
           )}
           {tab === "payments" && (
-            <LazyPaymentsManager people={people} onChange={() => void load()} />
+            <LazyPaymentsManager
+              people={people}
+              isSuperAdmin={roles.includes("super_admin")}
+              onChange={() => void load()}
+            />
           )}
           {tab === "events" && (
             <LazyEventsManager regs={regs} teams={teams} onCatalogChange={() => void load()} />

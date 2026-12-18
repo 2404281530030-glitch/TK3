@@ -92,51 +92,70 @@ describe("Phase 6 E2E payment security, concurrency & CSP hardening", () => {
   });
 
   test("simulates callback + webhook race safely yielding one settlement + idempotent duplicate no-op", async () => {
-    let finalizeCalls = 0;
-    const mockAdmin = {
-      rpc: async (fn) => {
-        if (fn === "finalize_payment") {
-          finalizeCalls += 1;
-          return {
-            data: {
-              ok: true,
-              idempotent: finalizeCalls > 1,
-              status: "captured",
-              registrationIds: ["reg-1"],
-            },
-            error: null,
-          };
-        }
-        return { data: null, error: null };
-      },
-      from: () => ({
-        insert: async () => ({ error: null }),
-      }),
-    };
+    const prevKeyId = process.env["RAZORPAY_KEY_ID"];
+    const prevKeySecret = process.env["RAZORPAY_KEY_SECRET"];
+    process.env["RAZORPAY_KEY_ID"] = "rzp_live_unit_race_001";
+    process.env["RAZORPAY_KEY_SECRET"] = "unit_secret_only_for_test";
 
-    const [cbResult, whResult] = await Promise.all([
-      commitVerifiedPaymentAtomically(mockAdmin, {
-        gatewayOrderId: "order_race_001",
-        gatewayPaymentId: "pay_race_001",
-        amountPaise: 20000,
-        currency: "INR",
-        method: "upi",
-        source: "verify",
-        expectedUserId: "user-1",
-      }),
-      commitVerifiedPaymentAtomically(mockAdmin, {
-        gatewayOrderId: "order_race_001",
-        gatewayPaymentId: "pay_race_001",
-        amountPaise: 20000,
-        currency: "INR",
-        method: "upi",
-        source: "webhook",
-      }),
-    ]);
+    try {
+      let finalizeCalls = 0;
+      const mockAdmin = {
+        rpc: async (fn) => {
+          if (fn === "record_verified_payment" || fn === "finalize_payment") {
+            finalizeCalls += 1;
+            return {
+              data: {
+                ok: true,
+                idempotent: finalizeCalls > 1,
+                status: "captured",
+                gatewayEnv: "live",
+                paymentId: "pay-row-1",
+                registrationIds: ["reg-1"],
+              },
+              error: null,
+            };
+          }
+          return { data: null, error: null };
+        },
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: null, error: null }),
+            }),
+          }),
+          insert: async () => ({ error: null }),
+        }),
+      };
 
-    expect(cbResult.ok).toBe(true);
-    expect(whResult.ok).toBe(true);
-    expect([cbResult.idempotent, whResult.idempotent].filter(Boolean)).toHaveLength(1);
+      const [cbResult, whResult] = await Promise.all([
+        commitVerifiedPaymentAtomically(mockAdmin, {
+          gatewayOrderId: "order_race_001",
+          gatewayPaymentId: "pay_race_001",
+          amountPaise: 20000,
+          currency: "INR",
+          method: "upi",
+          source: "verify",
+          expectedUserId: "user-1",
+        }),
+        commitVerifiedPaymentAtomically(mockAdmin, {
+          gatewayOrderId: "order_race_001",
+          gatewayPaymentId: "pay_race_001",
+          amountPaise: 20000,
+          currency: "INR",
+          method: "upi",
+          source: "webhook",
+        }),
+      ]);
+
+      expect(cbResult.ok).toBe(true);
+      expect(whResult.ok).toBe(true);
+      expect([cbResult.idempotent, whResult.idempotent].filter(Boolean)).toHaveLength(1);
+    } finally {
+      if (prevKeyId === undefined) delete process.env["RAZORPAY_KEY_ID"];
+      else process.env["RAZORPAY_KEY_ID"] = prevKeyId;
+      if (prevKeySecret === undefined) delete process.env["RAZORPAY_KEY_SECRET"];
+      else process.env["RAZORPAY_KEY_SECRET"] = prevKeySecret;
+    }
   });
 
   test("CSP removes *.razorpay.com wildcards while keeping exact domains, nonce, and no unsafe-inline script-src", () => {
@@ -249,6 +268,7 @@ describe("Phase 6 E2E payment security, concurrency & CSP hardening", () => {
       "SUPABASE_SERVICE_ROLE_KEY",
       "RAZORPAY_KEY_SECRET",
       "RAZORPAY_WEBHOOK_SECRET",
+      "PAYMENT_LEDGER_HMAC_SECRET",
       "ENTRY_QR_SECRET",
       "LOVABLE_CRON_SECRET",
       "LOVABLE_CRON_SECRET_PREVIOUS",

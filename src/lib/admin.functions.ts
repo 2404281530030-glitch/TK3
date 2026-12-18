@@ -125,13 +125,53 @@ export const reconcileParticipantOrder = createServerFn({ method: "POST" })
       candidateOrders.add(participant.razorpay_order_id);
     }
 
-    if (participant.payment_status === "paid" && (openPayRows?.length ?? 0) === 0) {
+    const { data: liveCapturedRows } = await (
+      context.supabaseAdmin.from("payments") as unknown as {
+        select: (cols: string) => {
+          eq: (
+            c: string,
+            v: string,
+          ) => {
+            eq: (
+              c2: string,
+              v2: string,
+            ) => {
+              is: (
+                c3: string,
+                v3: null,
+              ) => {
+                in: (
+                  c4: string,
+                  vals: string[],
+                ) => {
+                  limit: (n: number) => Promise<{
+                    data: Array<{
+                      gateway_payment_id: string | null;
+                      amount_paise: number;
+                    }> | null;
+                  }>;
+                };
+              };
+            };
+          };
+        };
+      }
+    )
+      .select("gateway_payment_id, amount_paise")
+      .eq("user_id", data.userId)
+      .eq("gateway_env", "live")
+      .is("quarantined_at", null)
+      .in("status", ["captured", "partially_refunded", "disputed", "dispute_won"])
+      .limit(1);
+
+    const liveCaptured = liveCapturedRows?.[0];
+    if (liveCaptured?.gateway_payment_id && (openPayRows?.length ?? 0) === 0) {
       return {
         ok: true,
         status: "already_paid",
-        message: "Payment is already marked as paid.",
-        ...(participant.razorpay_payment_id ? { paymentId: participant.razorpay_payment_id } : {}),
-        amountPaid: participant.amount_paid,
+        message: "Verified live payment is already recorded in ledger.",
+        paymentId: liveCaptured.gateway_payment_id,
+        amountPaid: Math.round(liveCaptured.amount_paise / 100),
       };
     }
 
@@ -229,9 +269,48 @@ export const removeEventRegistrationAdmin = createServerFn({ method: "POST" })
     return parsed.success ? parsed.data : null;
   })
   .handler(async ({ data, context }): Promise<AdminActionResult> => {
+    assertAdminPermission(context.permissions, "students.edit");
     if (!data) {
       return { ok: false, code: "VALIDATION", message: "Valid registration ID is required." };
     }
+
+    const { data: existingReg, error: lookupError } = await (
+      context.supabaseAdmin.from("event_registrations") as unknown as {
+        select: (cols: string) => {
+          eq: (
+            col: string,
+            val: string,
+          ) => {
+            maybeSingle: () => Promise<{
+              data: {
+                id: string;
+                user_id: string;
+                event_slug: string;
+                status: string;
+                payment_id: string | null;
+              } | null;
+              error: { code?: string } | null;
+            }>;
+          };
+        };
+      }
+    )
+      .select("id, user_id, event_slug, status, payment_id")
+      .eq("id", data.registrationId)
+      .maybeSingle();
+
+    if (lookupError || !existingReg) {
+      return { ok: false, code: "NOT_FOUND", message: "Registration record was not found." };
+    }
+
+    if (existingReg.payment_id) {
+      return {
+        ok: false,
+        code: "VALIDATION",
+        message: "Cannot remove a registration tied to a verified payment ledger entry.",
+      };
+    }
+
     const { error } = await context.supabaseAdmin
       .from("event_registrations")
       .delete()
@@ -245,6 +324,23 @@ export const removeEventRegistrationAdmin = createServerFn({ method: "POST" })
         message: "Could not remove registration right now.",
       };
     }
+
+    try {
+      await context.supabaseAdmin.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: "registration.admin_removed",
+        table_name: "event_registrations",
+        record_id: data.registrationId,
+        changes: {
+          user_id: existingReg.user_id,
+          event_slug: existingReg.event_slug,
+          previous_status: existingReg.status,
+        },
+      });
+    } catch {
+      // Ignore secondary audit failure
+    }
+
     const { invalidate } = await import("@/lib/cache.server");
     await invalidate("tk:v1:admin:*");
     return { ok: true, message: "Registration removed." };

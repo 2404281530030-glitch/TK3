@@ -203,7 +203,7 @@ export function AdminOverview({
         <KpiCard
           label="Total Revenue"
           value={`₹${summary.totalRevenue.toLocaleString("en-IN")}`}
-          hint={`${summary.onlinePaidCount} online · ${summary.manualPaidCount} manual`}
+          hint={`${summary.onlinePaidCount} verified Razorpay captures`}
           icon={IndianRupee}
           accentClass="bg-success/12 text-success"
         />

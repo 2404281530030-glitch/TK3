@@ -1,11 +1,17 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
+  classifyRazorpayKeyMode,
   extractSafeGatewayErrorMeta,
   isConfirmedPayment,
   type GatewayOrder,
   type GatewayPayment,
 } from "@/lib/payment-validation";
-import { assertServerEnv, REQUIRED_RAZORPAY_ENV } from "@/lib/server-env";
+import {
+  assertServerEnv,
+  getServerEnv,
+  isFeatureFlagEnabled,
+  REQUIRED_RAZORPAY_ENV,
+} from "@/lib/server-env";
 import { asExtendedRpc } from "@/lib/supabase-extended";
 
 export type RazorpayPaymentEntity = GatewayPayment & {
@@ -18,15 +24,110 @@ export interface SettlementResult {
   ok: boolean;
   idempotent: boolean;
   status: string;
+  gatewayEnv?: "live" | "test";
+  paymentId?: string;
   reason?: string;
   registrationIds: string[];
   usedLedger: boolean;
   transientError?: boolean;
 }
 
+export interface GatewayPaymentModeResolution {
+  gatewayEnv: "live" | "test";
+  keyPrefix: string;
+  keyMode: "live" | "test" | "unknown";
+}
+
+export interface LedgerSealFields {
+  paymentId: string;
+  userId: string;
+  checkoutId: string;
+  gatewayOrderId: string;
+  gatewayPaymentId: string;
+  amountPaise: number;
+  currency: string;
+  status: string;
+  gatewayEnv: string;
+}
+
 function razorpayKeys() {
   const env = assertServerEnv(REQUIRED_RAZORPAY_ENV);
   return { id: env.RAZORPAY_KEY_ID, secret: env.RAZORPAY_KEY_SECRET };
+}
+
+/**
+ * Classifies `RAZORPAY_KEY_ID` into `'live'` or `'test'` and blocks test-mode keys unless
+ * `ALLOW_TEST_PAYMENTS=true` is explicitly configured for staging/development testing.
+ */
+export function resolveGatewayPaymentMode(options?: {
+  keyId?: string;
+  allowTestPayments?: boolean;
+}): GatewayPaymentModeResolution {
+  const rawKeyId = (options?.keyId ?? razorpayKeys().id).trim();
+  const keyMode = classifyRazorpayKeyMode(rawKeyId);
+  const allowTest =
+    options?.allowTestPayments ?? isFeatureFlagEnabled("ALLOW_TEST_PAYMENTS", false);
+  const keyPrefix = rawKeyId.slice(0, 16) || "unknown";
+
+  if (keyMode === "live") {
+    return { gatewayEnv: "live", keyPrefix, keyMode };
+  }
+
+  if (keyMode === "test") {
+    if (!allowTest) {
+      console.error("[payments] Rejected test-mode Razorpay key while live-only mode is active");
+      throw new Error(
+        "Test-mode payment credentials are disabled in production mode. Switch to live Razorpay credentials.",
+      );
+    }
+    return { gatewayEnv: "test", keyPrefix, keyMode };
+  }
+
+  throw new Error("Invalid payment gateway key configuration.");
+}
+
+/** Canonical pipe-delimited payload covered by the HMAC ledger seal. */
+export function buildLedgerSealInput(fields: LedgerSealFields): string {
+  return [
+    "tk3_ledger_v1",
+    fields.paymentId.trim(),
+    fields.userId.trim(),
+    fields.checkoutId.trim(),
+    fields.gatewayOrderId.trim(),
+    fields.gatewayPaymentId.trim(),
+    String(fields.amountPaise),
+    fields.currency.trim().toUpperCase(),
+    fields.status.trim().toLowerCase(),
+    fields.gatewayEnv.trim().toLowerCase(),
+  ].join("|");
+}
+
+/** Computes `v1:<hmac-sha256-hex>` ledger integrity seal using a server-only secret. */
+export function computePaymentLedgerSeal(fields: LedgerSealFields, secret?: string): string {
+  const effectiveSecret = (secret ?? getServerEnv("PAYMENT_LEDGER_HMAC_SECRET") ?? "").trim();
+  if (!effectiveSecret) {
+    throw new Error("PAYMENT_LEDGER_HMAC_SECRET is not configured.");
+  }
+  const digest = createHmac("sha256", effectiveSecret)
+    .update(buildLedgerSealInput(fields), "utf8")
+    .digest("hex");
+  return `v1:${digest}`;
+}
+
+/** Constant-time verification of a captured payment row against its stored `ledger_seal`. */
+export function verifyPaymentLedgerSeal(
+  fields: LedgerSealFields,
+  storedSeal: string | null | undefined,
+  secret?: string,
+): boolean {
+  if (!storedSeal) return false;
+  const effectiveSecret = (secret ?? getServerEnv("PAYMENT_LEDGER_HMAC_SECRET") ?? "").trim();
+  if (!effectiveSecret) return false;
+  const expected = computePaymentLedgerSeal(fields, effectiveSecret);
+  const actualNormalized = storedSeal.trim().toLowerCase();
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(actualNormalized, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** Constant-time HMAC-SHA256 hex signature comparison against expected secret. */
@@ -91,10 +192,84 @@ export async function fetchVerifiedCapturedPaymentForOrder(
   return captured ? { payment: captured, order } : null;
 }
 
+async function sealCapturedPaymentRow(supabaseAdmin: unknown, paymentId: string): Promise<void> {
+  const sealSecret = getServerEnv("PAYMENT_LEDGER_HMAC_SECRET");
+  if (!sealSecret) {
+    console.warn("[payments] PAYMENT_LEDGER_HMAC_SECRET not configured; ledger seal skipped");
+    return;
+  }
+
+  try {
+    const rowRes = await (
+      supabaseAdmin as {
+        from: (t: string) => {
+          select: (cols: string) => {
+            eq: (
+              c: string,
+              v: string,
+            ) => {
+              maybeSingle: () => Promise<{
+                data: {
+                  id: string;
+                  user_id: string;
+                  checkout_id: string;
+                  gateway_order_id: string;
+                  gateway_payment_id: string | null;
+                  amount_paise: number;
+                  currency: string;
+                  status: string;
+                  gateway_env?: string | null;
+                  ledger_seal?: string | null;
+                } | null;
+                error: unknown;
+              }>;
+            };
+          };
+        };
+      }
+    )
+      .from("payments")
+      .select(
+        "id, user_id, checkout_id, gateway_order_id, gateway_payment_id, amount_paise, currency, status, gateway_env, ledger_seal",
+      )
+      .eq("id", paymentId)
+      .maybeSingle();
+
+    const p = rowRes.data;
+    if (!p || !p.gateway_payment_id || p.ledger_seal) return;
+
+    const seal = computePaymentLedgerSeal(
+      {
+        paymentId: p.id,
+        userId: p.user_id,
+        checkoutId: p.checkout_id,
+        gatewayOrderId: p.gateway_order_id,
+        gatewayPaymentId: p.gateway_payment_id,
+        amountPaise: p.amount_paise,
+        currency: p.currency,
+        status: p.status,
+        gatewayEnv: (p.gateway_env ?? "live").toLowerCase(),
+      },
+      sealSecret,
+    );
+
+    const rpc = asExtendedRpc(supabaseAdmin);
+    await rpc.rpc("set_payment_ledger_seal", {
+      _payment_id: p.id,
+      _ledger_seal: seal,
+    });
+  } catch (err) {
+    console.error("[payments] Could not seal captured payment row", {
+      hasError: err instanceof Error,
+    });
+  }
+}
+
 /**
  * Shared atomic payment finalization entrypoint used identically by client verification,
- * sync recovery, Razorpay webhook, and admin/cron reconciliation so whichever arrives
- * first wins inside one database lock transaction and duplicates become no-ops.
+ * sync recovery, Razorpay webhook, and admin/cron reconciliation.
+ * Always writes exclusively through `record_verified_payment` RPC (never raw `participants` fallback)
+ * and seals captured payments with HMAC-SHA256.
  */
 export async function commitVerifiedPaymentAtomically(
   supabaseAdmin: unknown,
@@ -106,26 +281,37 @@ export async function commitVerifiedPaymentAtomically(
     method?: string | null;
     source: "verify" | "webhook" | "reconcile";
     expectedUserId?: string;
+    allowTestPayments?: boolean;
   },
 ): Promise<SettlementResult> {
+  const mode = resolveGatewayPaymentMode(
+    params.allowTestPayments !== undefined
+      ? { allowTestPayments: params.allowTestPayments }
+      : undefined,
+  );
   const rpc = asExtendedRpc(supabaseAdmin);
-  const finalizeRes = await rpc.rpc<{
+  const settleRes = await rpc.rpc<{
     ok?: boolean;
     idempotent?: boolean;
     status?: string;
+    gatewayEnv?: "live" | "test";
+    paymentId?: string;
     reason?: string;
     registrationIds?: string[];
-  }>("finalize_payment", {
+  }>("record_verified_payment", {
     _gateway_order_id: params.gatewayOrderId,
     _gateway_payment_id: params.gatewayPaymentId,
     _amount_paise: params.amountPaise,
     _currency: params.currency,
     _method: params.method ?? "razorpay",
     _source: params.source,
+    _gateway_env: mode.gatewayEnv,
+    _gateway_key_prefix: mode.keyPrefix,
+    _ledger_seal: null,
   });
 
-  if (!finalizeRes.error && finalizeRes.data) {
-    const d = finalizeRes.data;
+  if (!settleRes.error && settleRes.data) {
+    const d = settleRes.data;
     if (d.status === "verification_pending") {
       try {
         await (
@@ -139,174 +325,79 @@ export async function commitVerifiedPaymentAtomically(
             action: "payment.verification_pending",
             table_name: "payments",
             record_id: params.gatewayOrderId,
-            changes: { source: params.source, reason: d.reason ?? "mismatch" },
+            changes: {
+              source: params.source,
+              reason: d.reason ?? "mismatch",
+              gateway_env: mode.gatewayEnv,
+            },
           });
       } catch {
         // Never fail settlement flow due to secondary audit insert
       }
     }
 
+    if (d.ok && d.paymentId) {
+      await sealCapturedPaymentRow(supabaseAdmin, d.paymentId);
+    }
+
     return {
       ok: Boolean(d.ok),
       idempotent: Boolean(d.idempotent),
       status: String(d.status ?? (d.ok ? "captured" : "verification_pending")),
+      gatewayEnv: d.gatewayEnv ?? mode.gatewayEnv,
+      ...(d.paymentId ? { paymentId: d.paymentId } : {}),
       ...(d.reason ? { reason: d.reason } : {}),
       registrationIds: Array.isArray(d.registrationIds) ? d.registrationIds : [],
       usedLedger: true,
     };
   }
 
-  const errMsg = finalizeRes.error?.message ?? "";
-  const isLegacyMissingOrder =
-    errMsg.includes("Payment order not found") ||
-    finalizeRes.error?.code === "42883" ||
-    finalizeRes.error?.code === "PGRST202";
-
-  if (!isLegacyMissingOrder) {
-    console.error("[payments] finalize_payment unexpected error", {
-      code: finalizeRes.error?.code ?? "unknown",
-      source: params.source,
+  // Fallback compatibility for pre-0031 staging before migration 0031 is applied
+  const isMissingV2Fn = settleRes.error?.code === "42883" || settleRes.error?.code === "PGRST202";
+  if (isMissingV2Fn && mode.gatewayEnv === "live") {
+    const legacyRpcRes = await rpc.rpc<{
+      ok?: boolean;
+      idempotent?: boolean;
+      status?: string;
+      paymentId?: string;
+      reason?: string;
+      registrationIds?: string[];
+    }>("finalize_payment", {
+      _gateway_order_id: params.gatewayOrderId,
+      _gateway_payment_id: params.gatewayPaymentId,
+      _amount_paise: params.amountPaise,
+      _currency: params.currency,
+      _method: params.method ?? "razorpay",
+      _source: params.source,
     });
-    return {
-      ok: false,
-      idempotent: false,
-      status: "error",
-      reason: "finalize_transient_error",
-      registrationIds: [],
-      usedLedger: true,
-      transientError: true,
-    };
-  }
-
-  // Safe legacy fallback ONLY for pass orders created prior to 0015/0029 ledger wiring
-  const db = supabaseAdmin as {
-    from: (t: string) => {
-      select: (cols: string) => {
-        eq: (
-          c: string,
-          v: unknown,
-        ) => {
-          maybeSingle: () => Promise<{ data: Record<string, unknown> | null; error: unknown }>;
-        };
+    if (!legacyRpcRes.error && legacyRpcRes.data) {
+      const ld = legacyRpcRes.data;
+      return {
+        ok: Boolean(ld.ok),
+        idempotent: Boolean(ld.idempotent),
+        status: String(ld.status ?? "captured"),
+        gatewayEnv: "live",
+        ...(ld.paymentId ? { paymentId: ld.paymentId } : {}),
+        ...(ld.reason ? { reason: ld.reason } : {}),
+        registrationIds: Array.isArray(ld.registrationIds) ? ld.registrationIds : [],
+        usedLedger: true,
       };
-      update: (vals: Record<string, unknown>) => {
-        eq: (
-          c: string,
-          v: unknown,
-        ) => {
-          eq: (
-            c2: string,
-            v2: unknown,
-          ) => {
-            neq: (c3: string, v3: unknown) => Promise<{ error: { code?: string } | null }>;
-          };
-        };
-      };
-    };
-  };
-
-  if (
-    params.currency.toUpperCase() !== "INR" ||
-    !Number.isSafeInteger(params.amountPaise) ||
-    params.amountPaise <= 0
-  ) {
-    return {
-      ok: false,
-      idempotent: false,
-      status: "verification_pending",
-      reason: "amount_or_currency_mismatch",
-      registrationIds: [],
-      usedLedger: false,
-    };
+    }
   }
 
-  const pLookup = await db
-    .from("participants")
-    .select("user_id, payment_status, razorpay_order_id")
-    .eq("razorpay_order_id", params.gatewayOrderId)
-    .maybeSingle();
-
-  const pRow = pLookup.data;
-  if (!pRow || (params.expectedUserId && pRow["user_id"] !== params.expectedUserId)) {
-    return {
-      ok: false,
-      idempotent: false,
-      status: "not_found",
-      reason: "order_not_found",
-      registrationIds: [],
-      usedLedger: false,
-    };
-  }
-
-  if (pRow["payment_status"] === "paid") {
-    return {
-      ok: true,
-      idempotent: true,
-      status: "captured",
-      registrationIds: [],
-      usedLedger: false,
-    };
-  }
-
-  const settingsRes = await db.from("settings").select("fee_amount").eq("id", 1).maybeSingle();
-  const expectedLegacyPaise =
-    typeof settingsRes.data?.["fee_amount"] === "number"
-      ? settingsRes.data["fee_amount"] * 100
-      : null;
-
-  // Verify amount matches configured pass fee on legacy webhook fallback before marking paid
-  if (
-    expectedLegacyPaise !== null &&
-    params.source === "webhook" &&
-    params.amountPaise !== expectedLegacyPaise
-  ) {
-    return {
-      ok: false,
-      idempotent: false,
-      status: "verification_pending",
-      reason: "legacy_amount_mismatch",
-      registrationIds: [],
-      usedLedger: false,
-    };
-  }
-
-  const targetUserId = String(pRow["user_id"]);
-  const updRes = await db
-    .from("participants")
-    .update({
-      payment_status: "paid",
-      razorpay_payment_id: params.gatewayPaymentId,
-      amount_paid: Math.round(params.amountPaise / 100),
-      paid_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("user_id", targetUserId)
-    .eq("razorpay_order_id", params.gatewayOrderId)
-    .neq("payment_status", "paid");
-
-  if (updRes.error) {
-    return {
-      ok: false,
-      idempotent: false,
-      status: "error",
-      reason: "legacy_update_failed",
-      registrationIds: [],
-      usedLedger: false,
-      transientError: true,
-    };
-  }
-
-  try {
-    await rpc.rpc("ensure_participant_qr_key", { _user: targetUserId });
-  } catch {
-    // Pass already unlocked; QR key initializes idempotently on first pass view
-  }
-
+  console.error("[payments] record_verified_payment failed", {
+    code: settleRes.error?.code ?? "unknown",
+    source: params.source,
+  });
   return {
-    ok: true,
+    ok: false,
     idempotent: false,
-    status: "captured",
+    status: "error",
+    reason: settleRes.error?.message?.includes("Payment order not found")
+      ? "order_not_found"
+      : "finalize_transient_error",
     registrationIds: [],
-    usedLedger: false,
+    usedLedger: true,
+    transientError: !settleRes.error?.message?.includes("Payment order not found"),
   };
 }

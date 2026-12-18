@@ -301,6 +301,10 @@ describe("admin session isolation & static security", () => {
       "utf8",
     );
     const fnSrc = fs.readFileSync(path.join(ROOT, "src/lib/admin.functions.ts"), "utf8");
+    const settlementSrc = fs.readFileSync(
+      path.join(ROOT, "src/lib/payment-settlement.server.ts"),
+      "utf8",
+    );
 
     expect(middlewareSrc).toContain("X-Admin-Authorization");
     expect(middlewareSrc).toContain("@/lib/admin-client");
@@ -310,7 +314,8 @@ describe("admin session isolation & static security", () => {
 
     expect(fnSrc).toContain("attachAdminAuth");
     expect(fnSrc).toContain("requireAdminAuth");
-    expect(fnSrc).toContain("isConfirmedPayment");
+    expect(fnSrc).toContain("commitVerifiedPaymentAtomically");
+    expect(settlementSrc).toContain("isConfirmedPayment");
     expect(fnSrc).not.toContain("requireSupabaseAuth");
   });
 
@@ -399,9 +404,14 @@ describe("admin session isolation & static security", () => {
       "utf8",
     );
     const opsSrc = fs.readFileSync(path.join(ROOT, "src/lib/admin-ops.functions.ts"), "utf8");
+    const settlementSrc = fs.readFileSync(
+      path.join(ROOT, "src/lib/payment-settlement.server.ts"),
+      "utf8",
+    );
 
     expect(webhookSrc).toContain("x-razorpay-signature");
-    expect(webhookSrc).toContain("timingSafeEqual");
+    expect(webhookSrc).toContain("verifyHmacSha256Hex");
+    expect(settlementSrc).toContain("timingSafeEqual");
     expect(webhookSrc).toContain("RAZORPAY_WEBHOOK_SECRET");
     expect(opsSrc).toContain("assertAdminPermission");
     expect(opsSrc).toContain("requireAdminAuth");

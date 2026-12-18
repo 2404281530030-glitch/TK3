@@ -62,6 +62,7 @@ export function CoordinatorAuthCard() {
       });
       if (outcome.status === "mfa_required") {
         setPassword("");
+        setError("");
         setMfaChallenge({ factorId: outcome.factorId });
         return;
       }
@@ -70,17 +71,21 @@ export function CoordinatorAuthCard() {
       setFailedAttempts(0);
       await navigate({ to: "/admin", replace: true });
     } catch (err) {
-      const nextFailures = failedAttempts + 1;
-      setFailedAttempts(nextFailures);
-      if (nextFailures >= 2) {
-        setCooldownSeconds(Math.min(30, 2 ** (nextFailures - 1)));
+      const msg =
+        err instanceof Error ? err.message : "Incorrect email or password. Please try again.";
+      const retryMatch = msg.match(/(?:Try|try|Wait|wait)\s+(?:again\s+in\s+)?(\d+)s/);
+      if (retryMatch) {
+        const secs = Math.min(300, Math.max(1, Number(retryMatch[1])));
+        setCooldownSeconds(secs);
+      } else if (!msg.toLowerCase().includes("security verification")) {
+        const nextFailures = failedAttempts + 1;
+        setFailedAttempts(nextFailures);
+        if (nextFailures >= 4) {
+          setCooldownSeconds(Math.min(20, 2 ** (nextFailures - 3)));
+        }
       }
       setTurnstileResetSignal((n) => n + 1);
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Could not verify coordinator credentials. Please try again.",
-      );
+      setError(msg);
     } finally {
       setBusy(false);
     }

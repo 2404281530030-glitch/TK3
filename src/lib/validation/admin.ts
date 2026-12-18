@@ -320,3 +320,30 @@ export const revokeCertificateSchema = z
     reason: safeSingleText(3, 300, "Revocation reason"),
   })
   .strict();
+
+export const participantProfileEditSchema = z
+  .object({
+    userId: z.string().uuid(),
+    fullName: safeSingleText(1, 100, "Full name"),
+    phone: safeSingleText(0, 30, "Phone"),
+    college: safeSingleText(0, 140, "College"),
+    branch: safeSingleText(0, 80, "Branch"),
+    year: safeSingleText(0, 40, "Year"),
+    notes: z
+      .string()
+      .nullable()
+      .optional()
+      .transform((v) => v?.normalize("NFC").trim() || null)
+      .refine((v) => v === null || (!hasUnsafeMultilineChars(v) && v.length <= 1000), {
+        message: "Notes must be <= 1000 plain-text characters.",
+      }),
+  })
+  .strict();
+
+export const quarantinePaymentSchema = z
+  .object({
+    paymentId: z.string().uuid(),
+    quarantine: z.boolean(),
+    reason: safeSingleText(5, 300, "Quarantine reason"),
+  })
+  .strict();

@@ -149,21 +149,63 @@ export const getEntryQr = createServerFn({ method: "POST" })
         };
       }
 
-      const { data: participant } = await db
-        .from("participants")
-        .select("user_id, payment_status, is_blocked, deleted_at")
-        .eq("user_id", context.userId)
-        .maybeSingle();
+      const [{ data: participant }, { data: verifiedLivePay }] = await Promise.all([
+        db
+          .from("participants")
+          .select("user_id, payment_status, is_blocked, deleted_at")
+          .eq("user_id", context.userId)
+          .maybeSingle(),
+        (
+          supabaseAdmin.from("payments") as unknown as {
+            select: (cols: string) => {
+              eq: (
+                c: string,
+                v: string,
+              ) => {
+                eq: (
+                  c2: string,
+                  v2: string,
+                ) => {
+                  is: (
+                    c3: string,
+                    v3: null,
+                  ) => {
+                    in: (
+                      c4: string,
+                      vals: string[],
+                    ) => {
+                      limit: (n: number) => {
+                        maybeSingle: () => Promise<{
+                          data: { id: string } | null;
+                          error: unknown;
+                        }>;
+                      };
+                    };
+                  };
+                };
+              };
+            };
+          }
+        )
+          .select("id")
+          .eq("user_id", context.userId)
+          .eq("gateway_env", "live")
+          .is("quarantined_at", null)
+          .in("status", ["captured", "partially_refunded", "disputed", "dispute_won"])
+          .limit(1)
+          .maybeSingle(),
+      ]);
 
       if (
         !participant ||
         participant["payment_status"] !== "paid" ||
+        !verifiedLivePay ||
         participant["is_blocked"] === true ||
         participant["deleted_at"] !== null
       ) {
         return {
           ok: false as const,
-          message: "Complete your registration pass payment to unlock your entry QR.",
+          message: "Complete your verified festival pass payment to unlock your entry QR.",
         };
       }
 

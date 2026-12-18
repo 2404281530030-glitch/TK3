@@ -64,6 +64,7 @@ export function AdminLogin({
       });
       if (outcome.status === "mfa_required") {
         setPassword("");
+        setError("");
         setMfaChallenge({ factorId: outcome.factorId });
         return;
       }
@@ -72,15 +73,21 @@ export function AdminLogin({
       setFailedAttempts(0);
       onSignedIn();
     } catch (err) {
-      const nextFailures = failedAttempts + 1;
-      setFailedAttempts(nextFailures);
-      if (nextFailures >= 2) {
-        setCooldownSeconds(Math.min(30, 2 ** (nextFailures - 1)));
+      const msg =
+        err instanceof Error ? err.message : "Incorrect email or password. Please try again.";
+      const retryMatch = msg.match(/(?:Try|try|Wait|wait)\s+(?:again\s+in\s+)?(\d+)s/);
+      if (retryMatch) {
+        const secs = Math.min(300, Math.max(1, Number(retryMatch[1])));
+        setCooldownSeconds(secs);
+      } else if (!msg.toLowerCase().includes("security verification")) {
+        const nextFailures = failedAttempts + 1;
+        setFailedAttempts(nextFailures);
+        if (nextFailures >= 4) {
+          setCooldownSeconds(Math.min(20, 2 ** (nextFailures - 3)));
+        }
       }
       setTurnstileResetSignal((n) => n + 1);
-      setError(
-        err instanceof Error ? err.message : "Incorrect email or password. Please try again.",
-      );
+      setError(msg);
     } finally {
       setBusy(false);
     }
@@ -140,8 +147,8 @@ export function AdminLogin({
             <p className="section-eyebrow">Two-Factor Check</p>
             <h1 className="font-display mt-2 text-2xl">Enter 6-digit code</h1>
             <p className="mt-1 text-xs text-muted-foreground">
-              Open your authenticator app and enter the verification code for this organiser
-              account.
+              Two-factor authentication (2FA) required: open your authenticator app and enter the
+              6-digit verification code for this organiser account.
             </p>
           </div>
           <div className="space-y-2">

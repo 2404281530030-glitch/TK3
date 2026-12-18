@@ -109,6 +109,15 @@ export function extractSafeGatewayErrorMeta(
   }
 }
 
+export function classifyRazorpayKeyMode(
+  keyId: string | undefined | null,
+): "live" | "test" | "unknown" {
+  const trimmed = (keyId ?? "").trim();
+  if (trimmed.startsWith("rzp_live_")) return "live";
+  if (trimmed.startsWith("rzp_test_")) return "test";
+  return "unknown";
+}
+
 export function isConfirmedPayment(payment: GatewayPayment, order: GatewayOrder) {
   return (
     order.status === "paid" &&
