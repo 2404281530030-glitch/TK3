@@ -876,7 +876,8 @@ export const exportMyEventParticipants = createServerFn({ method: "POST" })
 const updateCoordAssignmentSchema = z
   .object({
     coordinatorId: z.string().uuid(),
-    eventIds: z.array(z.string().uuid()).min(1, "Select at least one event.").max(25),
+    eventIds: z.array(z.string().uuid()).max(25),
+    canHandleSupport: z.boolean().optional().default(false),
     entryVerifierEventIds: z.array(z.string().uuid()).max(25).default([]),
     identityVerified: z.boolean().default(false),
     publicContactPhone: z
@@ -892,6 +893,13 @@ const updateCoordAssignmentSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
+    if (data.eventIds.length === 0 && !data.canHandleSupport) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["eventIds"],
+        message: "Select at least one event or enable Support Desk access.",
+      });
+    }
     if (data.entryVerifierEventIds.length > 0 && !data.identityVerified) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -921,15 +929,37 @@ export const updateCoordinatorAssignmentAdmin = createServerFn({ method: "POST" 
     const v = data.data;
     const db = asDyn(context.supabaseAdmin);
 
-    const { data: coordUpdated, error: coordErr } = await db
+    let { data: coordUpdated, error: coordErr } = await db
       .from("coordinators")
       .update({
         public_contact_phone: v.publicContactPhone || null,
         show_contact_to_entered: v.showContactToEntered,
+        can_handle_support: Boolean(v.canHandleSupport),
       })
       .eq("id", v.coordinatorId)
       .select("id, user_id")
       .single();
+
+    if (coordErr && /can_handle_support/i.test(coordErr.message ?? "")) {
+      if (v.canHandleSupport) {
+        return {
+          ok: false as const,
+          message:
+            "Apply migration 0030_support_system_hardening.sql before enabling Support Desk access.",
+        };
+      }
+      const fallbackUpdate = await db
+        .from("coordinators")
+        .update({
+          public_contact_phone: v.publicContactPhone || null,
+          show_contact_to_entered: v.showContactToEntered,
+        })
+        .eq("id", v.coordinatorId)
+        .select("id, user_id")
+        .single();
+      coordUpdated = fallbackUpdate.data;
+      coordErr = fallbackUpdate.error;
+    }
 
     if (coordErr) return { ok: false as const, message: coordErr.message };
     if (coordUpdated?.["user_id"]) {
@@ -938,24 +968,26 @@ export const updateCoordinatorAssignmentAdmin = createServerFn({ method: "POST" 
 
     await db.from("coordinator_events").delete().eq("coordinator_id", v.coordinatorId);
 
-    const scanSet = new Set(v.entryVerifierEventIds);
-    const contactSet = new Set(v.canSeeContactEventIds);
-    const nowIso = new Date().toISOString();
+    if (v.eventIds.length > 0) {
+      const scanSet = new Set(v.entryVerifierEventIds);
+      const contactSet = new Set(v.canSeeContactEventIds);
+      const nowIso = new Date().toISOString();
 
-    const assignErr = await db.from("coordinator_events").upsert(
-      v.eventIds.map((eventId) => ({
-        coordinator_id: v.coordinatorId,
-        event_id: eventId,
-        assigned_by: context.adminUserId,
-        can_scan_entry: scanSet.has(eventId),
-        entry_approved_by: scanSet.has(eventId) ? context.adminUserId : null,
-        entry_approved_at: scanSet.has(eventId) ? nowIso : null,
-        can_see_contact: contactSet.has(eventId),
-      })),
-      { onConflict: "coordinator_id,event_id", ignoreDuplicates: true },
-    );
+      const assignErr = await db.from("coordinator_events").upsert(
+        v.eventIds.map((eventId) => ({
+          coordinator_id: v.coordinatorId,
+          event_id: eventId,
+          assigned_by: context.adminUserId,
+          can_scan_entry: scanSet.has(eventId),
+          entry_approved_by: scanSet.has(eventId) ? context.adminUserId : null,
+          entry_approved_at: scanSet.has(eventId) ? nowIso : null,
+          can_see_contact: contactSet.has(eventId),
+        })),
+        { onConflict: "coordinator_id,event_id", ignoreDuplicates: true },
+      );
 
-    if (assignErr.error) return { ok: false as const, message: assignErr.error.message };
+      if (assignErr.error) return { ok: false as const, message: assignErr.error.message };
+    }
     const { invalidate } = await import("@/lib/cache.server");
     await invalidate("tk:v1:admin:entry_overview:*");
     return { ok: true as const, message: "Coordinator assignments updated." };

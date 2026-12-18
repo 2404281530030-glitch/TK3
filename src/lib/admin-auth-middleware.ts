@@ -103,6 +103,40 @@ export const attachAdminAuth = createMiddleware({ type: "function" }).client(asy
   });
 });
 
+async function hasActiveSupportPermission(
+  supabaseAdmin: Awaited<ReturnType<typeof getSupabaseAdminSafe>>,
+  userId: string,
+): Promise<boolean> {
+  try {
+    const { data, error } = await (
+      supabaseAdmin as unknown as {
+        from: (t: string) => {
+          select: (cols: string) => {
+            eq: (
+              col: string,
+              val: string,
+            ) => {
+              maybeSingle: () => Promise<{
+                data: { status?: string; can_handle_support?: boolean } | null;
+                error: { message: string } | null;
+              }>;
+            };
+          };
+        };
+      }
+    )
+      .from("coordinators")
+      .select("status, can_handle_support")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (error || !data) return false;
+    return data.status === "active" && data.can_handle_support === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Verifies the organiser JWT and resolves operational RBAC roles & permissions
  * on the server before running any admin server function.
@@ -193,12 +227,20 @@ export const requireAdminAuth = createMiddleware({ type: "function" }).server(as
         const rawPerms = Array.isArray(ctxRpc.data.permissions)
           ? ctxRpc.data.permissions.map((p) => String(p))
           : [];
-        const permissions =
+        let permissions =
           rawPerms.length > 0
             ? rawPerms
             : staffRoles.includes("admin") || staffRoles.includes("super_admin")
               ? [...LEGACY_ADMIN_FALLBACK_PERMS]
               : [];
+        if (
+          staffRoles.includes("coordinator") &&
+          ctxRpc.data.coordinatorStatus === "active" &&
+          !permissions.includes("queries.assigned") &&
+          (await hasActiveSupportPermission(supabaseAdmin, adminUserId))
+        ) {
+          permissions = [...permissions, "queries.assigned"];
+        }
         if (permissions.length === 0) {
           throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
         }
@@ -274,7 +316,19 @@ export const requireAdminAuth = createMiddleware({ type: "function" }).server(as
       } else if (staffRoles.includes("admin") || staffRoles.includes("super_admin")) {
         // Graceful compatibility before 0012_roles_helpers_and_permissions.sql is applied on staging.
         permissions = [...LEGACY_ADMIN_FALLBACK_PERMS];
-      } else {
+      } else if (!staffRoles.includes("coordinator")) {
+        throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
+      }
+
+      if (
+        staffRoles.includes("coordinator") &&
+        !permissions.includes("queries.assigned") &&
+        (await hasActiveSupportPermission(supabaseAdmin, adminUserId))
+      ) {
+        permissions = [...permissions, "queries.assigned"];
+      }
+
+      if (permissions.length === 0) {
         throw new AppError("UNAUTHENTICATED", "You do not have organiser permissions.", 403);
       }
 

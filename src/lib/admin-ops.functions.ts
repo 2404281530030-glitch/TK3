@@ -1000,6 +1000,19 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
       }
     }
 
+    const supportEnabledCoords = new Set<string>();
+    const supportFlagRes = await db
+      .from("coordinators")
+      .select("id, can_handle_support")
+      .limit(300);
+    if (!supportFlagRes.error && supportFlagRes.data) {
+      for (const sRow of supportFlagRes.data) {
+        if (sRow["can_handle_support"] === true && sRow["id"]) {
+          supportEnabledCoords.add(String(sRow["id"]));
+        }
+      }
+    }
+
     const coordinators = (coordsRes.data ?? []).map((c) => {
       const id = String(c["id"] ?? "");
       return {
@@ -1016,6 +1029,7 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
         eventIds: eventsByCoord.get(id) ?? [],
         canScanEventIds: scanEventsByCoord.get(id) ?? [],
         canSeeContactEventIds: contactEventsByCoord.get(id) ?? [],
+        canHandleSupport: supportEnabledCoords.has(id),
       };
     });
 
@@ -1217,24 +1231,44 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
 
     // Keep public.coordinators + event assignments synced when role is coordinator
     if (v.role === "coordinator") {
-      const coordUpsert = await db
+      const baseCoordPayload = {
+        email: v.email,
+        full_name: v.fullName,
+        phone: v.phone || null,
+        public_contact_phone: v.publicContactPhone || null,
+        status: "active",
+        user_id: targetUserId,
+        invited_by: context.adminUserId,
+        activated_at: new Date().toISOString(),
+        notes: v.note,
+      };
+
+      let coordUpsert = await db
         .from("coordinators")
         .upsert(
           {
-            email: v.email,
-            full_name: v.fullName,
-            phone: v.phone || null,
-            public_contact_phone: v.publicContactPhone || null,
-            status: "active",
-            user_id: targetUserId,
-            invited_by: context.adminUserId,
-            activated_at: new Date().toISOString(),
-            notes: v.note,
+            ...baseCoordPayload,
+            can_handle_support: Boolean(v.canHandleSupport),
           },
           { onConflict: "email" },
         )
         .select("id")
         .single();
+
+      if (coordUpsert.error && /can_handle_support/i.test(coordUpsert.error.message ?? "")) {
+        if (v.canHandleSupport) {
+          return {
+            ok: false as const,
+            message:
+              "Apply migration 0030_support_system_hardening.sql before enabling Support Desk access.",
+          };
+        }
+        coordUpsert = await db
+          .from("coordinators")
+          .upsert(baseCoordPayload, { onConflict: "email" })
+          .select("id")
+          .single();
+      }
 
       if (coordUpsert.error || !coordUpsert.data?.["id"]) {
         return {

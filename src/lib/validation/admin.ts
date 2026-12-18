@@ -212,6 +212,7 @@ export const createStaffAccountSchema = z
       }),
     role: z.enum(COORDINATOR_AND_STAFF_ROLES),
     eventIds: z.array(z.string().uuid()).max(25).optional().default([]),
+    canHandleSupport: z.boolean().optional().default(false),
     enableEntryVerifier: z.boolean().optional().default(false),
     identityVerified: z.boolean().optional().default(false),
     canSeeContact: z.boolean().optional().default(false),
@@ -227,11 +228,11 @@ export const createStaffAccountSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
-    if (data.role === "coordinator" && data.eventIds.length === 0) {
+    if (data.role === "coordinator" && data.eventIds.length === 0 && !data.canHandleSupport) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["eventIds"],
-        message: "Select at least one event for an Event Coordinator.",
+        message: "Select at least one event or enable Support Desk access for a Coordinator.",
       });
     }
     if (data.role === "coordinator" && data.enableEntryVerifier && !data.identityVerified) {

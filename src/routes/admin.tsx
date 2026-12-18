@@ -9,8 +9,10 @@ import {
   CreditCard,
   Database,
   FileSpreadsheet,
+  Headphones,
   KeyRound,
   LayoutDashboard,
+  LifeBuoy,
   QrCode,
   Settings2,
   ShieldCheck,
@@ -105,6 +107,14 @@ const LazyEventPortalView = lazy(() =>
 );
 const LazyEntryScanView = lazy(() =>
   import("@/components/admin/EntryScanView").then((m) => ({ default: m.EntryScanView })),
+);
+const LazySupportManager = lazy(() =>
+  import("@/components/admin/SupportManager").then((m) => ({ default: m.SupportManager })),
+);
+const LazyMySupportQueriesView = lazy(() =>
+  import("@/components/admin/MySupportQueriesView").then((m) => ({
+    default: m.MySupportQueriesView,
+  })),
 );
 
 export const Route = createFileRoute("/admin")({
@@ -388,7 +398,8 @@ function AdminConsole({
   const matchRoute = useMatchRoute();
   const isPortalRoute = Boolean(matchRoute({ to: "/admin/portal" }));
   const isScanRoute = Boolean(matchRoute({ to: "/admin/scan" }));
-  const isChildRoute = isPortalRoute || isScanRoute;
+  const isSupportRoute = Boolean(matchRoute({ to: "/admin/support" }));
+  const isChildRoute = isPortalRoute || isScanRoute || isSupportRoute;
   const [tab, setTab] = useState("overview");
   const [people, setPeople] = useState<AdminParticipantRecord[]>([]);
   const [regs, setRegs] = useState<AdminRegistrationRecord[]>([]);
@@ -397,6 +408,7 @@ function AdminConsole({
   const [analyticsSnapshot, setAnalyticsSnapshot] = useState<AdminAnalyticsSnapshot | null>(null);
   const [busy, setBusy] = useState(true);
   const [auditRefreshToken, setAuditRefreshToken] = useState(0);
+  const [supportUnassignedCount, setSupportUnassignedCount] = useState(0);
 
   const isCoordinatorOnly =
     roles.includes("coordinator") &&
@@ -419,7 +431,7 @@ function AdminConsole({
         return;
       }
 
-      const [p, r, t, ev, snapRes] = await Promise.all([
+      const [p, r, t, ev, snapRes, supUnassigned] = await Promise.all([
         supabase
           .from("participants")
           .select(ADMIN_PARTICIPANT_COLUMNS)
@@ -433,6 +445,11 @@ function AdminConsole({
           .order("sort_order", { ascending: true })
           .order("slug", { ascending: true }),
         analyticsFn({ data: { forceRefresh } }).catch(() => ({ ok: false as const })),
+        supabase
+          .from("support_queries")
+          .select("id", { count: "exact", head: true })
+          .is("assigned_to", null)
+          .neq("status", "resolved"),
       ]);
 
       const failure = [p.error, r.error, t.error, ev.error].find(Boolean);
@@ -443,6 +460,9 @@ function AdminConsole({
       setRegs((r.data ?? []) as unknown as AdminRegistrationRecord[]);
       setTeams((t.data ?? []) as unknown as AdminTeamRecord[]);
       setEventsMeta((ev.data ?? []) as AdminEventMetaRecord[]);
+      if (!supUnassigned.error && typeof supUnassigned.count === "number") {
+        setSupportUnassignedCount(supUnassigned.count);
+      }
       if (snapRes.ok) {
         setAnalyticsSnapshot(snapRes.snapshot);
       }
@@ -455,6 +475,11 @@ function AdminConsole({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const canManageSupport =
+    !isCoordinatorOnly &&
+    ((permissions.length === 0 && (roles.includes("admin") || roles.includes("super_admin"))) ||
+      permissions.includes("queries.manage"));
 
   const navItems: AdminNavItem[] = useMemo(() => {
     const can = (perm: string) =>
@@ -470,7 +495,15 @@ function AdminConsole({
         description: "Live sign-ups, revenue trends, and event performance",
         group: "workspace",
         icon: LayoutDashboard,
-        visible: true,
+        visible: !isCoordinatorOnly,
+      },
+      {
+        value: "support_desk",
+        label: "Support Desk",
+        description: "Student support queries assigned directly to you",
+        group: "workspace",
+        icon: Headphones,
+        visible: isCoordinatorOnly && permissions.includes("queries.assigned"),
       },
       {
         value: "portal",
@@ -478,7 +511,9 @@ function AdminConsole({
         description: "Assigned event rosters, entry status, and stats",
         group: "workspace",
         icon: CalendarDays,
-        visible: isCoordinatorOnly || can("events.view"),
+        visible: isCoordinatorOnly
+          ? !permissions.includes("queries.assigned") || permissions.length > 1
+          : can("events.view"),
       },
       {
         value: "scan",
@@ -486,7 +521,18 @@ function AdminConsole({
         description: "Verify participant Entry QRs and confirm gate check-in",
         group: "workspace",
         icon: QrCode,
-        visible: isCoordinatorOnly || can("attendance.mark") || can("events.view"),
+        visible: isCoordinatorOnly
+          ? !permissions.includes("queries.assigned") || permissions.length > 1
+          : can("attendance.mark") || can("events.view"),
+      },
+      {
+        value: "support",
+        label: "Support",
+        description: "Assign, reply to, resolve, and audit student support tickets",
+        group: "workspace",
+        icon: LifeBuoy,
+        ...(supportUnassignedCount > 0 ? { badge: supportUnassignedCount } : {}),
+        visible: !isCoordinatorOnly && (can("queries.view") || can("queries.manage")),
       },
       {
         value: "participants",
@@ -605,9 +651,30 @@ function AdminConsole({
       },
     ];
     return all.filter((item) => item.visible);
-  }, [people.length, eventsMeta.length, teams.length, permissions, isCoordinatorOnly, roles]);
+  }, [
+    people.length,
+    eventsMeta.length,
+    teams.length,
+    supportUnassignedCount,
+    permissions,
+    isCoordinatorOnly,
+    roles,
+  ]);
 
-  const activeTab = isPortalRoute ? "portal" : isScanRoute ? "scan" : tab;
+  const effectiveTab =
+    isCoordinatorOnly && tab === "overview"
+      ? permissions.includes("queries.assigned")
+        ? "support_desk"
+        : "portal"
+      : tab;
+
+  const activeTab = isPortalRoute
+    ? "portal"
+    : isScanRoute
+      ? "scan"
+      : isSupportRoute
+        ? "support_desk"
+        : effectiveTab;
 
   const handleTabChange = (nextTab: string) => {
     setTab(nextTab);
@@ -617,6 +684,10 @@ function AdminConsole({
     }
     if (nextTab === "scan") {
       void navigate({ to: "/admin/scan" });
+      return;
+    }
+    if (nextTab === "support_desk") {
+      void navigate({ to: "/admin/support" });
       return;
     }
     if (isChildRoute) {
@@ -640,14 +711,18 @@ function AdminConsole({
         <Outlet />
       ) : (
         <Suspense fallback={<AdminTabFallback />}>
-          {tab === "portal" && (
+          {effectiveTab === "portal" && (
             <LazyEventPortalView onOpenScanner={() => handleTabChange("scan")} />
           )}
-          {tab === "scan" && <LazyEntryScanView />}
-          {tab === "overview" && isCoordinatorOnly && (
-            <LazyEventPortalView onOpenScanner={() => handleTabChange("scan")} />
+          {effectiveTab === "scan" && <LazyEntryScanView />}
+          {effectiveTab === "support_desk" && <LazyMySupportQueriesView />}
+          {effectiveTab === "support" && (
+            <LazySupportManager
+              canManage={canManageSupport}
+              onUnassignedCountChange={setSupportUnassignedCount}
+            />
           )}
-          {tab === "overview" && !isCoordinatorOnly && (
+          {effectiveTab === "overview" && !isCoordinatorOnly && (
             <LazyAdminOverview
               people={people}
               regs={regs}

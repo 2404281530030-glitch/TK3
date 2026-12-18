@@ -26,6 +26,7 @@ export interface CoordinatorAssignmentTarget {
   eventIds: string[];
   canScanEventIds?: string[];
   canSeeContactEventIds?: string[];
+  canHandleSupport?: boolean;
 }
 
 export function CoordinatorAssignmentDialog({
@@ -41,6 +42,7 @@ export function CoordinatorAssignmentDialog({
 }) {
   const updateFn = useServerFn(updateCoordinatorAssignmentAdmin);
   const [eventIds, setEventIds] = useState<string[]>([]);
+  const [canHandleSupport, setCanHandleSupport] = useState(false);
   const [verifierEnabled, setVerifierEnabled] = useState(false);
   const [identityVerified, setIdentityVerified] = useState(false);
   const [canSeeContact, setCanSeeContact] = useState(false);
@@ -52,6 +54,7 @@ export function CoordinatorAssignmentDialog({
   useEffect(() => {
     if (!target) return;
     setEventIds(target.eventIds ?? []);
+    setCanHandleSupport(target.canHandleSupport === true);
     const hasScan = (target.canScanEventIds?.length ?? 0) > 0;
     setVerifierEnabled(hasScan);
     setIdentityVerified(hasScan);
@@ -68,8 +71,8 @@ export function CoordinatorAssignmentDialog({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!target) return;
-    if (eventIds.length === 0) {
-      toast.error("Select at least one event for this coordinator.");
+    if (eventIds.length === 0 && !canHandleSupport) {
+      toast.error("Select at least one event or enable Support Desk access.");
       return;
     }
     if (verifierEnabled && !identityVerified) {
@@ -82,6 +85,7 @@ export function CoordinatorAssignmentDialog({
         data: {
           coordinatorId: target.id,
           eventIds,
+          canHandleSupport,
           entryVerifierEventIds: verifierEnabled ? eventIds : [],
           identityVerified: verifierEnabled ? identityVerified : false,
           publicContactPhone: publicPhone,
@@ -158,6 +162,18 @@ export function CoordinatorAssignmentDialog({
           <div className="space-y-2 rounded-xl border border-border p-3">
             <div className="flex items-center justify-between gap-3">
               <div>
+                <p className="mb-0 text-sm font-medium">Support Coordinator (Ticket Desk)</p>
+                <p className="mb-0 text-xs text-muted-foreground">
+                  Allows handling assigned student support tickets on <code>/admin/support</code>.
+                </p>
+              </div>
+              <Switch checked={canHandleSupport} onCheckedChange={setCanHandleSupport} />
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-border p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
                 <p className="mb-0 text-sm font-medium">Entry Verifier (Gate / Desk Duty)</p>
                 <p className="mb-0 text-xs text-muted-foreground">
                   Allows scanning participant Entry QRs on <code>/admin/scan</code> for assigned
@@ -181,6 +197,18 @@ export function CoordinatorAssignmentDialog({
                 </span>
               </label>
             )}
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-border p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="mb-0 text-sm font-medium">Support Coordinator (Ticket Desk)</p>
+                <p className="mb-0 text-xs text-muted-foreground">
+                  Allows handling assigned student support tickets on <code>/admin/support</code>.
+                </p>
+              </div>
+              <Switch checked={canHandleSupport} onCheckedChange={setCanHandleSupport} />
+            </div>
           </div>
 
           <div className="space-y-2 rounded-xl border border-border p-3">
@@ -213,7 +241,7 @@ export function CoordinatorAssignmentDialog({
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={saving || eventIds.length === 0}>
+            <Button type="submit" disabled={saving || (eventIds.length === 0 && !canHandleSupport)}>
               {saving ? "Saving…" : "Save Assignments"}
             </Button>
           </DialogFooter>

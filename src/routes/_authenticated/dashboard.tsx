@@ -28,6 +28,7 @@ import { NextStepBanner } from "@/components/dashboard/NextStepBanner";
 import { PaymentCard } from "@/components/dashboard/PaymentCard";
 import { ProfileSummaryCard } from "@/components/dashboard/ProfileSummaryCard";
 import { QuickStatsGrid } from "@/components/dashboard/QuickStatsGrid";
+import { SupportCard } from "@/components/dashboard/SupportCard";
 import { TeamInvitesSection } from "@/components/dashboard/TeamInvitesSection";
 import {
   computeProfileCompletion,
@@ -499,6 +500,8 @@ function Dashboard() {
                   )}
                 </section>
               )}
+
+              <SupportCard isDevPreview={import.meta.env.DEV && devPreview} />
             </div>
 
             {/* Side Column */}

@@ -86,6 +86,7 @@ interface CoordinatorRow {
   eventIds: string[];
   canScanEventIds?: string[];
   canSeeContactEventIds?: string[];
+  canHandleSupport?: boolean;
 }
 
 interface StaffInviteRow {
@@ -154,6 +155,7 @@ export function StaffRbacManager({
   const [accPhone, setAccPhone] = useState("");
   const [accRole, setAccRole] = useState<SelectableStaffRole | "">("");
   const [accEventIds, setAccEventIds] = useState<string[]>([]);
+  const [accCanHandleSupport, setAccCanHandleSupport] = useState(false);
   const [accVerifierEnabled, setAccVerifierEnabled] = useState(false);
   const [accIdentityVerified, setAccIdentityVerified] = useState(false);
   const [accCanSeeContact, setAccCanSeeContact] = useState(false);
@@ -248,8 +250,8 @@ export function StaffRbacManager({
       toast.error("Please select a role first.");
       return;
     }
-    if (accRole === "coordinator" && accEventIds.length === 0) {
-      toast.error("Select at least one event for an Event Coordinator.");
+    if (accRole === "coordinator" && accEventIds.length === 0 && !accCanHandleSupport) {
+      toast.error("Select at least one event or enable Support Desk access for a Coordinator.");
       return;
     }
     if (accRole === "coordinator" && accVerifierEnabled && !accIdentityVerified) {
@@ -269,6 +271,7 @@ export function StaffRbacManager({
           phone: accPhone,
           role: submittedRole,
           eventIds: submittedRole === "coordinator" ? accEventIds : [],
+          canHandleSupport: submittedRole === "coordinator" ? accCanHandleSupport : false,
           enableEntryVerifier: submittedRole === "coordinator" ? accVerifierEnabled : false,
           identityVerified: submittedRole === "coordinator" ? accIdentityVerified : false,
           canSeeContact: submittedRole === "coordinator" ? accCanSeeContact : false,
@@ -293,6 +296,7 @@ export function StaffRbacManager({
       setAccPhone("");
       setAccRole("");
       setAccEventIds([]);
+      setAccCanHandleSupport(false);
       setAccVerifierEnabled(false);
       setAccIdentityVerified(false);
       setAccCanSeeContact(false);
@@ -574,7 +578,8 @@ export function StaffRbacManager({
                 <div className="space-y-2 rounded-xl border border-primary/30 bg-muted/30 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label className="text-xs font-semibold">
-                      Assign Events (required — {accEventIds.length} selected)
+                      Assign Events ({accCanHandleSupport ? "optional for Support" : "required"} —{" "}
+                      {accEventIds.length} selected)
                     </Label>
                     {events.length > 6 && (
                       <Input
@@ -627,6 +632,15 @@ export function StaffRbacManager({
                     </div>
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium">
+                          Support Coordinator (ticket desk)
+                        </span>
+                        <Switch
+                          checked={accCanHandleSupport}
+                          onCheckedChange={setAccCanHandleSupport}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-medium">Entry verifier (gate duty)</span>
                         <Switch
                           checked={accVerifierEnabled}
@@ -662,7 +676,8 @@ export function StaffRbacManager({
                     !accRole ||
                     accPassword.length < 12 ||
                     (accRole === "coordinator" &&
-                      (accEventIds.length === 0 || (accVerifierEnabled && !accIdentityVerified)))
+                      ((!accCanHandleSupport && accEventIds.length === 0) ||
+                        (accVerifierEnabled && !accIdentityVerified)))
                   }
                 >
                   <Plus className="mr-1.5 h-4 w-4" />
@@ -750,6 +765,11 @@ export function StaffRbacManager({
                         >
                           {coord.status}
                         </Badge>
+                        {coord.canHandleSupport && (
+                          <Badge variant="secondary" className="text-[10px]">
+                            Support Desk
+                          </Badge>
+                        )}
                       </div>
                       <p className="mb-0 text-xs text-muted-foreground">
                         {coord.email}

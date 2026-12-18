@@ -25,6 +25,7 @@ import { Route as AuthenticatedDashboardRouteImport } from './routes/_authentica
 import { Route as AuthenticatedProfileRouteImport } from './routes/_authenticated/profile'
 import { Route as AdminPortalRouteImport } from './routes/admin.portal'
 import { Route as AdminScanRouteImport } from './routes/admin.scan'
+import { Route as AdminSupportRouteImport } from './routes/admin.support'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as EventsIndexRouteImport } from './routes/events.index'
 import { Route as EventsEventSlugRouteImport } from './routes/events.$eventSlug'
@@ -110,6 +111,11 @@ const AdminScanRoute = AdminScanRouteImport.update({
   path: '/scan',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminSupportRoute = AdminSupportRouteImport.update({
+  id: '/support',
+  path: '/support',
+  getParentRoute: () => AdminRoute,
+} as any)
 const ApiHealthRoute = ApiHealthRouteImport.update({
   id: '/api/health',
   path: '/api/health',
@@ -152,6 +158,7 @@ export interface FileRoutesByFullPath {
   '/profile': typeof AuthenticatedProfileRoute
   '/admin/portal': typeof AdminPortalRoute
   '/admin/scan': typeof AdminScanRoute
+  '/admin/support': typeof AdminSupportRoute
   '/api/health': typeof ApiHealthRoute
   '/events/$eventSlug': typeof EventsEventSlugRoute
   '/events/': typeof EventsIndexRoute
@@ -174,6 +181,7 @@ export interface FileRoutesByTo {
   '/profile': typeof AuthenticatedProfileRoute
   '/admin/portal': typeof AdminPortalRoute
   '/admin/scan': typeof AdminScanRoute
+  '/admin/support': typeof AdminSupportRoute
   '/api/health': typeof ApiHealthRoute
   '/events/$eventSlug': typeof EventsEventSlugRoute
   '/events': typeof EventsIndexRoute
@@ -198,6 +206,7 @@ export interface FileRoutesById {
   '/_authenticated/profile': typeof AuthenticatedProfileRoute
   '/admin/portal': typeof AdminPortalRoute
   '/admin/scan': typeof AdminScanRoute
+  '/admin/support': typeof AdminSupportRoute
   '/api/health': typeof ApiHealthRoute
   '/events/$eventSlug': typeof EventsEventSlugRoute
   '/events/': typeof EventsIndexRoute
@@ -222,6 +231,7 @@ export interface FileRouteTypes {
     | '/profile'
     | '/admin/portal'
     | '/admin/scan'
+    | '/admin/support'
     | '/api/health'
     | '/events/$eventSlug'
     | '/events/'
@@ -244,6 +254,7 @@ export interface FileRouteTypes {
     | '/profile'
     | '/admin/portal'
     | '/admin/scan'
+    | '/admin/support'
     | '/api/health'
     | '/events/$eventSlug'
     | '/events'
@@ -267,6 +278,7 @@ export interface FileRouteTypes {
     | '/_authenticated/profile'
     | '/admin/portal'
     | '/admin/scan'
+    | '/admin/support'
     | '/api/health'
     | '/events/$eventSlug'
     | '/events/'
@@ -408,6 +420,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminScanRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/support': {
+      id: '/admin/support'
+      path: '/support'
+      fullPath: '/admin/support'
+      preLoaderRoute: typeof AdminSupportRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/api/health': {
       id: '/api/health'
       path: '/api/health'
@@ -462,11 +481,13 @@ const AuthenticatedRouteRouteWithChildren =
 interface AdminRouteChildren {
   AdminPortalRoute: typeof AdminPortalRoute
   AdminScanRoute: typeof AdminScanRoute
+  AdminSupportRoute: typeof AdminSupportRoute
 }
 
 const AdminRouteChildren: AdminRouteChildren = {
   AdminPortalRoute: AdminPortalRoute,
   AdminScanRoute: AdminScanRoute,
+  AdminSupportRoute: AdminSupportRoute,
 }
 
 const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
