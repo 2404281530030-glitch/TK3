@@ -55,8 +55,17 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
       setIsOpening(true);
       setReplayCount((count) => count + 1);
     };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        onReplay();
+      }
+    };
     window.addEventListener("techkriti:hero-replay", onReplay);
-    return () => window.removeEventListener("techkriti:hero-replay", onReplay);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("techkriti:hero-replay", onReplay);
+      window.removeEventListener("pageshow", onPageShow);
+    };
   }, []);
 
   useEffect(() => {
@@ -104,6 +113,15 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
       }
     };
 
+    const handleEnded = () => {
+      video.currentTime = 0;
+      syncPlayback();
+    };
+
+    const handlePageShow = () => {
+      syncPlayback();
+    };
+
     const observer =
       typeof IntersectionObserver !== "undefined"
         ? new IntersectionObserver(
@@ -119,10 +137,18 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
 
     if (observer) observer.observe(section);
     syncPlayback();
+    video.addEventListener("loadeddata", syncPlayback);
+    video.addEventListener("canplay", syncPlayback);
+    video.addEventListener("ended", handleEnded);
+    window.addEventListener("pageshow", handlePageShow);
     document.addEventListener("visibilitychange", syncPlayback);
 
     return () => {
       observer?.disconnect();
+      video.removeEventListener("loadeddata", syncPlayback);
+      video.removeEventListener("canplay", syncPlayback);
+      video.removeEventListener("ended", handleEnded);
+      window.removeEventListener("pageshow", handlePageShow);
       document.removeEventListener("visibilitychange", syncPlayback);
       video.pause();
     };
@@ -167,10 +193,11 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
           ref={videoRef}
           className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
           poster="/img/hero-poster-1280.webp"
+          autoPlay
           muted
           loop
           playsInline
-          preload="none"
+          preload="auto"
           aria-hidden="true"
         >
           <source src="/hero-video.webm" type="video/webm" />

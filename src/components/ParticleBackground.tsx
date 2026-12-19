@@ -33,7 +33,7 @@ const BEAM_PALETTE = [
  * Night-blue neon background with drifting particles and sweeping laser beams.
  * - "none": static night-blue radial gradient
  * - "lite": static gradient with two soft ambient neon glows
- * - "full": hardware-capped canvas animation that pauses off-screen (hero hidden) or when tab is hidden
+ * - "full": hardware-capped canvas animation that runs continuously while the tab is visible
  */
 export default function ParticleBackground() {
   const { mode, hydrated } = useMotionMode();
@@ -53,7 +53,6 @@ export default function ParticleBackground() {
     let width = 0;
     let height = 0;
     let rafId = 0;
-    let isHeroVisible = true;
     let isTabVisible = document.visibilityState === "visible";
 
     const dpr = Math.min(window.devicePixelRatio || 1, MOTION_CONFIG.particles.maxDpr);
@@ -106,7 +105,7 @@ export default function ParticleBackground() {
     };
 
     const drawFrame = () => {
-      if (!isTabVisible || !isHeroVisible) {
+      if (!isTabVisible) {
         rafId = 0;
         return;
       }
@@ -189,7 +188,7 @@ export default function ParticleBackground() {
     };
 
     const startLoop = () => {
-      if (!rafId && isTabVisible && isHeroVisible) {
+      if (!rafId && isTabVisible) {
         rafId = window.requestAnimationFrame(drawFrame);
       }
     };
@@ -211,23 +210,10 @@ export default function ParticleBackground() {
       else stopLoop();
     };
 
-    const heroEl = document.getElementById("hero-section");
-    let heroObserver: IntersectionObserver | null = null;
-    if (heroEl && typeof IntersectionObserver !== "undefined") {
-      heroObserver = new IntersectionObserver(
-        (entries) => {
-          const entry = entries[0];
-          if (!entry) return;
-          isHeroVisible = entry.isIntersecting;
-          if (isHeroVisible) startLoop();
-          else stopLoop();
-        },
-        { threshold: 0.02 },
-      );
-      heroObserver.observe(heroEl);
-    } else {
-      isHeroVisible = true;
-    }
+    const onPageShow = () => {
+      isTabVisible = document.visibilityState === "visible";
+      if (isTabVisible) startLoop();
+    };
 
     initScene();
     startLoop();
@@ -235,14 +221,15 @@ export default function ParticleBackground() {
     window.addEventListener("resize", initScene, { passive: true });
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerout", onLeave);
+    window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
       stopLoop();
-      heroObserver?.disconnect();
       window.removeEventListener("resize", initScene);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerout", onLeave);
+      window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [hydrated, mode, pathname]);

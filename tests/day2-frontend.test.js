@@ -273,4 +273,22 @@ describe("architecture, media policy & bundle security", () => {
       expect(code).not.toContain("fonts.gstatic.com");
     }
   });
+
+  test("background canvas & hero video restart on pageshow and do not pause on scroll/FPS dips", () => {
+    const providerSrc = fs.readFileSync(
+      path.join(ROOT, "src/lib/motion/MotionProvider.tsx"),
+      "utf8",
+    );
+    expect(providerSrc).not.toContain("fpsGuard");
+    expect(providerSrc).toContain("pageshow");
+
+    const bgSrc = fs.readFileSync(path.join(ROOT, "src/components/ParticleBackground.tsx"), "utf8");
+    expect(bgSrc).not.toContain("isHeroVisible");
+    expect(bgSrc).toContain("pageshow");
+
+    const heroSrc = fs.readFileSync(path.join(ROOT, "src/components/Hero3.tsx"), "utf8");
+    expect(heroSrc).toContain("autoPlay");
+    expect(heroSrc).toContain('preload="auto"');
+    expect(heroSrc).toContain("pageshow");
+  });
 });
