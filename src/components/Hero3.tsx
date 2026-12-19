@@ -187,8 +187,8 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
           alt=""
           decorative
           priority
-          sizes="(max-width: 1024px) 100vw, 896px"
-          pictureClassName="pointer-events-none absolute inset-0 mx-auto flex max-w-4xl items-center justify-center px-4 [mask-image:radial-gradient(ellipse_78%_72%_at_50%_50%,black_40%,transparent_94%)] dark:mix-blend-screen"
+          sizes="(max-width: 1280px) 100vw, 1280px"
+          pictureClassName="pointer-events-none absolute inset-0 mx-auto flex w-full max-w-7xl items-center justify-center px-5 [mask-image:radial-gradient(ellipse_88%_82%_at_50%_50%,black_55%,transparent_98%)] dark:mix-blend-screen"
           className="h-full w-full object-contain opacity-20 dark:opacity-45"
         />
       )}
@@ -209,7 +209,7 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
               ? { duration: 0 }
               : { duration: isFullHeroMotion ? 1.05 : 0.55, ease: [0.16, 1, 0.3, 1] }
           }
-          className="pointer-events-none absolute inset-0 mx-auto flex max-w-4xl items-center justify-center px-4 [mask-image:radial-gradient(ellipse_78%_72%_at_50%_50%,black_40%,transparent_94%)] dark:mix-blend-screen"
+          className="pointer-events-none absolute inset-0 mx-auto flex w-full max-w-7xl items-center justify-center px-5 [mask-image:radial-gradient(ellipse_88%_82%_at_50%_50%,black_55%,transparent_98%)] dark:mix-blend-screen"
         >
           <video
             ref={videoRef}

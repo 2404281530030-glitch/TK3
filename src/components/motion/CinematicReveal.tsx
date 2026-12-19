@@ -245,24 +245,26 @@ export function CinematicVideoReel({
         caption={caption}
         className="glass glow-sky aspect-[21/9] w-full rounded-2xl border border-primary/30 bg-secondary/40"
       >
-        <picture className="pointer-events-none block h-full w-full">
-          <source
-            type="image/avif"
-            srcSet="/img/hero-poster-480.avif 480w, /img/hero-poster-800.avif 800w, /img/hero-poster-1280.avif 1280w"
-            sizes="100vw"
-          />
-          <img
-            src="/img/hero-poster-1280.webp"
-            alt="Techkriti 3.0 festival highlight backdrop"
-            loading="lazy"
-            className="h-full w-full object-cover opacity-75"
-          />
-        </picture>
+        {!showVideo && (
+          <picture className="pointer-events-none block h-full w-full">
+            <source
+              type="image/avif"
+              srcSet="/img/hero-poster-480.avif 480w, /img/hero-poster-800.avif 800w, /img/hero-poster-1280.avif 1280w"
+              sizes="100vw"
+            />
+            <img
+              src="/img/hero-poster-1280.webp"
+              alt="Techkriti 3.0 festival highlight backdrop"
+              loading="lazy"
+              className="h-full w-full object-cover opacity-80"
+            />
+          </picture>
+        )}
 
         {showVideo && (
           <video
             ref={videoRef}
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-80"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-90"
             poster="/img/hero-poster-1280.webp"
             autoPlay
             muted
