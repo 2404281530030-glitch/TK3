@@ -17,10 +17,38 @@ import { MOTION_CONFIG } from "@/lib/motion/motionConfig";
 import { useMotionMode } from "@/lib/motion/MotionProvider";
 
 const PROGRAM_ACCENTS = [
-  { accent: "border-primary/45 glow-sky hover:border-primary", tag: "text-primary" },
-  { accent: "border-azure/45 glow-sky hover:border-azure", tag: "text-azure" },
-  { accent: "border-crimson/45 glow-crimson hover:border-crimson", tag: "text-crimson" },
-  { accent: "border-amber/45 glow-amber hover:border-amber", tag: "text-amber" },
+  {
+    card: "border-cyan-400/40 bg-gradient-to-br from-cyan-500/12 via-card/85 to-sky-950/35 hover:border-cyan-300/80 hover:shadow-[0_14px_34px_-12px_rgba(34,211,238,0.45)]",
+    topBar: "from-transparent via-cyan-400/85 to-transparent",
+    tag: "text-cyan-500 dark:text-cyan-300",
+    dot: "bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.9)]",
+    chip: "border-cyan-400/30 bg-cyan-500/10 text-cyan-600 dark:text-cyan-300",
+    bottomLine: "bg-gradient-to-r from-cyan-400 to-sky-500",
+  },
+  {
+    card: "border-indigo-400/40 bg-gradient-to-br from-indigo-500/14 via-card/85 to-violet-950/35 hover:border-indigo-300/80 hover:shadow-[0_14px_34px_-12px_rgba(129,140,248,0.45)]",
+    topBar: "from-transparent via-indigo-400/85 to-transparent",
+    tag: "text-indigo-500 dark:text-indigo-300",
+    dot: "bg-indigo-400 shadow-[0_0_8px_rgba(129,140,248,0.9)]",
+    chip: "border-indigo-400/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300",
+    bottomLine: "bg-gradient-to-r from-indigo-400 to-violet-500",
+  },
+  {
+    card: "border-rose-400/40 bg-gradient-to-br from-rose-500/14 via-card/85 to-pink-950/35 hover:border-rose-300/80 hover:shadow-[0_14px_34px_-12px_rgba(251,113,133,0.45)]",
+    topBar: "from-transparent via-rose-400/85 to-transparent",
+    tag: "text-rose-500 dark:text-rose-300",
+    dot: "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.9)]",
+    chip: "border-rose-400/30 bg-rose-500/10 text-rose-600 dark:text-rose-300",
+    bottomLine: "bg-gradient-to-r from-rose-400 to-pink-500",
+  },
+  {
+    card: "border-amber-400/40 bg-gradient-to-br from-amber-500/14 via-card/85 to-orange-950/30 hover:border-amber-300/80 hover:shadow-[0_14px_34px_-12px_rgba(251,191,36,0.42)]",
+    topBar: "from-transparent via-amber-400/85 to-transparent",
+    tag: "text-amber-600 dark:text-amber-300",
+    dot: "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]",
+    chip: "border-amber-400/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    bottomLine: "bg-gradient-to-r from-amber-400 to-orange-500",
+  },
 ] as const;
 
 interface NetworkInfoLike {
@@ -387,35 +415,89 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
         {flagshipFirst.length > 0 && (
           <div
             aria-label="Flagship programs"
-            className="mx-auto mt-10 grid max-w-4xl grid-cols-1 gap-3 text-left sm:grid-cols-2 lg:grid-cols-4"
+            className="mx-auto mt-10 grid max-w-5xl grid-cols-1 gap-3.5 text-left sm:grid-cols-2 lg:grid-cols-4"
           >
             {flagshipFirst.map((event, idx) => {
               const style = PROGRAM_ACCENTS[idx % PROGRAM_ACCENTS.length] ?? PROGRAM_ACCENTS[0];
               const dateMeta = formatEventDate(event.startsAt, event.endsAt);
               return (
-                <Link
-                  key={event.slug}
-                  to="/events/$eventSlug"
-                  params={{ eventSlug: event.slug }}
-                  className={`glass group flex min-h-24 flex-col justify-between rounded-2xl border p-4 transition-transform duration-200 hover:-translate-y-0.5 ${style.accent}`}
+                <motion.div
+                  key={
+                    animateHero
+                      ? `hero-prog-${event.slug}-${mode}-${replayCount}`
+                      : `hero-prog-${event.slug}`
+                  }
+                  initial={
+                    !animateHero
+                      ? false
+                      : isFullHeroMotion
+                        ? { opacity: 0, y: 20, scale: 0.95 }
+                        : { opacity: 0, y: 10 }
+                  }
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={
+                    !animateHero
+                      ? { duration: 0 }
+                      : {
+                          duration: isFullHeroMotion ? 0.55 : 0.35,
+                          delay: 0.24 + idx * 0.08,
+                          ease: MOTION_CONFIG.reveal.ease,
+                        }
+                  }
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <Link
+                    to="/events/$eventSlug"
+                    params={{ eventSlug: event.slug }}
+                    className={`group relative flex min-h-28 flex-col justify-between overflow-hidden rounded-2xl border p-4 backdrop-blur-md transition-all duration-300 hover:-translate-y-1.5 ${style.card}`}
+                  >
+                    {/* Top hairline neon rim */}
                     <span
-                      className={`line-clamp-1 text-[11px] font-bold uppercase tracking-widest ${style.tag}`}
-                    >
-                      {event.department}
-                    </span>
-                    <ArrowUpRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
-                  </div>
-                  <div className="mt-2">
-                    <p className="font-display line-clamp-1 text-base font-bold text-foreground">
-                      {event.title}
-                    </p>
-                    <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-                      {event.prize ?? (event.venue || dateMeta.dayLabel)}
-                    </p>
-                  </div>
-                </Link>
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r opacity-75 transition-opacity duration-300 group-hover:opacity-100 ${style.topBar}`}
+                    />
+                    {/* Hover diagonal glass shimmer */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -translate-x-full -skew-x-12 bg-gradient-to-r from-transparent via-white/12 to-transparent transition-transform duration-700 ease-out group-hover:translate-x-[280%]"
+                    />
+
+                    <div className="relative flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex min-w-0 items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.18em] ${style.tag}`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${style.dot}`}
+                        />
+                        <span className="truncate">{event.department}</span>
+                      </span>
+                      <span
+                        className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-all duration-300 group-hover:scale-110 ${style.chip}`}
+                      >
+                        <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                      </span>
+                    </div>
+
+                    <div className="relative mt-3">
+                      <p className="font-display line-clamp-1 text-base font-bold tracking-tight text-foreground transition-colors group-hover:text-primary dark:group-hover:text-white">
+                        {event.title}
+                      </p>
+                      <div className="mt-1.5 flex items-center justify-between gap-2">
+                        <p className="line-clamp-1 text-xs font-medium text-muted-foreground">
+                          {event.prize ?? (event.venue || dateMeta.dayLabel)}
+                        </p>
+                        <span className="font-mono text-[10px] font-semibold opacity-50 transition-opacity group-hover:opacity-90">
+                          0{idx + 1}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Expanding bottom accent progress bar */}
+                    <span
+                      aria-hidden="true"
+                      className={`mt-3 block h-[2px] w-7 rounded-full opacity-75 transition-all duration-300 group-hover:w-full group-hover:opacity-100 ${style.bottomLine}`}
+                    />
+                  </Link>
+                </motion.div>
               );
             })}
           </div>
