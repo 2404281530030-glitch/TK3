@@ -223,6 +223,9 @@
     background-size: 56px 56px;
     mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
   }
+  .grid-lines-animated {
+    animation: grid-breathe 6s ease-in-out infinite;
+  }
   .perspective-1000 {
     perspective: 1000px;
   }
@@ -318,6 +321,16 @@
   }
 }
 
+@keyframes grid-breathe {
+  0%,
+  100% {
+    opacity: 0.24;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
 .cinematic-sweep {
   background: linear-gradient(
     90deg,
@@ -343,7 +356,8 @@
   .animate-pulse,
   .animate-ping,
   .welcome-sparkle,
-  .cinematic-sweep {
+  .cinematic-sweep,
+  .grid-lines-animated {
     animation: none !important;
   }
 }

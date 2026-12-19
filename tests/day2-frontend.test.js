@@ -290,6 +290,8 @@ describe("architecture, media policy & bundle security", () => {
     expect(heroSrc).toContain("autoPlay");
     expect(heroSrc).toContain('preload="auto"');
     expect(heroSrc).toContain("pageshow");
+    expect(heroSrc).toContain("dark:mix-blend-screen");
+    expect(heroSrc).toContain("[enableVideo, mode, replayCount]");
 
     const letterGridSrc = fs.readFileSync(
       path.join(ROOT, "src/components/motion/LetterGridText.tsx"),

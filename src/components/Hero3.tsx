@@ -30,11 +30,10 @@ interface NetworkInfoLike {
 
 function canStreamHeroVideo(): boolean {
   if (typeof window === "undefined") return false;
-  if (window.innerWidth < 768) return false;
   const nav = window.navigator as Navigator & { connection?: NetworkInfoLike };
   if (nav.connection?.saveData) return false;
   const eff = nav.connection?.effectiveType;
-  if (eff === "slow-2g" || eff === "2g" || eff === "3g") return false;
+  if (eff === "slow-2g" || eff === "2g") return false;
   return true;
 }
 
@@ -76,7 +75,7 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
   }, [hydrated, mode]);
 
   useEffect(() => {
-    if (!hydrated || mode !== "full") {
+    if (!hydrated || mode === "none") {
       setEnableVideo(false);
       return;
     }
@@ -105,6 +104,9 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
       if (!inView || document.visibilityState !== "visible") {
         video.pause();
         return;
+      }
+      if (video.paused && video.readyState === 0) {
+        video.load();
       }
       const playPromise = video.play();
       if (playPromise !== undefined) {
@@ -153,7 +155,7 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
       document.removeEventListener("visibilitychange", syncPlayback);
       video.pause();
     };
-  }, [enableVideo]);
+  }, [enableVideo, mode, replayCount]);
 
   // Select up to 4 flagship events first, topping up with sorted published events if fewer than 4 are flagship
   const flagshipFirst = [
@@ -185,8 +187,10 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
         decorative
         priority
         sizes="100vw"
-        pictureClassName="pointer-events-none absolute inset-0"
-        className="h-full w-full object-cover opacity-50"
+        pictureClassName="pointer-events-none absolute inset-0 dark:mix-blend-screen"
+        className={`h-full w-full object-cover transition-opacity duration-500 ${
+          enableVideo ? "opacity-15 dark:opacity-25" : "opacity-25 dark:opacity-50"
+        }`}
       />
 
       {enableVideo && (
@@ -205,11 +209,11 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
               ? { duration: 0 }
               : { duration: isFullHeroMotion ? 1.15 : 0.6, ease: [0.16, 1, 0.3, 1] }
           }
-          className="pointer-events-none absolute inset-0"
+          className="pointer-events-none absolute inset-0 dark:mix-blend-screen"
         >
           <video
             ref={videoRef}
-            className="h-full w-full object-cover opacity-55"
+            className="h-full w-full object-cover opacity-30 dark:opacity-80"
             poster="/img/hero-poster-1280.webp"
             autoPlay
             muted
@@ -232,11 +236,11 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
 
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/85 via-background/60 to-background"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/35 via-transparent to-background"
       />
       <div
         aria-hidden="true"
-        className="grid-lines pointer-events-none absolute inset-0 opacity-35"
+        className="grid-lines grid-lines-animated pointer-events-none absolute inset-0 opacity-35"
       />
 
       <div

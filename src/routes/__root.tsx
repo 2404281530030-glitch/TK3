@@ -166,25 +166,7 @@ function DeferredNeonBackground() {
   const [mountBackground, setMountBackground] = useState(false);
 
   useEffect(() => {
-    let idleId = 0;
-    let timerId = 0;
-    const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-
-    if (typeof win.requestIdleCallback === "function") {
-      idleId = win.requestIdleCallback(() => setMountBackground(true), { timeout: 600 });
-    } else {
-      timerId = window.setTimeout(() => setMountBackground(true), 120);
-    }
-
-    return () => {
-      if (idleId && typeof win.cancelIdleCallback === "function") {
-        win.cancelIdleCallback(idleId);
-      }
-      if (timerId) window.clearTimeout(timerId);
-    };
+    setMountBackground(true);
   }, []);
 
   if (!mountBackground) return null;
