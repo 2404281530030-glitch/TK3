@@ -182,15 +182,19 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
       className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden pb-16 pt-20"
     >
       {!enableVideo && (
-        <ResponsiveImage
-          mediaKey="hero-poster"
-          alt=""
-          decorative
-          priority
-          sizes="(max-width: 1280px) 100vw, 1280px"
-          pictureClassName="pointer-events-none absolute inset-0 mx-auto flex w-full max-w-7xl items-center justify-center px-5 [mask-image:radial-gradient(ellipse_88%_82%_at_50%_50%,black_55%,transparent_98%)] dark:mix-blend-screen"
-          className="h-full w-full object-contain opacity-20 dark:opacity-45"
-        />
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center dark:mix-blend-screen">
+          <div className="aspect-video w-[min(96vw,1440px)] [mask-image:radial-gradient(ellipse_74%_68%_at_50%_50%,black_28%,transparent_92%)]">
+            <ResponsiveImage
+              mediaKey="hero-poster"
+              alt=""
+              decorative
+              priority
+              sizes="(max-width: 1440px) 96vw, 1440px"
+              pictureClassName="block h-full w-full"
+              className="h-full w-full object-contain opacity-20 dark:opacity-45 dark:brightness-[1.04] dark:contrast-[1.15]"
+            />
+          </div>
+        </div>
       )}
 
       {enableVideo && (
@@ -209,28 +213,30 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
               ? { duration: 0 }
               : { duration: isFullHeroMotion ? 1.05 : 0.55, ease: [0.16, 1, 0.3, 1] }
           }
-          className="pointer-events-none absolute inset-0 mx-auto flex w-full max-w-7xl items-center justify-center px-5 [mask-image:radial-gradient(ellipse_88%_82%_at_50%_50%,black_55%,transparent_98%)] dark:mix-blend-screen"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center dark:mix-blend-screen"
         >
-          <video
-            ref={videoRef}
-            className="h-full w-full object-contain opacity-25 dark:opacity-45"
-            poster="/img/hero-poster-1280.webp"
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="auto"
-            aria-hidden="true"
-          >
-            <source src="/hero-video.webm" type="video/webm" />
-            <source src="/hero-video.mp4" type="video/mp4" />
-          </video>
-          {animateHero && (
-            <div
+          <div className="relative aspect-video w-[min(96vw,1440px)] [mask-image:radial-gradient(ellipse_74%_68%_at_50%_50%,black_28%,transparent_92%)]">
+            <video
+              ref={videoRef}
+              className="h-full w-full object-contain opacity-25 dark:opacity-45 dark:brightness-[1.04] dark:contrast-[1.15]"
+              poster="/img/hero-poster-1280.webp"
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="auto"
               aria-hidden="true"
-              className="cinematic-sweep pointer-events-none absolute inset-0"
-            />
-          )}
+            >
+              <source src="/hero-video.webm" type="video/webm" />
+              <source src="/hero-video.mp4" type="video/mp4" />
+            </video>
+            {animateHero && (
+              <div
+                aria-hidden="true"
+                className="cinematic-sweep pointer-events-none absolute inset-0"
+              />
+            )}
+          </div>
         </motion.div>
       )}
 
