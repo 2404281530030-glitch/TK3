@@ -40,6 +40,8 @@ export default function ParticleBackground() {
   const { theme } = useSiteTheme();
   const isLight = theme === "light";
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isLightRef = useRef(isLight);
+  isLightRef.current = isLight;
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -104,13 +106,70 @@ export default function ParticleBackground() {
       }
     };
 
-    const drawFrame = () => {
+    const drawFrame = (now = 0) => {
       if (!isTabVisible) {
         rafId = 0;
         return;
       }
 
       ctx.clearRect(0, 0, width, height);
+
+      const t = now * 0.001;
+      const lightMode = isLightRef.current;
+
+      // 1. Slow ambient nebula depth washes (painterly luminance behind beams)
+      const orb1X = width * (0.24 + Math.sin(t * 0.18) * 0.08);
+      const orb1Y = height * (0.28 + Math.cos(t * 0.14) * 0.07);
+      const orb1 = ctx.createRadialGradient(
+        orb1X,
+        orb1Y,
+        0,
+        orb1X,
+        orb1Y,
+        Math.max(width, height) * 0.48,
+      );
+      orb1.addColorStop(0, lightMode ? "rgba(14, 165, 233, 0.075)" : "rgba(0, 163, 255, 0.085)");
+      orb1.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = orb1;
+      ctx.fillRect(0, 0, width, height);
+
+      const orb2X = width * (0.76 + Math.cos(t * 0.15) * 0.08);
+      const orb2Y = height * (0.68 + Math.sin(t * 0.19) * 0.08);
+      const orb2 = ctx.createRadialGradient(
+        orb2X,
+        orb2Y,
+        0,
+        orb2X,
+        orb2Y,
+        Math.max(width, height) * 0.42,
+      );
+      orb2.addColorStop(0, lightMode ? "rgba(225, 29, 72, 0.045)" : "rgba(225, 29, 72, 0.065)");
+      orb2.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = orb2;
+      ctx.fillRect(0, 0, width, height);
+
+      // 2. Rhythmic architectural dot-matrix fiducials breathing gently in background
+      const step = width < MOTION_CONFIG.particles.mobileBreakpointPx ? 96 : 84;
+      ctx.lineWidth = 0.75;
+      for (let gx = step * 0.5; gx < width; gx += step) {
+        for (let gy = step * 0.5; gy < height; gy += step) {
+          const wave = 0.5 + 0.5 * Math.sin(t * 0.9 + gx * 0.008 + gy * 0.008);
+          const nearMouse =
+            pointer.x > 0 && Math.hypot(gx - pointer.x, gy - pointer.y) < 160 ? 0.11 : 0;
+          const baseAlpha = (lightMode ? 0.045 : 0.06) * (0.45 + 0.55 * wave) + nearMouse;
+          ctx.fillStyle = `rgba(${lightMode ? "2, 132, 199" : "56, 189, 248"}, ${baseAlpha.toFixed(3)})`;
+          ctx.fillRect(gx - 0.75, gy - 0.75, 1.5, 1.5);
+        }
+      }
+
+      // 3. Soft cursor halo when pointer moves across desktop canvas
+      if (pointer.x > 0 && pointer.y > 0) {
+        const halo = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, 175);
+        halo.addColorStop(0, lightMode ? "rgba(14, 165, 233, 0.08)" : "rgba(0, 163, 255, 0.09)");
+        halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = halo;
+        ctx.fillRect(pointer.x - 180, pointer.y - 180, 360, 360);
+      }
 
       // Draw subtle sweeping neon laser beams from top edge
       const beamLength = Math.max(width, height) * 1.45;

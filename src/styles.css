@@ -304,6 +304,32 @@
   animation: welcome-sparkle-drift 2.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes cinematic-sweep-frames {
+  0% {
+    opacity: 0;
+    transform: translate3d(-115%, 0, 0) skewX(-16deg);
+  }
+  20% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(135%, 0, 0) skewX(-16deg);
+  }
+}
+
+.cinematic-sweep {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(56, 189, 248, 0.16) 45%,
+    rgba(255, 255, 255, 0.22) 50%,
+    rgba(225, 29, 72, 0.12) 56%,
+    transparent 100%
+  );
+  animation: cinematic-sweep-frames 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -316,7 +342,8 @@
   .animate-bounce,
   .animate-pulse,
   .animate-ping,
-  .welcome-sparkle {
+  .welcome-sparkle,
+  .cinematic-sweep {
     animation: none !important;
   }
 }

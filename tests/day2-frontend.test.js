@@ -290,5 +290,20 @@ describe("architecture, media policy & bundle security", () => {
     expect(heroSrc).toContain("autoPlay");
     expect(heroSrc).toContain('preload="auto"');
     expect(heroSrc).toContain("pageshow");
+
+    const letterGridSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/motion/LetterGridText.tsx"),
+      "utf8",
+    );
+    expect(letterGridSrc).toContain("Intl.Segmenter");
+    expect(letterGridSrc).toContain("sr-only");
+
+    const cinematicSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/motion/CinematicReveal.tsx"),
+      "utf8",
+    );
+    expect(cinematicSrc).toContain("clipPath");
+    expect(cinematicSrc).toContain("cinematic-sweep");
+    expect(cinematicSrc).toContain("/hero-video.mp4");
   });
 });

@@ -8,6 +8,7 @@ import GallerySection from "@/components/GallerySection.jsx";
 import { FaqSection } from "@/components/FaqSection";
 import { CatalogErrorState, CatalogLoadingGrid } from "@/components/QueryStatePanel";
 import { Reveal3D } from "@/components/motion/Reveal3D";
+import { LetterGridText } from "@/components/motion/LetterGridText";
 import { FlipGroupProvider } from "@/components/motion/FlipCard";
 import { IncompleteProfileBanner } from "@/components/IncompleteProfileBanner";
 import { useFaqs, usePublishedEvents, useSiteSettings } from "@/hooks/usePublicCatalog";
@@ -57,7 +58,11 @@ function HomePage() {
       >
         {displayStats.map((s, idx) => (
           <Reveal3D key={`${s.label}-${idx}`} preset="rise" index={idx}>
-            <div className="glass rounded-2xl border border-primary/20 p-5 text-center">
+            <div className="group glass relative overflow-hidden rounded-2xl border border-primary/20 p-5 text-center transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/45">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/50 to-transparent opacity-60 transition-opacity group-hover:opacity-100"
+              />
               <div className="font-display text-gradient text-3xl font-black">{s.value}</div>
               <div className="mt-1 text-xs uppercase tracking-widest text-muted-foreground">
                 {s.label}
@@ -76,7 +81,7 @@ function HomePage() {
             id="events-section-heading"
             className="font-display mt-2 text-center text-3xl font-bold md:text-4xl"
           >
-            Flagship Events
+            <LetterGridText text="Flagship Events" />
           </h2>
         </Reveal3D>
 
@@ -116,7 +121,7 @@ function HomePage() {
               <>
                 <Reveal3D preset="rise">
                   <h3 className="font-display mt-16 text-center text-2xl font-bold">
-                    More challenges
+                    <LetterGridText text="More challenges" />
                   </h3>
                 </Reveal3D>
 
@@ -162,7 +167,7 @@ function HomePage() {
             <div aria-hidden="true" className="grid-lines absolute inset-0 opacity-45" />
             <div className="relative">
               <h2 className="font-display text-3xl font-bold md:text-4xl">
-                One pass. Up to {maxEvents} events.
+                <LetterGridText text={`One pass. Up to ${maxEvents} events.`} />
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-foreground/85">
                 Pay the registration fee once, get your participant ID, and pick up to {maxEvents}{" "}

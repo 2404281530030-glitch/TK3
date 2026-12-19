@@ -1,4 +1,6 @@
 import { ResponsiveImage } from "@/components/ResponsiveImage";
+import { CinematicReveal } from "@/components/motion/CinematicReveal";
+import { LetterGridText } from "@/components/motion/LetterGridText";
 import { Reveal3D } from "@/components/motion/Reveal3D";
 import { formatSiteDateRange } from "@/lib/date-utils";
 
@@ -21,7 +23,7 @@ function AboutSection({ settings }) {
             id="about-heading"
             className="font-display text-3xl font-bold text-foreground md:text-4xl"
           >
-            <span className="text-gradient">{title}</span>
+            <LetterGridText text={title} className="text-gradient" />
           </h2>
           {paragraphs.map((text, idx) => (
             <p
@@ -43,14 +45,17 @@ function AboutSection({ settings }) {
         </Reveal3D>
 
         <Reveal3D preset="slideRight" className="lg:col-span-2">
-          <div className="overflow-hidden rounded-2xl border border-primary/30 bg-secondary/40">
+          <CinematicReveal
+            caption="KIT VARANASI · CAMPUS LEGACY"
+            className="rounded-2xl border border-primary/30 bg-secondary/40"
+          >
             <ResponsiveImage
               mediaKey="gallery-06"
               alt="Participants collaborating during technical showcase"
               sizes="(max-width: 1024px) 100vw, 40vw"
-              className="aspect-video w-full object-cover"
+              className="aspect-video w-full object-cover transition-transform duration-700 hover:scale-[1.03]"
             />
-          </div>
+          </CinematicReveal>
         </Reveal3D>
       </div>
     </section>

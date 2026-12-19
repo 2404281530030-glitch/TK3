@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { CalendarDays, Clock3, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LetterGridText } from "@/components/motion/LetterGridText";
 import { Reveal3D } from "@/components/motion/Reveal3D";
 import { CatalogErrorState, CatalogLoadingGrid } from "@/components/QueryStatePanel";
 import { formatSiteDateRange } from "@/lib/date-utils";
@@ -37,7 +38,7 @@ export default function ScheduleTimeline({
       <div className="mx-auto max-w-3xl text-center">
         {eyebrow && <p className="section-eyebrow">{eyebrow}</p>}
         <h2 id="schedule-heading" className="font-display mt-3 text-3xl font-bold md:text-4xl">
-          Event schedule
+          <LetterGridText text="Event schedule" />
         </h2>
 
         {groups.length > 0 && (

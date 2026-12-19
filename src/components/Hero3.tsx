@@ -5,6 +5,7 @@ import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import CountdownTimer from "@/components/CountdownTimer";
 import { ResponsiveImage } from "@/components/ResponsiveImage";
+import { LetterGridText } from "@/components/motion/LetterGridText";
 import {
   DEFAULT_LOGO_PATH,
   DEFAULT_SITE_NAME,
@@ -189,20 +190,44 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
       />
 
       {enableVideo && (
-        <video
-          ref={videoRef}
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
-          poster="/img/hero-poster-1280.webp"
-          autoPlay
-          muted
-          loop
-          playsInline
-          preload="auto"
-          aria-hidden="true"
+        <motion.div
+          key={animateHero ? `hero-video-aperture-${mode}-${replayCount}` : "hero-video-static"}
+          initial={
+            !animateHero
+              ? false
+              : isFullHeroMotion
+                ? { clipPath: "inset(10% 4% 10% 4% round 22px)", scale: 1.05, opacity: 0.7 }
+                : { opacity: 0.8 }
+          }
+          animate={{ clipPath: "inset(0% 0% 0% 0% round 0px)", scale: 1, opacity: 1 }}
+          transition={
+            !animateHero
+              ? { duration: 0 }
+              : { duration: isFullHeroMotion ? 1.15 : 0.6, ease: [0.16, 1, 0.3, 1] }
+          }
+          className="pointer-events-none absolute inset-0"
         >
-          <source src="/hero-video.webm" type="video/webm" />
-          <source src="/hero-video.mp4" type="video/mp4" />
-        </video>
+          <video
+            ref={videoRef}
+            className="h-full w-full object-cover opacity-55"
+            poster="/img/hero-poster-1280.webp"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+            aria-hidden="true"
+          >
+            <source src="/hero-video.webm" type="video/webm" />
+            <source src="/hero-video.mp4" type="video/mp4" />
+          </video>
+          {animateHero && (
+            <div
+              aria-hidden="true"
+              className="cinematic-sweep pointer-events-none absolute inset-0"
+            />
+          )}
+        </motion.div>
       )}
 
       <div
@@ -220,7 +245,16 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
           isFullHeroMotion ? { perspective: `${MOTION_CONFIG.reveal.perspective}px` } : undefined
         }
       >
-        {eyebrowParts.length > 0 && <p className="section-eyebrow">{eyebrowParts.join(" · ")}</p>}
+        {eyebrowParts.length > 0 && (
+          <p className="section-eyebrow">
+            <LetterGridText
+              text={eyebrowParts.join(" · ")}
+              replayKey={replayCount}
+              immediate
+              showCellGrid={false}
+            />
+          </p>
+        )}
 
         <motion.div
           key={animateHero ? `hero-logo-${mode}-${replayCount}` : "hero-logo-static"}

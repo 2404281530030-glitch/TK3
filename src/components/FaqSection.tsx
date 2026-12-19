@@ -4,6 +4,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
+import { LetterGridText } from "@/components/motion/LetterGridText";
 import { Reveal3D } from "@/components/motion/Reveal3D";
 import type { PublicFaq } from "@/lib/types/events";
 
@@ -16,7 +17,7 @@ export function FaqSection({ faqs }: { faqs: readonly PublicFaq[] }) {
         <div className="text-center">
           <p className="section-eyebrow">Quick answers</p>
           <h2 id="faq-heading" className="font-display mt-2 text-3xl font-bold md:text-4xl">
-            Frequently Asked Questions
+            <LetterGridText text="Frequently Asked Questions" />
           </h2>
         </div>
       </Reveal3D>
