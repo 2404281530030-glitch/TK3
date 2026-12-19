@@ -401,4 +401,16 @@ describe("Day 4 static isolation, migration hygiene & build security", () => {
     expect(seed.contact_phone).toBe("+91 7355071588");
     expect(seed.contact_email).toBe("techkriti@kashiit.ac.in");
   });
+
+  test("0033 keeps public catalog anon reads working without invoking staff-only permission helpers", () => {
+    const m33 = fs.readFileSync(
+      path.join(ROOT, "drizzle/migrations/0033_fix_public_catalog_anon_permissions.sql"),
+      "utf8",
+    );
+    expect(m33).toContain("GRANT EXECUTE ON FUNCTION public.seats_left(uuid) TO anon");
+    expect(m33).toContain('CREATE POLICY "team_members public read active"');
+    expect(m33).toContain('CREATE POLICY "sponsors public read active"');
+    expect(m33).toContain('CREATE POLICY "event_results public read published"');
+    expect(m33).not.toMatch(/\b(DROP\s+TABLE|TRUNCATE|DELETE\s+FROM)\b/i);
+  });
 });
