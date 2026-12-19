@@ -10,6 +10,8 @@ import {
   COURSE_OPTIONS,
   GENDER_OPTIONS,
   INDIAN_STATES,
+  SEMESTER_OPTIONS,
+  SUGGESTED_BRANCHES,
   SUGGESTED_COLLEGES,
   YEAR_OPTIONS,
 } from "@/config/profile-options";
@@ -66,6 +68,8 @@ const FIELD_ORDER: Array<keyof ProfileInput> = [
   "courseOther",
   "branch",
   "year",
+  "semester",
+  "rollNo",
   "gender",
   "city",
   "state",
@@ -83,6 +87,8 @@ function profileToFormValues(profile: ParticipantProfile): ProfileInput {
     branch: profile.branch ?? "",
     year:
       YEAR_OPTIONS.find((y) => y === profile.year) ?? ("1st Year" as (typeof YEAR_OPTIONS)[number]),
+    semester: SEMESTER_OPTIONS.find((s) => s === (profile.semester ?? "")) ?? "",
+    rollNo: profile.roll_no ?? "",
     gender: profile.gender ?? "",
     city: profile.city ?? "",
     state:
@@ -107,6 +113,7 @@ function ProfilePage() {
   const [pendingSubmit, setPendingSubmit] = useState<ProfilePayload | null>(null);
 
   const collegeListId = useId();
+  const branchListId = useId();
   const errorSummaryRef = useRef<HTMLDivElement>(null);
 
   const {
@@ -129,6 +136,8 @@ function ProfilePage() {
       courseOther: "",
       branch: "",
       year: "1st Year",
+      semester: "",
+      rollNo: "",
       gender: "",
       city: "",
       state: "Uttar Pradesh",
@@ -565,10 +574,10 @@ function ProfilePage() {
             )}
           </div>
 
-          {/* Course */}
+          {/* Department / Course */}
           <div className="space-y-1.5">
             <Label htmlFor="profile-course">
-              Course <span className="text-destructive">*</span>
+              Department / Course <span className="text-destructive">*</span>
             </Label>
             <select
               id="profile-course"
@@ -587,10 +596,10 @@ function ProfilePage() {
             )}
           </div>
 
-          {/* Year / Semester */}
+          {/* Year */}
           <div className="space-y-1.5">
             <Label htmlFor="profile-year">
-              Year / Semester <span className="text-destructive">*</span>
+              Academic Year <span className="text-destructive">*</span>
             </Label>
             <select
               id="profile-year"
@@ -609,6 +618,46 @@ function ProfilePage() {
             )}
           </div>
 
+          {/* Semester */}
+          <div className="space-y-1.5">
+            <Label htmlFor="profile-semester">Semester</Label>
+            <select
+              id="profile-semester"
+              aria-invalid={Boolean(errors.semester)}
+              className="flex min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-base text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              {...register("semester")}
+            >
+              <option value="">Select semester</option>
+              {SEMESTER_OPTIONS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            {errors.semester && (
+              <p className="text-xs font-medium text-destructive">{errors.semester.message}</p>
+            )}
+          </div>
+
+          {/* Roll No */}
+          <div className="space-y-1.5">
+            <Label htmlFor="profile-rollNo">Roll Number</Label>
+            <Input
+              id="profile-rollNo"
+              type="text"
+              placeholder="e.g. 2304280100045"
+              aria-invalid={Boolean(errors.rollNo)}
+              aria-describedby="profile-rollNo-err"
+              className="min-h-11 text-base"
+              {...register("rollNo")}
+            />
+            {errors.rollNo && (
+              <p id="profile-rollNo-err" className="text-xs font-medium text-destructive">
+                {errors.rollNo.message}
+              </p>
+            )}
+          </div>
+
           {/* Course Other (conditional) */}
           {watchedCourse === "Other" && (
             <div className="space-y-1.5 sm:col-span-2">
@@ -618,7 +667,7 @@ function ProfilePage() {
               <Input
                 id="profile-courseOther"
                 type="text"
-                placeholder="e.g. B.Pharm, B.Arch"
+                placeholder="e.g. B.Arch, LLB"
                 aria-invalid={Boolean(errors.courseOther)}
                 aria-describedby="profile-courseOther-err"
                 className="min-h-11 text-base"
@@ -638,12 +687,18 @@ function ProfilePage() {
             <Input
               id="profile-branch"
               type="text"
+              list={branchListId}
               placeholder="e.g. Computer Science & Engineering, AI & ML"
               aria-invalid={Boolean(errors.branch)}
               aria-describedby="profile-branch-err"
               className="min-h-11 text-base"
               {...register("branch")}
             />
+            <datalist id={branchListId}>
+              {SUGGESTED_BRANCHES.map((br) => (
+                <option key={br} value={br} />
+              ))}
+            </datalist>
             {errors.branch && (
               <p id="profile-branch-err" className="text-xs font-medium text-destructive">
                 {errors.branch.message}

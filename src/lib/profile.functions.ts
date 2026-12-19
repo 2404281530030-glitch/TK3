@@ -140,6 +140,8 @@ export const saveProfile = createServerFn({ method: "POST" })
       courseOther: payload.course === "Other" ? payload.courseOther : "",
       branch: payload.branch,
       year: payload.year,
+      semester: payload.semester ?? "",
+      rollNo: payload.rollNo ?? "",
       gender: payload.gender ?? "",
       city: payload.city,
       state: payload.state,

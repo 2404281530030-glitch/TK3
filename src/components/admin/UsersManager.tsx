@@ -15,6 +15,7 @@ import {
   softDeleteParticipantAdmin,
   updateParticipantProfileAdmin,
 } from "@/lib/admin-ops.functions";
+import { COURSE_OPTIONS, SEMESTER_OPTIONS, YEAR_OPTIONS } from "@/config/profile-options";
 import { downloadCsv } from "@/lib/csv";
 import { formatKolkataDateTime } from "@/lib/date-utils";
 import { Badge } from "@/components/ui/badge";
@@ -68,6 +69,10 @@ export function UsersManager({
   const [status, setStatus] = useState("all");
   const [eventFilter, setEventFilter] = useState("all");
   const [collegeFilter, setCollegeFilter] = useState("all");
+  const [courseFilter, setCourseFilter] = useState("all");
+  const [branchFilter, setBranchFilter] = useState("all");
+  const [yearFilter, setYearFilter] = useState("all");
+  const [semesterFilter, setSemesterFilter] = useState("all");
   const [page, setPage] = useState(0);
   const [selectedUser, setSelectedUser] = useState<AdminParticipantRecord | null>(null);
   const [editingUser, setEditingUser] = useState<AdminParticipantRecord | null>(null);
@@ -81,10 +86,27 @@ export function UsersManager({
   const [moderationBusy, setModerationBusy] = useState(false);
 
   const distinctColleges = useMemo(() => extractDistinctColleges(people), [people]);
+  const distinctBranches = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of people) {
+      const b = p.branch.trim();
+      if (b) set.add(b);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [people]);
 
   useEffect(() => {
     setPage(0);
-  }, [q, status, eventFilter, collegeFilter]);
+  }, [
+    q,
+    status,
+    eventFilter,
+    collegeFilter,
+    courseFilter,
+    branchFilter,
+    yearFilter,
+    semesterFilter,
+  ]);
 
   const userEventSlugs = useMemo(() => {
     const map = new Map<string, AdminRegistrationRecord[]>();
@@ -110,12 +132,48 @@ export function UsersManager({
         const userRegs = userEventSlugs.get(p.user_id) ?? [];
         if (!userRegs.some((r) => r.event_slug === eventFilter)) return false;
       }
+      if (
+        courseFilter !== "all" &&
+        (p.course ?? "").trim().toLowerCase() !== courseFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (branchFilter !== "all" && p.branch.trim().toLowerCase() !== branchFilter.toLowerCase()) {
+        return false;
+      }
+      if (yearFilter !== "all" && p.year.trim().toLowerCase() !== yearFilter.toLowerCase()) {
+        return false;
+      }
+      if (
+        semesterFilter !== "all" &&
+        (p.semester ?? "").trim().toLowerCase() !== semesterFilter.toLowerCase()
+      ) {
+        return false;
+      }
       if (!query) return true;
-      return [p.full_name, p.email, p.phone, p.participant_code, p.college].some((v) =>
-        v.toLowerCase().includes(query),
-      );
+      return [
+        p.full_name,
+        p.email,
+        p.phone,
+        p.participant_code,
+        p.college,
+        p.course ?? "",
+        p.branch,
+        p.roll_no ?? "",
+      ].some((v) => v.toLowerCase().includes(query));
     });
-  }, [people, q, status, collegeFilter, eventFilter, userEventSlugs]);
+  }, [
+    people,
+    q,
+    status,
+    collegeFilter,
+    eventFilter,
+    courseFilter,
+    branchFilter,
+    yearFilter,
+    semesterFilter,
+    userEventSlugs,
+  ]);
 
   const filteredStats = useMemo(() => {
     let paidUsers = 0;
@@ -132,7 +190,14 @@ export function UsersManager({
   }, [filtered, userEventSlugs]);
 
   const hasActiveFilters =
-    Boolean(q.trim()) || status !== "all" || eventFilter !== "all" || collegeFilter !== "all";
+    Boolean(q.trim()) ||
+    status !== "all" ||
+    eventFilter !== "all" ||
+    collegeFilter !== "all" ||
+    courseFilter !== "all" ||
+    branchFilter !== "all" ||
+    yearFilter !== "all" ||
+    semesterFilter !== "all";
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paged = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -146,8 +211,11 @@ export function UsersManager({
         Email: p.email,
         Phone: p.phone,
         College: p.college,
+        Department: p.course ?? "",
         Branch: p.branch,
+        RollNo: p.roll_no ?? "",
         Year: p.year,
+        Semester: p.semester ?? "",
         Payment: p.payment_status,
         Amount: p.amount_paid,
         OrderID: p.razorpay_order_id ?? "",
@@ -233,6 +301,58 @@ export function UsersManager({
               </option>
             ))}
           </select>
+          <select
+            aria-label="Filter by department"
+            value={courseFilter}
+            onChange={(e) => setCourseFilter(e.target.value)}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value="all">All departments</option>
+            {COURSE_OPTIONS.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by branch"
+            value={branchFilter}
+            onChange={(e) => setBranchFilter(e.target.value)}
+            className="h-9 max-w-[200px] rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value="all">All branches</option>
+            {distinctBranches.map((br) => (
+              <option key={br} value={br}>
+                {br}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by year"
+            value={yearFilter}
+            onChange={(e) => setYearFilter(e.target.value)}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value="all">All years</option>
+            {YEAR_OPTIONS.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by semester"
+            value={semesterFilter}
+            onChange={(e) => setSemesterFilter(e.target.value)}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value="all">All semesters</option>
+            {SEMESTER_OPTIONS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
           <Button
             variant="outline"
             onClick={exportCsv}
@@ -279,6 +399,10 @@ export function UsersManager({
               setStatus("all");
               setEventFilter("all");
               setCollegeFilter("all");
+              setCourseFilter("all");
+              setBranchFilter("all");
+              setYearFilter("all");
+              setSemesterFilter("all");
             }}
             className="h-7 px-2 text-xs text-primary"
           >
@@ -323,7 +447,15 @@ export function UsersManager({
                         )}
                       </div>
                       <div className="text-muted-foreground">
-                        {[p.branch, p.year].filter(Boolean).join(" · ") || "—"}
+                        {[
+                          p.course,
+                          p.branch,
+                          p.roll_no ? `Roll: ${p.roll_no}` : "",
+                          p.year,
+                          p.semester,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || "—"}
                       </div>
                     </td>
                     <td className="p-3.5">
@@ -455,7 +587,15 @@ export function UsersManager({
                 </p>
                 <p className="mb-1 font-medium">{selectedUser.college || "No college set"}</p>
                 <p className="mb-1 text-xs text-muted-foreground">
-                  {[selectedUser.branch, selectedUser.year].filter(Boolean).join(" · ") || "—"}
+                  {[
+                    selectedUser.course,
+                    selectedUser.branch,
+                    selectedUser.roll_no ? `Roll: ${selectedUser.roll_no}` : "",
+                    selectedUser.year,
+                    selectedUser.semester,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "—"}
                 </p>
                 <p className="mb-0 text-xs text-muted-foreground">
                   Phone: {selectedUser.phone || "—"}
@@ -702,8 +842,11 @@ function EditParticipantDialog({
     full_name: p.full_name,
     phone: p.phone,
     college: p.college,
+    course: p.course ?? "",
     branch: p.branch,
+    roll_no: p.roll_no ?? "",
     year: p.year,
+    semester: p.semester ?? "",
     notes: p.notes ?? "",
   });
   const [saving, setSaving] = useState(false);
@@ -725,8 +868,11 @@ function EditParticipantDialog({
           fullName: f.full_name.trim(),
           phone: f.phone.trim(),
           college: f.college.trim(),
+          course: f.course.trim(),
           branch: f.branch.trim(),
+          rollNo: f.roll_no.trim(),
           year: f.year.trim(),
+          semester: f.semester.trim(),
           notes: f.notes.trim() || null,
         },
       });
@@ -751,7 +897,18 @@ function EditParticipantDialog({
           <DialogDescription>{p.email}</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-3">
-          {(["full_name", "phone", "college", "branch", "year"] as const).map((k) => (
+          {(
+            [
+              "full_name",
+              "phone",
+              "college",
+              "course",
+              "branch",
+              "roll_no",
+              "year",
+              "semester",
+            ] as const
+          ).map((k) => (
             <div key={k} className={k === "full_name" || k === "college" ? "col-span-2" : ""}>
               <Label className="capitalize">{k.replace("_", " ")}</Label>
               <Input value={f[k]} onChange={set(k)} />

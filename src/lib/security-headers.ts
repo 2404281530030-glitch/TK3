@@ -111,7 +111,7 @@ export function buildSecurityHeaders(options: SecurityHeaderOptions = {}): Recor
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "X-Frame-Options": "DENY",
     "Permissions-Policy":
-      "camera=(self), microphone=(), geolocation=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()",
+      "camera=(self), microphone=(), geolocation=(self), usb=(), magnetometer=(), gyroscope=(), accelerometer=()",
     "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
     "Content-Security-Policy-Report-Only": buildCspReportOnly({
       supabaseUrl: options.supabaseUrl,

@@ -13,10 +13,12 @@ import {
   KeyRound,
   LayoutDashboard,
   LifeBuoy,
+  MapPin,
   QrCode,
   Settings2,
   ShieldCheck,
   TicketPercent,
+  UserCheck,
   Users,
   UsersRound,
   UserCog,
@@ -117,6 +119,16 @@ const LazySupportManager = lazy(() =>
 const LazyMySupportQueriesView = lazy(() =>
   import("@/components/admin/MySupportQueriesView").then((m) => ({
     default: m.MySupportQueriesView,
+  })),
+);
+const LazyDutyAttendanceView = lazy(() =>
+  import("@/components/admin/DutyAttendanceView").then((m) => ({
+    default: m.DutyAttendanceView,
+  })),
+);
+const LazyAdminDutyAttendanceManager = lazy(() =>
+  import("@/components/admin/AdminDutyAttendanceManager").then((m) => ({
+    default: m.AdminDutyAttendanceManager,
   })),
 );
 
@@ -616,6 +628,24 @@ function AdminConsole({
           : can("attendance.mark") || can("events.view"),
       },
       {
+        value: "duty_attendance",
+        label: "Duty Attendance",
+        description: "Set academic profile and mark attendance with selfie & live geo-tag",
+        group: "workspace",
+        icon: UserCheck,
+        visible: isCoordinatorOnly || roles.includes("coordinator"),
+      },
+      {
+        value: "admin_duty_attendance",
+        label: "Coordinator Attendance",
+        description: "Filter coordinator selfie & GPS check-ins and email reports to teachers",
+        group: "workspace",
+        icon: MapPin,
+        visible:
+          !isCoordinatorOnly &&
+          (can("attendance.view") || can("coordinators.manage") || can("dashboard.view")),
+      },
+      {
         value: "support",
         label: "Support",
         description: "Assign, reply to, resolve, and audit student support tickets",
@@ -805,6 +835,10 @@ function AdminConsole({
             <LazyEventPortalView onOpenScanner={() => handleTabChange("scan")} />
           )}
           {effectiveTab === "scan" && <LazyEntryScanView />}
+          {effectiveTab === "duty_attendance" && <LazyDutyAttendanceView />}
+          {effectiveTab === "admin_duty_attendance" && !isCoordinatorOnly && (
+            <LazyAdminDutyAttendanceManager eventsMeta={eventsMeta} />
+          )}
           {effectiveTab === "support_desk" && <LazyMySupportQueriesView />}
           {effectiveTab === "support" && (
             <LazySupportManager

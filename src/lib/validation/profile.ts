@@ -3,6 +3,7 @@ import {
   COURSE_OPTIONS,
   GENDER_VALUES,
   INDIAN_STATES,
+  SEMESTER_OPTIONS,
   YEAR_OPTIONS,
 } from "@/config/profile-options";
 
@@ -180,6 +181,23 @@ export const branchSchema = z
     message: "Branch cannot exceed 60 characters.",
   });
 
+export const rollNoSchema = z
+  .string()
+  .optional()
+  .default("")
+  .refine((val) => !hasDisallowedInvisibleOrControl(val, true), {
+    message: "Roll number contains disallowed characters.",
+  })
+  .transform(collapseSingleSpaces)
+  .refine((val) => val === "" || /^[A-Za-z0-9/_-]{2,40}$/.test(val), {
+    message: "Roll number may contain letters, numbers, '/', '-', '_' (2–40 chars).",
+  });
+
+export const semesterSchema = z
+  .union([z.literal(""), z.enum(SEMESTER_OPTIONS)])
+  .optional()
+  .default("");
+
 export const citySchema = z
   .string()
   .refine((val) => !hasDisallowedInvisibleOrControl(val, true), {
@@ -213,6 +231,8 @@ const baseProfileSchema = z.strictObject(
     year: z.enum(YEAR_OPTIONS, {
       error: "Select a valid academic year or semester.",
     }),
+    semester: semesterSchema,
+    rollNo: rollNoSchema,
     gender: z
       .union([z.literal(""), z.enum(GENDER_VALUES)])
       .optional()

@@ -7,8 +7,11 @@ export const ADMIN_PARTICIPANT_COLUMNS = [
   "email",
   "phone",
   "college",
+  "course",
   "branch",
+  "roll_no",
   "year",
+  "semester",
   "payment_status",
   "amount_paid",
   "razorpay_order_id",
@@ -38,8 +41,11 @@ export interface AdminParticipantRecord {
   email: string;
   phone: string;
   college: string;
+  course?: string;
   branch: string;
+  roll_no?: string;
   year: string;
+  semester?: string;
   payment_status: string;
   amount_paid: number;
   razorpay_order_id: string | null;

@@ -327,8 +327,11 @@ export const participantProfileEditSchema = z
     fullName: safeSingleText(1, 100, "Full name"),
     phone: safeSingleText(0, 30, "Phone"),
     college: safeSingleText(0, 140, "College"),
+    course: safeSingleText(0, 60, "Department / Course").optional().default(""),
     branch: safeSingleText(0, 80, "Branch"),
+    rollNo: safeSingleText(0, 40, "Roll Number").optional().default(""),
     year: safeSingleText(0, 40, "Year"),
+    semester: safeSingleText(0, 30, "Semester").optional().default(""),
     notes: z
       .string()
       .nullable()

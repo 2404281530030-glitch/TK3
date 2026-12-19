@@ -700,6 +700,10 @@ export function StaffRbacManager({
                     Password:{" "}
                     <strong className="text-foreground">{lastCreatedCreds.password}</strong>
                   </p>
+                  <p className="mb-0 text-[11px] text-muted-foreground">
+                    On sign-in at <code>/admin</code>, coordinators also see{" "}
+                    <strong>Duty Attendance</strong> (profile setup + live selfie &amp; geo-tag).
+                  </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button

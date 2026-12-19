@@ -12,6 +12,8 @@ export interface ParticipantProfileRow {
   course_other: string;
   branch: string;
   year: YearOption | "";
+  semester?: string;
+  roll_no?: string;
   gender: GenderValue | null;
   city: string;
   state: string | null;
@@ -41,6 +43,8 @@ export const PROFILE_SELECT_COLUMNS = [
   "course_other",
   "branch",
   "year",
+  "semester",
+  "roll_no",
   "gender",
   "city",
   "state",

@@ -34,7 +34,7 @@ describe("security headers baseline", () => {
     expect(headers["Cross-Origin-Opener-Policy"]).toBe("same-origin-allow-popups");
     expect(headers["Permissions-Policy"]).toContain("camera=(self)");
     expect(headers["Permissions-Policy"]).toContain("microphone=()");
-    expect(headers["Permissions-Policy"]).toContain("geolocation=()");
+    expect(headers["Permissions-Policy"]).toContain("geolocation=(self)");
 
     const csp = headers["Content-Security-Policy-Report-Only"];
     expect(csp).toBeDefined();

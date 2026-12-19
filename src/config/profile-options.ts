@@ -41,17 +41,44 @@ export const INDIAN_STATES = [
 
 export const COURSE_OPTIONS = [
   "B.Tech",
-  "M.Tech",
   "BCA",
+  "Polytechnic",
+  "B.Pharma",
+  "D.Pharma",
+  "MBA",
   "MCA",
+  "BBA",
+  "M.Tech",
   "B.Sc",
   "M.Sc",
-  "BBA",
-  "MBA",
   "Diploma",
-  "Polytechnic",
   "School",
   "Other",
+] as const;
+
+export const ACADEMIC_YEAR_OPTIONS = ["1st Year", "2nd Year", "3rd Year", "4th Year"] as const;
+
+export const SEMESTER_OPTIONS = [
+  "Semester 1",
+  "Semester 2",
+  "Semester 3",
+  "Semester 4",
+  "Semester 5",
+  "Semester 6",
+  "Semester 7",
+  "Semester 8",
+] as const;
+
+export const SUGGESTED_BRANCHES = [
+  "Computer Science & Engineering",
+  "CSE (AI & ML)",
+  "CSE (Data Science)",
+  "Information Technology",
+  "Electronics & Communication",
+  "Electrical Engineering",
+  "Mechanical Engineering",
+  "Civil Engineering",
+  "General",
 ] as const;
 
 export const YEAR_OPTIONS = [

@@ -1870,9 +1870,9 @@ export const updateParticipantProfileAdmin = createServerFn({ method: "POST" })
     }
 
     const input = data.data;
-    const { data: existing, error: fetchErr } = await context.supabaseAdmin
-      .from("participants")
-      .select("user_id, full_name, phone, college, branch, year, notes")
+    const participantsDb = asDyn(context.supabaseAdmin).from("participants");
+    const { data: existing, error: fetchErr } = await participantsDb
+      .select("user_id, full_name, phone, college, course, branch, roll_no, year, semester, notes")
       .eq("user_id", input.userId)
       .maybeSingle();
 
@@ -1880,18 +1880,22 @@ export const updateParticipantProfileAdmin = createServerFn({ method: "POST" })
       return { ok: false as const, message: "Participant record was not found." };
     }
 
-    const { error } = await context.supabaseAdmin
-      .from("participants")
+    const { error } = await participantsDb
       .update({
         full_name: input.fullName,
         phone: input.phone,
         college: input.college,
+        course: input.course ?? "",
         branch: input.branch,
+        roll_no: input.rollNo ?? "",
         year: input.year,
+        semester: input.semester ?? "",
         notes: input.notes ?? null,
         updated_at: new Date().toISOString(),
       })
-      .eq("user_id", input.userId);
+      .eq("user_id", input.userId)
+      .select("user_id")
+      .single();
 
     if (error) {
       return { ok: false as const, message: error.message };
@@ -1906,8 +1910,11 @@ export const updateParticipantProfileAdmin = createServerFn({ method: "POST" })
         changes: {
           full_name: input.fullName,
           college: input.college,
+          course: input.course ?? "",
           branch: input.branch,
+          roll_no: input.rollNo ?? "",
           year: input.year,
+          semester: input.semester ?? "",
         },
       });
     } catch {
