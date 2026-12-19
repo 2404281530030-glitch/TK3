@@ -286,7 +286,7 @@ export const getMyDutyAttendanceState = createServerFn({ method: "POST" })
           };
         }
       )
-        .from("event_coordinators")
+        .from("coordinator_events")
         .select("event_id")
         .eq("coordinator_id", coordId);
 
@@ -535,7 +535,7 @@ export const markCoordinatorDutyAttendance = createServerFn({ method: "POST" })
             };
           }
         )
-          .from("event_coordinators")
+          .from("coordinator_events")
           .select("id")
           .eq("coordinator_id", coordId)
           .eq("event_id", v.eventId)

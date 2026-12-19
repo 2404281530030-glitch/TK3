@@ -78,6 +78,101 @@ export const ACTIVE_PANEL_ROLE_GROUPS: readonly {
   },
 ] as const;
 
+export type StaffRolePresetKey =
+  | "registration_coordinator"
+  | "event_coordinator"
+  | "support_coordinator"
+  | "admin"
+  | "super_admin";
+
+export interface StaffRolePresetOption {
+  preset: StaffRolePresetKey;
+  backendRole: SelectableStaffRole;
+  label: string;
+  group: "Coordinator roles" | "Admin roles";
+  selectAllEventsByDefault: boolean;
+  defaultCanHandleSupport: boolean;
+  defaultVerifierEnabled: boolean;
+}
+
+/**
+ * UI role presets shown in the "Add Coordinator / Team Member" dropdown so admins can create:
+ * - Registration Coordinator (all events + gate QR scan + duty attendance)
+ * - Event Coordinator (choose specific event(s) below + duty attendance)
+ * - Support Coordinator (handles assigned student queries in Support Desk + duty attendance)
+ * - Admin / Super Admin (governed by role ceiling)
+ */
+export const STAFF_ROLE_PRESET_GROUPS: readonly {
+  group: StaffRolePresetOption["group"];
+  options: readonly StaffRolePresetOption[];
+}[] = [
+  {
+    group: "Coordinator roles",
+    options: [
+      {
+        preset: "registration_coordinator",
+        backendRole: "coordinator",
+        label: "Registration Coordinator",
+        group: "Coordinator roles",
+        selectAllEventsByDefault: true,
+        defaultCanHandleSupport: false,
+        defaultVerifierEnabled: true,
+      },
+      {
+        preset: "event_coordinator",
+        backendRole: "coordinator",
+        label: "Event Coordinator",
+        group: "Coordinator roles",
+        selectAllEventsByDefault: false,
+        defaultCanHandleSupport: false,
+        defaultVerifierEnabled: false,
+      },
+      {
+        preset: "support_coordinator",
+        backendRole: "coordinator",
+        label: "Support Coordinator",
+        group: "Coordinator roles",
+        selectAllEventsByDefault: false,
+        defaultCanHandleSupport: true,
+        defaultVerifierEnabled: false,
+      },
+    ],
+  },
+  {
+    group: "Admin roles",
+    options: [
+      {
+        preset: "admin",
+        backendRole: "admin",
+        label: "Admin",
+        group: "Admin roles",
+        selectAllEventsByDefault: false,
+        defaultCanHandleSupport: false,
+        defaultVerifierEnabled: false,
+      },
+      {
+        preset: "super_admin",
+        backendRole: "super_admin",
+        label: "Super Admin",
+        group: "Admin roles",
+        selectAllEventsByDefault: false,
+        defaultCanHandleSupport: false,
+        defaultVerifierEnabled: false,
+      },
+    ],
+  },
+] as const;
+
+export function resolveStaffRolePreset(
+  preset: StaffRolePresetKey | string,
+): StaffRolePresetOption | null {
+  for (const grp of STAFF_ROLE_PRESET_GROUPS) {
+    const found = grp.options.find((opt) => opt.preset === preset);
+    if (found) return found;
+  }
+  return null;
+}
+
 export const ROLE_LABELS: Record<string, string> = {
   super_admin: "Super Admin",
   admin: "Admin",

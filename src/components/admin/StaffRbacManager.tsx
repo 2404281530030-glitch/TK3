@@ -30,8 +30,11 @@ import {
   ACTIVE_PANEL_ROLE_GROUPS,
   canCallerManageRole,
   evaluatePasswordStrength,
+  resolveStaffRolePreset,
   ROLE_LABELS,
+  STAFF_ROLE_PRESET_GROUPS,
   type SelectableStaffRole,
+  type StaffRolePresetKey,
 } from "@/lib/rbac";
 import { OPERATIONAL_STAFF_ROLES } from "@/lib/validation/admin";
 import { Badge } from "@/components/ui/badge";
@@ -153,6 +156,7 @@ export function StaffRbacManager({
   const [accPassword, setAccPassword] = useState("");
   const [showPassword, setShowPassword] = useState(true);
   const [accPhone, setAccPhone] = useState("");
+  const [accPreset, setAccPreset] = useState<StaffRolePresetKey | "">("");
   const [accRole, setAccRole] = useState<SelectableStaffRole | "">("");
   const [accEventIds, setAccEventIds] = useState<string[]>([]);
   const [accCanHandleSupport, setAccCanHandleSupport] = useState(false);
@@ -169,6 +173,8 @@ export function StaffRbacManager({
     email: string;
     password: string;
     role: string;
+    roleLabel: string;
+    preset: StaffRolePresetKey | "";
   } | null>(null);
   const [copiedCreds, setCopiedCreds] = useState(false);
 
@@ -191,6 +197,14 @@ export function StaffRbacManager({
       ACTIVE_PANEL_ROLE_GROUPS.map((g) => ({
         group: g.group,
         options: g.options.filter((opt) => canCallerManageRole(myRoles, opt.value)),
+      })).filter((g) => g.options.length > 0),
+    [myRoles],
+  );
+  const allowedPresetRoleGroups = useMemo(
+    () =>
+      STAFF_ROLE_PRESET_GROUPS.map((g) => ({
+        group: g.group,
+        options: g.options.filter((opt) => canCallerManageRole(myRoles, opt.backendRole)),
       })).filter((g) => g.options.length > 0),
     [myRoles],
   );
@@ -244,14 +258,26 @@ export function StaffRbacManager({
     );
   };
 
+  const selectAllEvents = () => {
+    setAccEventIds(events.map((ev) => ev.id).filter((id): id is string => Boolean(id)));
+  };
+
+  const clearSelectedEvents = () => {
+    setAccEventIds([]);
+  };
+
   const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!accRole) {
+    if (!accRole || !accPreset) {
       toast.error("Please select a role first.");
       return;
     }
     if (accRole === "coordinator" && accEventIds.length === 0 && !accCanHandleSupport) {
-      toast.error("Select at least one event or enable Support Desk access for a Coordinator.");
+      toast.error(
+        accPreset === "event_coordinator"
+          ? "Select at least one event below to assign this Event Coordinator."
+          : "Select at least one event or enable Support Desk access for a Coordinator.",
+      );
       return;
     }
     if (accRole === "coordinator" && accVerifierEnabled && !accIdentityVerified) {
@@ -263,6 +289,8 @@ export function StaffRbacManager({
       const submittedEmail = accEmail.trim().toLowerCase();
       const submittedPassword = accPassword;
       const submittedRole = accRole;
+      const submittedPreset = accPreset;
+      const presetMeta = resolveStaffRolePreset(submittedPreset);
       const res = await createAccountFn({
         data: {
           fullName: accFullName,
@@ -288,12 +316,15 @@ export function StaffRbacManager({
         email: submittedEmail,
         password: submittedPassword,
         role: submittedRole,
+        roleLabel: presetMeta?.label ?? ROLE_LABELS[submittedRole] ?? submittedRole,
+        preset: submittedPreset,
       });
       setCopiedCreds(false);
       setAccFullName("");
       setAccEmail("");
       setAccPassword("");
       setAccPhone("");
+      setAccPreset("");
       setAccRole("");
       setAccEventIds([]);
       setAccCanHandleSupport(false);
@@ -313,7 +344,7 @@ export function StaffRbacManager({
 
   const copyCreatedCredentials = async () => {
     if (!lastCreatedCreds) return;
-    const text = `Techkriti 3.0 (${ROLE_LABELS[lastCreatedCreds.role] ?? lastCreatedCreds.role})\nLogin URL: ${window.location.origin}/admin\nEmail ID: ${lastCreatedCreds.email}\nPassword: ${lastCreatedCreds.password}`;
+    const text = `Techkriti 3.0 (${lastCreatedCreds.roleLabel || ROLE_LABELS[lastCreatedCreds.role] || lastCreatedCreds.role})\nLogin URL: ${window.location.origin}/admin\nEmail ID: ${lastCreatedCreds.email}\nPassword: ${lastCreatedCreds.password}`;
     try {
       await window.navigator.clipboard.writeText(text);
       setCopiedCreds(true);
@@ -522,19 +553,35 @@ export function StaffRbacManager({
                   <select
                     id="coord-acc-role"
                     required
-                    value={accRole}
+                    value={accPreset}
                     onChange={(e) => {
-                      const nextRole = e.target.value as SelectableStaffRole | "";
-                      setAccRole(nextRole);
-                      if (nextRole === "coordinator") {
+                      const nextPreset = e.target.value as StaffRolePresetKey | "";
+                      setAccPreset(nextPreset);
+                      const meta = nextPreset ? resolveStaffRolePreset(nextPreset) : null;
+                      setAccRole(meta?.backendRole ?? "");
+                      if (meta?.selectAllEventsByDefault) {
                         setAccEventIds(
                           events.map((ev) => ev.id).filter((id): id is string => Boolean(id)),
                         );
+                        setAccCanHandleSupport(false);
                         setAccVerifierEnabled(true);
                         setAccIdentityVerified(true);
                         setAccCanSeeContact(true);
+                      } else if (meta?.preset === "event_coordinator") {
+                        setAccEventIds([]);
+                        setAccCanHandleSupport(false);
+                        setAccVerifierEnabled(false);
+                        setAccIdentityVerified(false);
+                        setAccCanSeeContact(true);
+                      } else if (meta?.preset === "support_coordinator") {
+                        setAccEventIds([]);
+                        setAccCanHandleSupport(true);
+                        setAccVerifierEnabled(false);
+                        setAccIdentityVerified(false);
+                        setAccCanSeeContact(true);
                       } else {
                         setAccEventIds([]);
+                        setAccCanHandleSupport(false);
                         setAccVerifierEnabled(false);
                         setAccIdentityVerified(false);
                         setAccCanSeeContact(false);
@@ -543,10 +590,10 @@ export function StaffRbacManager({
                     className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
                   >
                     <option value="">Select a role...</option>
-                    {allowedRoleGroups.map((grp) => (
+                    {allowedPresetRoleGroups.map((grp) => (
                       <optgroup key={grp.group} label={grp.group}>
                         {grp.options.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
+                          <option key={opt.preset} value={opt.preset}>
                             {opt.label}
                           </option>
                         ))}
@@ -576,19 +623,53 @@ export function StaffRbacManager({
 
               {accRole === "coordinator" && (
                 <div className="space-y-2 rounded-xl border border-primary/30 bg-muted/30 p-3">
+                  {accPreset === "support_coordinator" && (
+                    <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-foreground">
+                      <strong>Support Coordinator:</strong> Handles all student queries assigned to
+                      them from <strong>Control Room → Support</strong>, plus{" "}
+                      <strong>Duty Attendance</strong>. Event selection below is optional.
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label className="text-xs font-semibold">
-                      Assign Events ({accCanHandleSupport ? "optional for Support" : "required"} —{" "}
-                      {accEventIds.length} selected)
+                      {accPreset === "event_coordinator"
+                        ? `Select Event(s) to Assign (required — ${accEventIds.length} selected)`
+                        : accCanHandleSupport
+                          ? `Assign Events (optional for Support — ${accEventIds.length} selected)`
+                          : `Assign Events (required — ${accEventIds.length} selected)`}
                     </Label>
-                    {events.length > 6 && (
-                      <Input
-                        value={eventSearch}
-                        onChange={(e) => setEventSearch(e.target.value)}
-                        placeholder="Filter events…"
-                        className="h-7 w-48 text-xs"
-                      />
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {events.length > 0 && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-[11px]"
+                            onClick={selectAllEvents}
+                          >
+                            Select all
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-[11px]"
+                            onClick={clearSelectedEvents}
+                          >
+                            Clear
+                          </Button>
+                        </>
+                      )}
+                      {events.length > 6 && (
+                        <Input
+                          value={eventSearch}
+                          onChange={(e) => setEventSearch(e.target.value)}
+                          placeholder="Filter events…"
+                          className="h-7 w-44 text-xs"
+                        />
+                      )}
+                    </div>
                   </div>
                   {events.length === 0 ? (
                     <p className="mb-0 text-xs text-amber">
@@ -693,7 +774,8 @@ export function StaffRbacManager({
               >
                 <div className="space-y-0.5">
                   <p className="mb-0 font-semibold text-foreground">
-                    Account ready (shown once) — share these temporary login details safely:
+                    {lastCreatedCreds.roleLabel} account ready (shown once) — share these temporary
+                    login details safely:
                   </p>
                   <p className="mb-0 font-mono text-muted-foreground">
                     ID: <strong className="text-foreground">{lastCreatedCreds.email}</strong> ·
@@ -701,8 +783,9 @@ export function StaffRbacManager({
                     <strong className="text-foreground">{lastCreatedCreds.password}</strong>
                   </p>
                   <p className="mb-0 text-[11px] text-muted-foreground">
-                    On sign-in at <code>/admin</code>, coordinators also see{" "}
-                    <strong>Duty Attendance</strong> (profile setup + live selfie &amp; geo-tag).
+                    {lastCreatedCreds.preset === "support_coordinator"
+                      ? "Sign-in at /admin opens Support Desk & Duty Attendance. Assign student queries from Admin -> Support."
+                      : "On sign-in at /admin, coordinators also see Duty Attendance (profile setup + live selfie & geo-tag)."}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -771,7 +854,14 @@ export function StaffRbacManager({
                         </Badge>
                         {coord.canHandleSupport && (
                           <Badge variant="secondary" className="text-[10px]">
-                            Support Desk
+                            Support Coordinator
+                          </Badge>
+                        )}
+                        {coord.eventIds.length > 0 && (
+                          <Badge variant="outline" className="text-[10px]">
+                            {coord.eventIds.length < events.length
+                              ? `Event Coordinator (${coord.eventIds.length})`
+                              : "Registration Coordinator"}
                           </Badge>
                         )}
                       </div>
@@ -780,6 +870,11 @@ export function StaffRbacManager({
                         {coord.phone ? ` · ${coord.phone}` : ""}
                         {coord.notes ? ` · ${coord.notes}` : ""}
                       </p>
+                      {coord.canHandleSupport && coord.eventIds.length === 0 && (
+                        <p className="mb-0 text-[11px] text-muted-foreground">
+                          Handles student queries assigned in Support + Duty Attendance.
+                        </p>
+                      )}
                       {coord.eventIds.length > 0 && (
                         <div className="flex flex-wrap gap-1 pt-0.5">
                           {coord.eventIds.map((eid) => (

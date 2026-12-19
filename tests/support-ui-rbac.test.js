@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { createStaffAccountSchema } from "../src/lib/validation/admin";
+import { resolveStaffRolePreset, STAFF_ROLE_PRESET_GROUPS } from "../src/lib/rbac";
 
 const ROOT = path.resolve(import.meta.dir ?? process.cwd(), "..");
 const ROOT_SAFE = fs.existsSync(path.join(ROOT, "src")) ? ROOT : process.cwd();
@@ -100,5 +101,53 @@ describe("Phase 4 coordinator creation schema with support permission", () => {
       identityVerified: false,
     });
     expect(res.success).toBe(false);
+  });
+
+  test("STAFF_ROLE_PRESET_GROUPS exposes Support Coordinator and Event Coordinator with valid schema payloads", () => {
+    const allPresets = STAFF_ROLE_PRESET_GROUPS.flatMap((g) => g.options);
+    expect(allPresets.map((o) => o.label)).toEqual([
+      "Registration Coordinator",
+      "Event Coordinator",
+      "Support Coordinator",
+      "Admin",
+      "Super Admin",
+    ]);
+
+    const supportPreset = resolveStaffRolePreset("support_coordinator");
+    expect(supportPreset?.backendRole).toBe("coordinator");
+    expect(supportPreset?.defaultCanHandleSupport).toBe(true);
+    expect(supportPreset?.selectAllEventsByDefault).toBe(false);
+
+    const eventPreset = resolveStaffRolePreset("event_coordinator");
+    expect(eventPreset).not.toBeNull();
+    expect(eventPreset?.backendRole).toBe("coordinator");
+    expect(eventPreset?.defaultCanHandleSupport).toBe(false);
+    expect(eventPreset?.selectAllEventsByDefault).toBe(false);
+
+    // Event Coordinator with specific selected event validates cleanly
+    const evValid = createStaffAccountSchema.safeParse({
+      ...validBase,
+      role: eventPreset.backendRole,
+      eventIds: ["11111111-1111-4111-8111-111111111111"],
+      canHandleSupport: eventPreset.defaultCanHandleSupport,
+    });
+    expect(evValid.success).toBe(true);
+
+    // Event Coordinator with zero events is rejected until admin picks event(s)
+    const evMissingEvents = createStaffAccountSchema.safeParse({
+      ...validBase,
+      role: eventPreset.backendRole,
+      eventIds: [],
+      canHandleSupport: eventPreset.defaultCanHandleSupport,
+    });
+    expect(evMissingEvents.success).toBe(false);
+
+    // Duty attendance queries real coordinator_events table (never nonexistent event_coordinators)
+    const dutySrc = fs.readFileSync(
+      path.join(ROOT_SAFE, "src/lib/duty-attendance.functions.ts"),
+      "utf8",
+    );
+    expect(dutySrc).toContain('.from("coordinator_events")');
+    expect(dutySrc).not.toContain('.from("event_coordinators")');
   });
 });
