@@ -181,17 +181,17 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
       ref={sectionRef}
       className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden pb-16 pt-20"
     >
-      <ResponsiveImage
-        mediaKey="hero-poster"
-        alt=""
-        decorative
-        priority
-        sizes="100vw"
-        pictureClassName="pointer-events-none absolute inset-0 dark:mix-blend-screen"
-        className={`h-full w-full object-cover transition-opacity duration-500 ${
-          enableVideo ? "opacity-15 dark:opacity-25" : "opacity-25 dark:opacity-50"
-        }`}
-      />
+      {!enableVideo && (
+        <ResponsiveImage
+          mediaKey="hero-poster"
+          alt=""
+          decorative
+          priority
+          sizes="(max-width: 1024px) 100vw, 896px"
+          pictureClassName="pointer-events-none absolute inset-0 mx-auto flex max-w-4xl items-center justify-center px-4 [mask-image:radial-gradient(ellipse_78%_72%_at_50%_50%,black_40%,transparent_94%)] dark:mix-blend-screen"
+          className="h-full w-full object-contain opacity-20 dark:opacity-45"
+        />
+      )}
 
       {enableVideo && (
         <motion.div
@@ -200,20 +200,20 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
             !animateHero
               ? false
               : isFullHeroMotion
-                ? { clipPath: "inset(10% 4% 10% 4% round 22px)", scale: 1.05, opacity: 0.7 }
-                : { opacity: 0.8 }
+                ? { clipPath: "inset(8% 4% 8% 4% round 20px)", scale: 1.02, opacity: 0.75 }
+                : { opacity: 0.85 }
           }
           animate={{ clipPath: "inset(0% 0% 0% 0% round 0px)", scale: 1, opacity: 1 }}
           transition={
             !animateHero
               ? { duration: 0 }
-              : { duration: isFullHeroMotion ? 1.15 : 0.6, ease: [0.16, 1, 0.3, 1] }
+              : { duration: isFullHeroMotion ? 1.05 : 0.55, ease: [0.16, 1, 0.3, 1] }
           }
-          className="pointer-events-none absolute inset-0 dark:mix-blend-screen"
+          className="pointer-events-none absolute inset-0 mx-auto flex max-w-4xl items-center justify-center px-4 [mask-image:radial-gradient(ellipse_78%_72%_at_50%_50%,black_40%,transparent_94%)] dark:mix-blend-screen"
         >
           <video
             ref={videoRef}
-            className="h-full w-full object-cover opacity-30 dark:opacity-80"
+            className="h-full w-full object-contain opacity-25 dark:opacity-45"
             poster="/img/hero-poster-1280.webp"
             autoPlay
             muted
@@ -236,7 +236,7 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
 
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/35 via-transparent to-background"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/65 via-background/45 to-background"
       />
       <div
         aria-hidden="true"
