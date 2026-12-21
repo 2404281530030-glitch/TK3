@@ -5,6 +5,7 @@ import {
   attachAdminAuth,
   invalidateStaffAuthCache,
   requireAdminAuth,
+  requireAdminAuthForOnboarding,
 } from "@/lib/admin-auth-middleware";
 import {
   canSeeEmailSecretDetails,
@@ -25,7 +26,7 @@ import {
   serializeServerError,
 } from "@/lib/errors";
 import { extractSafeGatewayErrorMeta } from "@/lib/payment-validation";
-import { checkRoleMutationAllowed } from "@/lib/rbac";
+import { checkRoleMutationAllowed, getRoleRank } from "@/lib/rbac";
 import {
   assertServerEnv,
   getServerEnv,
@@ -35,6 +36,7 @@ import {
 import {
   announcementSchema,
   blockParticipantSchema,
+  changeOwnSuperAdminPasswordSchema,
   completeFirstLoginPasswordSchema,
   couponSchema,
   createStaffAccountSchema,
@@ -43,6 +45,7 @@ import {
   participantProfileEditSchema,
   quarantinePaymentSchema,
   refundRequestSchema,
+  removeStaffOrCoordinatorSchema,
   resetStaffPasswordSchema,
   revokeCertificateSchema,
   softDeleteParticipantSchema,
@@ -721,74 +724,104 @@ export const sendNotificationBroadcastAdmin = createServerFn({ method: "POST" })
     const fromEmail =
       getServerEnv("NOTIFICATION_FROM_EMAIL") ?? "Techkriti 3.0 <noreply@kashiit.ac.in>";
 
-    const { data: targetUsers, error: qErr } = await context.supabaseAdmin
-      .from("participants")
-      .select("user_id, email, full_name, payment_status")
-      .limit(500);
+    const recipients: Array<{
+      user_id: string;
+      email: string;
+      full_name: string | null;
+      payment_status: string | null;
+    }> = [];
+    const pageSize = 1000;
+    for (let from = 0; from < 25_000; from += pageSize) {
+      const { data: batch, error: qErr } = await context.supabaseAdmin
+        .from("participants")
+        .select("user_id, email, full_name, payment_status")
+        .is("deleted_at", null)
+        .range(from, from + pageSize - 1);
 
-    if (qErr || !targetUsers) {
-      return { ok: false as const, message: "Could not load recipient list." };
+      if (qErr || !batch) {
+        return { ok: false as const, message: "Could not load recipient list." };
+      }
+      for (const u of batch) {
+        if (!u.email) continue;
+        if (v.segment === "paid" && u.payment_status !== "paid") continue;
+        if (v.segment === "pending" && u.payment_status !== "pending") continue;
+        recipients.push(u);
+      }
+      if (batch.length < pageSize) break;
     }
-
-    const recipients = targetUsers.filter((u) => {
-      if (!u.email) return false;
-      if (v.segment === "paid") return u.payment_status === "paid";
-      if (v.segment === "pending") return u.payment_status === "pending";
-      return true;
-    });
 
     if (recipients.length === 0) {
       return { ok: false as const, message: "No recipients matched this audience segment." };
     }
 
-    const db = asDyn(context.supabaseAdmin);
+    const db = context.supabaseAdmin;
+    const nowIso = new Date().toISOString();
     let sentCount = 0;
     let queuedCount = 0;
+    const notificationRows: Array<Record<string, unknown>> = [];
+    // Stay safely within Cloudflare Workers outbound subrequest budget per request.
+    const MAX_LIVE_RESEND_BATCHES = 20;
+    let batchRequestsUsed = 0;
 
-    for (const r of recipients) {
-      let delivered = false;
+    for (let i = 0; i < recipients.length; i += 100) {
+      const chunk = recipients.slice(i, i + 100);
+      let chunkSent = false;
       let errText: string | null = resendKey ? null : "RESEND_API_KEY not configured";
 
-      if (resendKey) {
-        const mailResp = await fetch("https://api.resend.com/emails", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${resendKey}`,
-          },
-          body: JSON.stringify({
-            from: fromEmail,
-            to: [r.email],
-            subject: v.subject,
-            text: v.message,
-          }),
-        });
-        if (mailResp.ok) {
-          delivered = true;
-          sentCount += 1;
-        } else {
-          errText = `Resend HTTP ${mailResp.status}`;
+      if (resendKey && batchRequestsUsed < MAX_LIVE_RESEND_BATCHES) {
+        batchRequestsUsed += 1;
+        try {
+          const mailResp = await fetch("https://api.resend.com/emails/batch", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${resendKey}`,
+            },
+            body: JSON.stringify(
+              chunk.map((r) => ({
+                from: fromEmail,
+                to: [r.email],
+                subject: v.subject,
+                text: v.message,
+              })),
+            ),
+          });
+          if (mailResp.ok) {
+            chunkSent = true;
+            sentCount += chunk.length;
+          } else {
+            errText = `Resend batch HTTP ${mailResp.status}`;
+          }
+        } catch {
+          errText = "Resend network error";
         }
+      } else if (resendKey) {
+        errText = "Queued for background outbox delivery";
       }
 
-      if (!delivered) queuedCount += 1;
+      if (!chunkSent) queuedCount += chunk.length;
 
-      await db
-        .from("notifications")
-        .insert({
+      for (const r of chunk) {
+        notificationRows.push({
           user_id: r.user_id,
           channel: "email",
           kind: "broadcast",
           recipient_email: r.email,
           subject: v.subject,
           payload: { message: v.message, segment: v.segment },
-          status: delivered ? "sent" : "pending",
-          sent_at: delivered ? new Date().toISOString() : null,
+          status: chunkSent ? "sent" : "pending",
+          sent_at: chunkSent ? nowIso : null,
           last_error: errText,
-        })
-        .select("id")
-        .single()
-        .catch(() => {});
+        });
+      }
+    }
+
+    for (let i = 0; i < notificationRows.length; i += 500) {
+      try {
+        await db.from("notifications").insert(notificationRows.slice(i, i + 500) as never);
+      } catch {
+        // Non-blocking outbox log insert
+      }
     }
 
     if (!resendKey) {
@@ -978,37 +1011,81 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
     }
 
     const db = asDyn(context.supabaseAdmin);
-    const [rolesRes, coordsRes, coordEventsRes, invitesRes, permsRes, authUsersRes, partsRes] =
-      await Promise.all([
-        context.supabaseAdmin.from("user_roles").select("user_id, role"),
-        db
-          .from("coordinators")
-          .select(
-            "id, email, full_name, phone, public_contact_phone, show_contact_to_entered, status, user_id, activated_at, notes, created_at",
-          )
-          .order("created_at", { ascending: false })
-          .limit(300),
-        db
-          .from("coordinator_events")
-          .select("coordinator_id, event_id, can_scan_entry, can_see_contact")
-          .limit(1000),
-        db
-          .from("staff_invites")
-          .select("id, email, role, status, note, created_at")
-          .order("created_at", { ascending: false })
-          .limit(200),
-        db.from("role_permissions").select("role, permission").limit(500),
-        context.supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 500 }),
-        context.supabaseAdmin.from("participants").select("user_id, full_name").limit(1000),
-      ]);
+    const [rolesRes, coordsRes, coordEventsRes, invitesRes, permsRes] = await Promise.all([
+      context.supabaseAdmin.from("user_roles").select("user_id, role"),
+      db
+        .from("coordinators")
+        .select(
+          "id, email, full_name, phone, public_contact_phone, show_contact_to_entered, status, user_id, activated_at, notes, created_at",
+        )
+        .order("created_at", { ascending: false })
+        .limit(300),
+      db
+        .from("coordinator_events")
+        .select("coordinator_id, event_id, can_scan_entry, can_see_contact")
+        .limit(1000),
+      db
+        .from("staff_invites")
+        .select("id, email, role, status, note, created_at")
+        .order("created_at", { ascending: false })
+        .limit(200),
+      db.from("role_permissions").select("role, permission").limit(500),
+    ]);
 
-    const authMap = new Map<string, { email: string; lastSignInAt: string | null }>();
-    for (const u of authUsersRes.data?.users ?? []) {
-      authMap.set(u.id, {
-        email: u.email ?? "",
-        lastSignInAt: u.last_sign_in_at ?? null,
-      });
+    const staffUserIds = Array.from(
+      new Set(
+        (rolesRes.data ?? [])
+          .filter((r) => String(r.role) !== "user")
+          .map((r) => String(r.user_id)),
+      ),
+    );
+
+    const authMap = new Map<
+      string,
+      {
+        email: string;
+        fullName: string;
+        phone: string;
+        note: string;
+        lastSignInAt: string | null;
+      }
+    >();
+    for (let i = 0; i < staffUserIds.length; i += 10) {
+      const slice = staffUserIds.slice(i, i + 10);
+      const lookups = await Promise.all(
+        slice.map((uid) => context.supabaseAdmin.auth.admin.getUserById(uid).catch(() => null)),
+      );
+      for (const res of lookups) {
+        const u = res?.data?.user;
+        if (u) {
+          const meta = (u.user_metadata ?? {}) as Record<string, unknown>;
+          const metaFullName =
+            typeof meta["full_name"] === "string"
+              ? meta["full_name"].trim()
+              : typeof meta["name"] === "string"
+                ? meta["name"].trim()
+                : "";
+          const metaPhone =
+            typeof meta["staff_phone"] === "string" ? meta["staff_phone"].trim() : "";
+          const metaNote = typeof meta["staff_note"] === "string" ? meta["staff_note"].trim() : "";
+          authMap.set(u.id, {
+            email: u.email ?? "",
+            fullName: metaFullName,
+            phone: metaPhone,
+            note: metaNote,
+            lastSignInAt: u.last_sign_in_at ?? null,
+          });
+        }
+      }
     }
+
+    const partsRes =
+      staffUserIds.length > 0
+        ? await context.supabaseAdmin
+            .from("participants")
+            .select("user_id, full_name")
+            .in("user_id", staffUserIds)
+        : { data: [] as Array<{ user_id: string; full_name: string | null }> };
 
     const nameMap = new Map<string, string>();
     for (const p of partsRes.data ?? []) {
@@ -1074,20 +1151,34 @@ export const listStaffAndInvitesAdmin = createServerFn({ method: "POST" })
       coordinators.filter((c) => c.userId).map((c) => [c.userId as string, c]),
     );
 
-    const members = (rolesRes.data ?? [])
-      .filter((r) => String(r.role) !== "user")
-      .map((r) => {
-        const authUser = authMap.get(r.user_id);
-        const coord = coordByUserId.get(r.user_id);
+    const rolesByUser = new Map<string, string[]>();
+    for (const r of rolesRes.data ?? []) {
+      const roleStr = String(r.role);
+      if (roleStr === "user") continue;
+      const list = rolesByUser.get(r.user_id) ?? [];
+      if (!list.includes(roleStr)) list.push(roleStr);
+      rolesByUser.set(r.user_id, list);
+    }
+
+    const members = Array.from(rolesByUser.entries())
+      .map(([userId, userRolesList]) => {
+        const sortedRoles = [...userRolesList].sort((a, b) => getRoleRank(b) - getRoleRank(a));
+        const primaryRole = sortedRoles[0] ?? "viewer";
+        const authUser = authMap.get(userId);
+        const coord = coordByUserId.get(userId);
         return {
-          userId: r.user_id,
-          role: String(r.role),
+          userId,
+          role: primaryRole,
+          roles: sortedRoles,
           email: authUser?.email || coord?.email || "",
-          fullName: coord?.fullName || nameMap.get(r.user_id) || "",
+          fullName: coord?.fullName || nameMap.get(userId) || authUser?.fullName || "",
+          phone: coord?.phone || authUser?.phone || null,
+          note: coord?.notes || authUser?.note || "",
           lastSignInAt: authUser?.lastSignInAt ?? null,
           coordinatorStatus: coord?.status ?? null,
         };
-      });
+      })
+      .sort((a, b) => getRoleRank(b.role) - getRoleRank(a.role) || a.email.localeCompare(b.email));
 
     const schemaReady = await checkSchemaReadiness(context.supabaseAdmin, "rbac");
     return {
@@ -1229,6 +1320,8 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
         user_metadata: {
           ...(existingAuth.user_metadata ?? {}),
           full_name: v.fullName,
+          staff_phone: v.phone || null,
+          staff_note: v.note || "",
         },
       });
       if (updRes.error || !updRes.data.user) {
@@ -1244,7 +1337,11 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
         password: v.password,
         email_confirm: true,
         app_metadata: { must_change_password: true },
-        user_metadata: { full_name: v.fullName },
+        user_metadata: {
+          full_name: v.fullName,
+          staff_phone: v.phone || null,
+          staff_note: v.note || "",
+        },
       });
       if (createRes.error || !createRes.data.user) {
         return {
@@ -1293,6 +1390,33 @@ export const createCoordinatorAccountAdmin = createServerFn({ method: "POST" })
       );
     if (roleUpsert.error) {
       return { ok: false as const, message: "Login created, but role assignment failed." };
+    }
+
+    try {
+      await (
+        context.supabaseAdmin as unknown as {
+          from: (t: string) => {
+            update: (v: Record<string, unknown>) => {
+              eq: (
+                c: string,
+                val: string,
+              ) => {
+                eq: (c2: string, val2: string) => Promise<unknown>;
+              };
+            };
+          };
+        }
+      )
+        .from("staff_invites")
+        .update({
+          status: "claimed",
+          claimed_by: targetUserId,
+          claimed_at: new Date().toISOString(),
+        })
+        .eq("email", v.email)
+        .eq("status", "pending");
+    } catch {
+      // Ignore if no matching pending invite exists
     }
 
     // Keep public.coordinators + event assignments synced when role is coordinator
@@ -1456,6 +1580,9 @@ export const resetStaffPasswordAdmin = createServerFn({ method: "POST" })
     }
 
     await invalidateStaffAuthCache(userId);
+    await asDyn(context.supabaseAdmin)
+      .rpc("revoke_user_auth_sessions", { _user_id: userId })
+      .catch(() => null);
     try {
       await context.supabaseAdmin.from("audit_logs").insert({
         actor_id: context.adminUserId,
@@ -1473,8 +1600,154 @@ export const resetStaffPasswordAdmin = createServerFn({ method: "POST" })
     };
   });
 
-export const completeFirstLoginPasswordChange = createServerFn({ method: "POST" })
+export const changeSuperAdminPasswordAdmin = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => changeOwnSuperAdminPasswordSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    if (!isSuperAdminRole(context.roles)) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: "staff.super_admin_password_change",
+        reason: "Requires super_admin role",
+      });
+      throw new AppError(
+        "UNAUTHENTICATED",
+        "Only Super Admin can update the Super Admin password.",
+        403,
+      );
+    }
+
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid password." };
+    }
+
+    const db = asDyn(context.supabaseAdmin);
+    let rateRes: { data: JsonValue; error: { message: string } | null };
+    try {
+      rateRes = await db.rpc("check_rate_limit", {
+        _key: `super_admin_pw_change:${context.adminUserId}`,
+        _max: 5,
+        _window_seconds: 900,
+      });
+      if (rateRes.error) {
+        return {
+          ok: false as const,
+          message: "Password security check unavailable right now. Please try again shortly.",
+        };
+      }
+    } catch {
+      return {
+        ok: false as const,
+        message: "Password security check unavailable right now. Please try again shortly.",
+      };
+    }
+
+    const retryAfter = getRateLimitRetryAfter(rateRes);
+    if (retryAfter !== null) {
+      return {
+        ok: false as const,
+        message: `Too many password change attempts. Try again in ${retryAfter}s.`,
+      };
+    }
+
+    const supabaseUrl = getServerEnv("SUPABASE_URL");
+    const publishableKey = getServerEnv("SUPABASE_PUBLISHABLE_KEY");
+    if (!supabaseUrl || !publishableKey) {
+      return { ok: false as const, message: SERVER_NOT_CONFIGURED_MESSAGE };
+    }
+
+    const userRes = await context.supabaseAdmin.auth.admin.getUserById(context.adminUserId);
+    const callerUser = userRes.data?.user;
+    const callerEmail = callerUser?.email?.trim().toLowerCase();
+    if (!callerUser || !callerEmail) {
+      return { ok: false as const, message: "Authenticated Super Admin record was not found." };
+    }
+
+    const { createClient } = await import("@supabase/supabase-js");
+    const verifyClient = createClient(supabaseUrl, publishableKey, {
+      auth: {
+        storage: undefined,
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    });
+
+    const verifySignIn = await verifyClient.auth.signInWithPassword({
+      email: callerEmail,
+      password: data.data.currentPassword,
+    });
+    if (
+      verifySignIn.error ||
+      !verifySignIn.data.user ||
+      verifySignIn.data.user.id !== context.adminUserId
+    ) {
+      try {
+        await context.supabaseAdmin.from("audit_logs").insert({
+          actor_id: context.adminUserId,
+          action: "staff.super_admin_password_change_denied",
+          table_name: "auth.users",
+          record_id: context.adminUserId,
+          changes: { reason: "current_password_mismatch" },
+        });
+      } catch {
+        // Ignore audit write failure on denial
+      }
+      return { ok: false as const, message: "Current password is incorrect." };
+    }
+
+    const existingMeta =
+      (callerUser as unknown as { app_metadata?: Record<string, unknown> }).app_metadata ?? {};
+
+    await db
+      .from("signup_allowlist")
+      .upsert({ email: callerEmail, note: "Super Admin email login" }, { onConflict: "email" });
+
+    const updRes = await context.supabaseAdmin.auth.admin.updateUserById(context.adminUserId, {
+      password: data.data.newPassword,
+      email_confirm: true,
+      app_metadata: { ...existingMeta, must_change_password: false },
+    });
+    if (updRes.error) {
+      return { ok: false as const, message: updRes.error.message };
+    }
+
+    await db.rpc("ensure_staff_email_identity", {
+      _user_id: context.adminUserId,
+      _email: callerEmail,
+    });
+
+    const revokeRes = await db.rpc("revoke_user_auth_sessions", {
+      _user_id: context.adminUserId,
+    });
+    if (revokeRes.error) {
+      await context.supabaseAdmin.auth.admin
+        .signOut(context.adminUserId, "global" as never)
+        .catch(() => null);
+    }
+
+    await invalidateStaffAuthCache(context.adminUserId);
+    try {
+      await context.supabaseAdmin.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: "staff.super_admin_password_changed",
+        table_name: "auth.users",
+        record_id: context.adminUserId,
+        changes: { global_logout: true },
+      });
+    } catch {
+      // Secondary audit write should not undo already completed password rotation
+    }
+
+    return {
+      ok: true as const,
+      message:
+        "Super Admin password updated and all signed-in devices have been logged out. Please sign in again.",
+    };
+  });
+
+export const completeFirstLoginPasswordChange = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuthForOnboarding])
   .inputValidator((raw: unknown) => completeFirstLoginPasswordSchema.safeParse(raw))
   .handler(async ({ data, context }) => {
     if (!data.success) {
@@ -1667,6 +1940,112 @@ export const revokeStaffRoleAdmin = createServerFn({ method: "POST" })
     return { ok: true as const, message: "Staff access deactivated." };
   });
 
+export const removeStaffOrCoordinatorAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => removeStaffOrCoordinatorSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    const canManage =
+      context.permissions.includes("team.manage") ||
+      context.permissions.includes("coordinators.manage");
+    if (!canManage) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: "staff.permanently_remove",
+        reason: "missing_permission",
+      });
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
+    }
+
+    if (!data.success) {
+      return {
+        ok: false as const,
+        message: data.error.issues[0]?.message ?? "Invalid removal request.",
+      };
+    }
+
+    const db = asDyn(context.supabaseAdmin);
+    let targetUserId = data.data.userId ?? null;
+    const coordinatorId = data.data.coordinatorId ?? null;
+
+    if (!targetUserId && coordinatorId) {
+      const coordLookup = await db
+        .from("coordinators")
+        .select("user_id")
+        .eq("id", coordinatorId)
+        .maybeSingle();
+      if (coordLookup.data?.["user_id"]) {
+        targetUserId = String(coordLookup.data["user_id"]);
+      }
+    }
+
+    let targetExistingRoles: string[] = [];
+    if (targetUserId) {
+      const { data: roleRows } = await context.supabaseAdmin
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", targetUserId);
+      targetExistingRoles = (roleRows ?? []).map((r) => String(r.role));
+    } else if (coordinatorId) {
+      targetExistingRoles = ["coordinator"];
+    }
+
+    const { count: superAdminCount } = await context.supabaseAdmin
+      .from("user_roles")
+      .select("user_id", { count: "exact", head: true })
+      .eq("role", "super_admin");
+
+    const decision = checkRoleMutationAllowed({
+      callerUserId: context.adminUserId,
+      callerRoles: context.roles,
+      targetUserId,
+      targetExistingRoles,
+      totalSuperAdmins: superAdminCount ?? 0,
+      isRemoval: true,
+    });
+
+    if (!decision.allowed) {
+      await recordDeniedAdminAudit(context.supabaseAdmin, {
+        actorId: context.adminUserId,
+        attemptedAction: "staff.permanently_remove",
+        reason: decision.reason,
+        target: targetUserId ?? coordinatorId ?? "unknown",
+      });
+      throw new AppError("UNAUTHENTICATED", "You do not have permission for this action.", 403);
+    }
+
+    const rpcRes = await db.rpc("permanently_remove_staff_or_coordinator", {
+      _actor: context.adminUserId,
+      _target_user_id: targetUserId,
+      _coordinator_id: coordinatorId,
+      _reason: data.data.reason || "Removed permanently by administrator from RBAC & Staff",
+    });
+
+    if (rpcRes.error) {
+      return { ok: false as const, message: rpcRes.error.message };
+    }
+
+    const payload = (rpcRes.data ?? {}) as Record<string, unknown>;
+    const resolvedUserId = typeof payload["userId"] === "string" ? payload["userId"] : targetUserId;
+    const canDeleteAuthUser = payload["canDeleteAuthUser"] === true;
+
+    if (resolvedUserId && canDeleteAuthUser) {
+      try {
+        await db.from("user_roles").delete().eq("user_id", resolvedUserId);
+        await context.supabaseAdmin.auth.admin.deleteUser(resolvedUserId);
+      } catch {
+        // Staff access, coordinator row, invites, and sessions are already removed atomically above.
+      }
+    }
+
+    await invalidateStaffAuthCache(resolvedUserId ?? undefined);
+    const { invalidate } = await import("@/lib/cache.server");
+    await invalidate("tk:v1:admin:entry_overview:*");
+    return {
+      ok: true as const,
+      message: "Coordinator / admin access permanently removed.",
+    };
+  });
+
 // ---------------------------------------------------------------------------
 // 8. Encrypted Backups & Restore Verification
 // ---------------------------------------------------------------------------
@@ -1723,22 +2102,49 @@ export const createEncryptedBackupAdmin = createServerFn({ method: "POST" })
 
     const db = context.supabaseAdmin;
     const dyn = asDyn(db);
-    const [p, ev, regs, teams, settings, faqs] = await Promise.all([
-      db
-        .from("participants")
-        .select(
-          "user_id, participant_code, full_name, college, payment_status, amount_paid, paid_at, created_at",
-        )
-        .limit(5000),
+    const fetchAllPaged = async <T>(
+      runPage: (from: number, to: number) => PromiseLike<{ data: T[] | null }>,
+      maxRows = 50_000,
+    ): Promise<T[]> => {
+      const all: T[] = [];
+      const pageSize = 1000;
+      for (let from = 0; from < maxRows; from += pageSize) {
+        const res = await runPage(from, from + pageSize - 1);
+        const batch = res.data ?? [];
+        all.push(...batch);
+        if (batch.length < pageSize) break;
+      }
+      return all;
+    };
+
+    const [participantsRows, ev, regsRows, teamsRows, settings, faqs] = await Promise.all([
+      fetchAllPaged((from, to) =>
+        db
+          .from("participants")
+          .select(
+            "user_id, participant_code, full_name, college, payment_status, amount_paid, paid_at, created_at",
+          )
+          .order("user_id", { ascending: true })
+          .range(from, to),
+      ),
       dyn
         .from("events")
         .select("id, slug, title, department, status, fee_amount, seats_total")
         .limit(500),
-      db
-        .from("event_registrations")
-        .select("id, user_id, event_slug, team_id, created_at")
-        .limit(10000),
-      db.from("teams").select("id, name, event_slug, leader_id, created_at").limit(5000),
+      fetchAllPaged((from, to) =>
+        db
+          .from("event_registrations")
+          .select("id, user_id, event_slug, team_id, created_at")
+          .order("id", { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllPaged((from, to) =>
+        db
+          .from("teams")
+          .select("id, name, event_slug, leader_id, created_at")
+          .order("id", { ascending: true })
+          .range(from, to),
+      ),
       db
         .from("settings")
         .select("id, fee_amount, max_events, registrations_open")
@@ -1751,10 +2157,10 @@ export const createEncryptedBackupAdmin = createServerFn({ method: "POST" })
       exportedAt: new Date().toISOString(),
       schema: "techkriti-3.0",
       tables: {
-        participants: p.data ?? [],
+        participants: participantsRows,
         events: ev.data ?? [],
-        event_registrations: regs.data ?? [],
-        teams: teams.data ?? [],
+        event_registrations: regsRows,
+        teams: teamsRows,
         settings: settings.data ?? null,
         faqs: faqs.data ?? [],
       },

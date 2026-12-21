@@ -1,6 +1,6 @@
 import { adminClient } from "@/lib/admin-client";
 import { mapStaffAuthErrorMessage } from "@/lib/staff-auth-errors";
-import { trackStaffLoginRateLimit } from "@/lib/staff-login.functions";
+import { signInStaffWithPassword } from "@/lib/staff-login.functions";
 
 export { mapStaffAuthErrorMessage };
 
@@ -29,9 +29,9 @@ function getOrCreateStaffDeviceId(): string {
 }
 
 /**
- * Authenticates an organiser, coordinator, or team member against the isolated
- * `adminClient` storage key (`techkriti-organiser-session`) and verifies a valid
- * database staff/admin role before permitting access. Student sessions are never touched.
+ * Authenticates an organiser, coordinator, or team member through the rate-limited
+ * server proxy and persists the resulting session strictly in the isolated
+ * `adminClient` (`sessionStorage`), never touching student sessions.
  */
 export async function signInOrganiserWithPassword(params: {
   email: string;
@@ -41,50 +41,25 @@ export async function signInOrganiserWithPassword(params: {
   const trimmedEmail = params.email.trim();
   const deviceId = getOrCreateStaffDeviceId();
 
-  const preflight = await trackStaffLoginRateLimit({
-    data: { email: trimmedEmail, deviceId, mode: "preflight" },
-  }).catch(() => ({ allowed: true as const }));
+  const loginRes = await signInStaffWithPassword({
+    data: {
+      email: trimmedEmail,
+      password: params.password,
+      deviceId,
+      turnstileToken: params.turnstileToken ?? null,
+    },
+  });
 
-  if (!preflight.allowed) {
-    throw new Error(
-      `Too many sign-in attempts for this account/device. Try again in ${preflight.retryAfterSeconds}s.`,
-    );
+  if (!loginRes.ok) {
+    throw new Error(loginRes.message);
   }
 
-  const payload: {
-    email: string;
-    password: string;
-    options?: { captchaToken: string };
-  } = {
-    email: trimmedEmail,
-    password: params.password,
-  };
-  if (params.turnstileToken && params.turnstileToken !== "__manual_tick__") {
-    payload.options = { captchaToken: params.turnstileToken };
-  }
-
-  const result = await adminClient.auth.signInWithPassword(payload);
-  if (result.error) {
-    const authErrMeta = {
-      message: result.error.message,
-      code: (result.error as { code?: string }).code,
-      status: result.error.status,
-    };
-    const isCredentialFailure =
-      authErrMeta.code === "invalid_credentials" ||
-      result.error.message.toLowerCase().includes("invalid login credentials");
-
-    if (isCredentialFailure) {
-      const failTrack = await trackStaffLoginRateLimit({
-        data: { email: trimmedEmail, deviceId, mode: "failure" },
-      }).catch(() => ({ allowed: true as const }));
-      if (!failTrack.allowed) {
-        throw new Error(
-          `Too many failed attempts. Wait ${failTrack.retryAfterSeconds}s before trying again.`,
-        );
-      }
-    }
-    throw new Error(mapStaffAuthErrorMessage(authErrMeta));
+  const sessionRes = await adminClient.auth.setSession({
+    access_token: loginRes.accessToken,
+    refresh_token: loginRes.refreshToken,
+  });
+  if (sessionRes.error) {
+    throw new Error("Could not establish organiser session. Please try again.");
   }
 
   const { data: verified } = await adminClient.auth.getUser();

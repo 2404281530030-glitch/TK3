@@ -2,6 +2,7 @@ import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { privateNoStoreHeaders } from "@/lib/cache-headers";
 import { getDevPreviewUser, isDashboardDevPreview } from "@/components/dashboard/dev-preview";
 import { supabase } from "@/integrations/supabase/client";
+import { enforceStudentSessionLifecycle } from "@/lib/browser-session";
 import { sanitizeReturnPath } from "@/lib/return-to";
 
 export const Route = createFileRoute("/_authenticated")({
@@ -14,6 +15,7 @@ export const Route = createFileRoute("/_authenticated")({
     if (import.meta.env.DEV && location.pathname === "/dashboard" && isDashboardDevPreview()) {
       return { user: getDevPreviewUser() };
     }
+    enforceStudentSessionLifecycle();
     const { data, error } = await supabase.auth.getUser();
     if (error || !data.user) {
       const safeTarget = sanitizeReturnPath(location.pathname, "/dashboard");

@@ -9,19 +9,21 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   UserCheck,
   UserPlus,
   UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { MigrationSetupBanner } from "@/components/admin/MigrationSetupBanner";
+import { SuperAdminPasswordCard } from "@/components/admin/SuperAdminPasswordCard";
 import type { AdminEventMetaRecord } from "@/lib/admin-analytics";
 import {
   createCoordinatorAccountAdmin,
   inviteStaffAdmin,
   listStaffAndInvitesAdmin,
+  removeStaffOrCoordinatorAdmin,
   resetStaffPasswordAdmin,
-  revokeStaffRoleAdmin,
   toggleCoordinatorStatusAdmin,
 } from "@/lib/admin-ops.functions";
 import { formatKolkataDateTime } from "@/lib/date-utils";
@@ -69,8 +71,11 @@ import {
 interface StaffMemberRow {
   userId: string;
   role: string;
+  roles?: string[];
   email: string;
   fullName: string;
+  phone?: string | null;
+  note?: string;
   lastSignInAt: string | null;
   coordinatorStatus: string | null;
 }
@@ -132,10 +137,14 @@ function generateStrongPassword(length = 14): string {
 export function StaffRbacManager({
   myRoles,
   myPermissions,
+  myEmail = "",
+  onSignedOut,
   events = [],
 }: {
   myRoles: readonly string[];
   myPermissions: readonly string[];
+  myEmail?: string;
+  onSignedOut?: () => Promise<void> | void;
   events?: readonly AdminEventMetaRecord[];
 }) {
   const listFn = useServerFn(listStaffAndInvitesAdmin);
@@ -143,7 +152,7 @@ export function StaffRbacManager({
   const resetPasswordFn = useServerFn(resetStaffPasswordAdmin);
   const toggleCoordFn = useServerFn(toggleCoordinatorStatusAdmin);
   const inviteFn = useServerFn(inviteStaffAdmin);
-  const revokeFn = useServerFn(revokeStaffRoleAdmin);
+  const removeFn = useServerFn(removeStaffOrCoordinatorAdmin);
 
   const [loading, setLoading] = useState(true);
   const [migrationRequired, setMigrationRequired] = useState(false);
@@ -167,6 +176,14 @@ export function StaffRbacManager({
   const [eventSearch, setEventSearch] = useState("");
   const [assignTarget, setAssignTarget] = useState<CoordinatorAssignmentTarget | null>(null);
   const [disableTarget, setDisableTarget] = useState<CoordinatorRow | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<{
+    userId?: string | null;
+    coordinatorId?: string | null;
+    label: string;
+    email: string;
+    kind: "admin" | "coordinator";
+  } | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [accNote, setAccNote] = useState("");
   const [creatingAccount, setCreatingAccount] = useState(false);
   const [lastCreatedCreds, setLastCreatedCreds] = useState<{
@@ -413,18 +430,35 @@ export function StaffRbacManager({
     }
   };
 
-  const revoke = async (userId: string) => {
-    const res = await revokeFn({ data: { userId } });
-    if (!res.ok) {
-      toast.error(res.message);
-      return;
+  const handlePermanentRemove = async () => {
+    if (!removeTarget || removing) return;
+    setRemoving(true);
+    try {
+      const res = await removeFn({
+        data: {
+          userId: removeTarget.userId ?? undefined,
+          coordinatorId: removeTarget.coordinatorId ?? undefined,
+        },
+      });
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      toast.success(res.message);
+      setRemoveTarget(null);
+      await load();
+    } catch {
+      toast.error("Could not remove account permanently.");
+    } finally {
+      setRemoving(false);
     }
-    toast.success(res.message);
-    await load();
   };
 
   const coordinators = staffData?.coordinators ?? [];
   const members = staffData?.members ?? [];
+  const adminMembers = members.filter((m) => m.role !== "coordinator");
+  const isSuperAdmin = myRoles.includes("super_admin");
+  const normalizedMyEmail = myEmail.trim().toLowerCase();
 
   return (
     <div className="space-y-6">
@@ -817,6 +851,111 @@ export function StaffRbacManager({
         </Card>
       )}
 
+      {/* Assigned Admins & Staff Directory */}
+      {!migrationRequired && (
+        <Card className="border-border/80 bg-card shadow-xs">
+          <CardHeader>
+            <CardTitle className="font-display flex items-center justify-between text-base">
+              <span>Assigned Admins &amp; Staff ({adminMembers.length})</span>
+            </CardTitle>
+            <CardDescription>
+              All assigned Admin, Super Admin, and staff accounts with their login activity and
+              management actions.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <p className="mb-0 text-sm text-muted-foreground">Loading…</p>
+            ) : adminMembers.length === 0 ? (
+              <p className="mb-0 text-sm text-muted-foreground">No admin accounts assigned yet.</p>
+            ) : (
+              <div className="divide-y divide-border">
+                {adminMembers.map((m) => {
+                  const roleList = m.roles && m.roles.length > 0 ? m.roles : [m.role];
+                  const isSelf =
+                    normalizedMyEmail !== "" && m.email.trim().toLowerCase() === normalizedMyEmail;
+                  const canManageTarget =
+                    !isSelf &&
+                    m.role !== "super_admin" &&
+                    (canManageTeam || canCreateCoordinators) &&
+                    canCallerManageRole(myRoles, m.role);
+
+                  return (
+                    <div
+                      key={m.userId}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">{m.fullName || m.email || m.userId}</span>
+                          {roleList.map((r) => (
+                            <Badge
+                              key={r}
+                              variant={r === "super_admin" ? "default" : "secondary"}
+                              className="text-[10px]"
+                            >
+                              {ROLE_LABELS[r] ?? r}
+                            </Badge>
+                          ))}
+                          {isSelf && (
+                            <Badge variant="outline" className="text-[10px]">
+                              You
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="mb-0 text-xs text-muted-foreground">
+                          {m.email || m.userId}
+                          {m.phone ? ` · ${m.phone}` : ""}
+                          {m.note ? ` · ${m.note}` : ""}
+                          {m.lastSignInAt
+                            ? ` · Last login: ${formatKolkataDateTime(m.lastSignInAt)}`
+                            : " · Never signed in"}
+                        </p>
+                      </div>
+                      {canManageTarget && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {m.email && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setResetTarget({ userId: m.userId, email: m.email });
+                                setResetNewPass("");
+                              }}
+                            >
+                              <KeyRound className="mr-1 h-3.5 w-3.5" />
+                              Reset password
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            onClick={() =>
+                              setRemoveTarget({
+                                userId: m.userId,
+                                label: m.fullName || m.email || "Admin",
+                                email: m.email || m.userId,
+                                kind: "admin",
+                              })
+                            }
+                          >
+                            <Trash2 className="mr-1 h-3.5 w-3.5" />
+                            Remove
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Coordinators Directory */}
       {!migrationRequired && (
         <Card className="border-border/80 bg-card shadow-xs">
@@ -936,6 +1075,24 @@ export function StaffRbacManager({
                             </>
                           )}
                         </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() =>
+                            setRemoveTarget({
+                              userId: coord.userId,
+                              coordinatorId: coord.id,
+                              label: coord.fullName,
+                              email: coord.email,
+                              kind: "coordinator",
+                            })
+                          }
+                        >
+                          <Trash2 className="mr-1 h-3.5 w-3.5" />
+                          Remove
+                        </Button>
                       </div>
                     )}
                   </div>
@@ -944,6 +1101,11 @@ export function StaffRbacManager({
             )}
           </CardContent>
         </Card>
+      )}
+
+      {/* Super Admin Password Rotation & Global Device Logout */}
+      {isSuperAdmin && !migrationRequired && (
+        <SuperAdminPasswordCard email={myEmail} onSignedOut={onSignedOut} />
       )}
 
       {/* Current Session Capabilities */}
@@ -1047,104 +1209,39 @@ export function StaffRbacManager({
         </Card>
       )}
 
-      {/* Staff Members & Role Matrix */}
+      {/* Database Permission Matrix */}
       {!migrationRequired && (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <Card className="border-border/80 bg-card shadow-xs">
-            <CardHeader>
-              <CardTitle className="font-display text-base">
-                All Staff &amp; Role Holders ({members.length})
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {loading ? (
-                <p className="mb-0 text-sm text-muted-foreground">Loading…</p>
-              ) : members.length === 0 ? (
-                <p className="mb-0 text-sm text-muted-foreground">No staff rows returned.</p>
-              ) : (
-                <ul className="divide-y divide-border">
-                  {members.map((s) => (
-                    <li
-                      key={`${s.userId}-${s.role}`}
-                      className="flex items-center justify-between gap-2 py-2.5 text-sm"
-                    >
-                      <div className="min-w-0">
-                        <p className="mb-0 truncate font-medium">
-                          {s.fullName || s.email || s.userId}
-                        </p>
-                        <p className="mb-0 truncate text-xs text-muted-foreground">
-                          {ROLE_LABELS[s.role] ?? s.role}
-                          {s.email ? ` · ${s.email}` : ""}
-                          {s.lastSignInAt
-                            ? ` · Last login: ${formatKolkataDateTime(s.lastSignInAt)}`
-                            : " · Never signed in"}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {canCreateCoordinators && s.role !== "super_admin" && s.email && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Reset password for ${s.email}`}
-                            onClick={() => {
-                              setResetTarget({ userId: s.userId, email: s.email });
-                              setResetNewPass("");
-                            }}
-                          >
-                            <KeyRound className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                        {canManageTeam && s.role !== "super_admin" && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-destructive"
-                            aria-label={`Revoke staff role for ${s.email || s.userId}`}
-                            onClick={() => void revoke(s.userId)}
-                          >
-                            <UserX className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="border-border/80 bg-card shadow-xs">
-            <CardHeader>
-              <CardTitle className="font-display text-base">Database Permission Matrix</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {matrixByRole
-                .filter(([roleName]) => ACTIVE_PANEL_ROLES.has(roleName))
-                .map(([roleName, perms]) => (
-                  <div key={roleName} className="rounded-xl border border-border p-3">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <span className="text-xs font-semibold">
-                        {ROLE_LABELS[roleName] ?? roleName}
-                      </span>
-                      <Badge variant="outline" className="text-[10px]">
-                        {perms.length} perms
-                      </Badge>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {perms.map((p) => (
-                        <span
-                          key={p}
-                          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
-                        >
-                          {p}
-                        </span>
-                      ))}
-                    </div>
+        <Card className="border-border/80 bg-card shadow-xs">
+          <CardHeader>
+            <CardTitle className="font-display text-base">Database Permission Matrix</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3 md:grid-cols-2">
+            {matrixByRole
+              .filter(([roleName]) => ACTIVE_PANEL_ROLES.has(roleName))
+              .map(([roleName, perms]) => (
+                <div key={roleName} className="rounded-xl border border-border p-3">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-xs font-semibold">
+                      {ROLE_LABELS[roleName] ?? roleName}
+                    </span>
+                    <Badge variant="outline" className="text-[10px]">
+                      {perms.length} perms
+                    </Badge>
                   </div>
-                ))}
-            </CardContent>
-          </Card>
-        </div>
+                  <div className="flex flex-wrap gap-1">
+                    {perms.map((p) => (
+                      <span
+                        key={p}
+                        className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                      >
+                        {p}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+          </CardContent>
+        </Card>
       )}
 
       {/* Password Reset Dialog */}
@@ -1227,6 +1324,39 @@ export function StaffRbacManager({
               }}
             >
               Disable coordinator
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Confirm Permanent Remove (Coordinator or Admin) */}
+      <AlertDialog
+        open={Boolean(removeTarget)}
+        onOpenChange={(open) => !open && !removing && setRemoveTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Permanently remove {removeTarget?.kind === "admin" ? "admin" : "coordinator"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes <strong>{removeTarget?.label}</strong> ({removeTarget?.email}
+              ) from {removeTarget?.kind === "admin" ? "admin staff access" : "Coordinators"},
+              deletes their staff/event assignments, and logs out all active sessions on every
+              device. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={removing}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => {
+                e.preventDefault();
+                void handlePermanentRemove();
+              }}
+            >
+              {removing ? "Removing…" : "Remove permanently"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

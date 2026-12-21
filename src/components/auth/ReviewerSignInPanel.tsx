@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { ChevronDown, KeyRound } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { markBrowserSessionAlive } from "@/lib/browser-session";
 import { clearWelcomeMarker } from "@/lib/post-login";
+import { signInReviewerWithPassword } from "@/lib/staff-login.functions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -42,10 +44,18 @@ export function ReviewerSignInPanel({
     setError(null);
 
     try {
+      markBrowserSessionAlive();
       clearWelcomeMarker();
-      const { error: authErr } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password,
+      const loginRes = await signInReviewerWithPassword({
+        data: { email: cleanEmail, password },
+      });
+      if (!loginRes.ok) {
+        setError(loginRes.message);
+        return;
+      }
+      const { error: authErr } = await supabase.auth.setSession({
+        access_token: loginRes.accessToken,
+        refresh_token: loginRes.refreshToken,
       });
       if (authErr) {
         setError("Invalid email or password.");

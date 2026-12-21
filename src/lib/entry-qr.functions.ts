@@ -30,7 +30,7 @@ type DynClient = {
   rpc: (
     fn: string,
     args?: Record<string, unknown>,
-  ) => Promise<{ data: unknown; error: { message: string } | null }>;
+  ) => Promise<{ data: unknown; error: { message: string; code?: string } | null }>;
   from: (t: string) => {
     select: (cols: string) => {
       eq: (
@@ -585,13 +585,41 @@ export const confirmEntry = createServerFn({ method: "POST" })
         };
       }
 
-      const rpcRes = await db.rpc("confirm_entry", {
+      let rpcRes = await db.rpc("confirm_qr_entry", {
         _verifier: context.adminUserId,
+        _expected_user_id: keyPayload.key.userId,
         _registration_ids: data.data.registrationIds,
         _id_card_issued: data.data.idCardIssued,
-        _method: "qr",
-        _override_reason: null,
       });
+
+      // Safe fallback if pre-0034 DB lacks confirm_qr_entry(): verify ownership server-side first
+      if (
+        rpcRes.error &&
+        (rpcRes.error.code === "42883" ||
+          rpcRes.error.code === "PGRST202" ||
+          /confirm_qr_entry/i.test(rpcRes.error.message ?? ""))
+      ) {
+        const regCheck = await context.supabaseAdmin
+          .from("event_registrations")
+          .select("id, user_id")
+          .in("id", data.data.registrationIds);
+        const mismatched = (regCheck.data ?? []).some(
+          (row) => row.user_id !== keyPayload.key?.userId,
+        );
+        if (regCheck.error || mismatched) {
+          return {
+            ok: false as const,
+            message: "Selected registrations do not match the scanned participant QR.",
+          };
+        }
+        rpcRes = await db.rpc("confirm_entry", {
+          _verifier: context.adminUserId,
+          _registration_ids: data.data.registrationIds,
+          _id_card_issued: data.data.idCardIssued,
+          _method: "qr",
+          _override_reason: null,
+        });
+      }
 
       if (rpcRes.error) {
         return { ok: false as const, message: rpcRes.error.message };

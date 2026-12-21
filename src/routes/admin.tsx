@@ -306,6 +306,15 @@ function AdminGate() {
       return;
     }
 
+    const aal = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (aal.data?.nextLevel === "aal2" && aal.data?.currentLevel !== "aal2") {
+      await supabase.auth.signOut();
+      setRoles([]);
+      setPermissions([]);
+      setStatus("out");
+      return;
+    }
+
     const role = await supabase.rpc("has_role", { _user_id: data.user.id, _role: "admin" });
     const staff = role.data
       ? { data: true }
@@ -888,9 +897,21 @@ function AdminConsole({
           )}
           {tab === "settings" && <LazySiteSettingsManager onChanged={() => void load()} />}
           {tab === "rbac" && (
-            <LazyStaffRbacManager myRoles={roles} myPermissions={permissions} events={eventsMeta} />
+            <LazyStaffRbacManager
+              myRoles={roles}
+              myPermissions={permissions}
+              myEmail={email}
+              onSignedOut={onSignOut}
+              events={eventsMeta}
+            />
           )}
-          {tab === "security" && <LazyAdminSecurityPanel />}
+          {tab === "security" && (
+            <LazyAdminSecurityPanel
+              isSuperAdmin={roles.includes("super_admin")}
+              email={email}
+              onSignedOut={onSignOut}
+            />
+          )}
           {tab === "backups" && <LazyBackupManager />}
           {tab === "audit" && <LazyAuditTrailPanel refreshToken={auditRefreshToken} />}
         </Suspense>

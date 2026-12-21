@@ -1,7 +1,12 @@
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { getGlobalStartContext } from "@tanstack/react-start";
+import { enforceStudentSessionLifecycle } from "./lib/browser-session";
 import { routeTree } from "./routeTree.gen";
+
+if (typeof window !== "undefined") {
+  enforceStudentSessionLifecycle();
+}
 
 function getServerCspNonce(): string | undefined {
   if (typeof window !== "undefined") return undefined;

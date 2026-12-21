@@ -18,7 +18,10 @@ const PUBLIC_SERVER_FN_ALLOWLIST = new Map<string, string[]>([
     ["getPublishedEvents", "getEventBySlug", "getEventDepartments", "getSiteSettings", "getFaqs"],
   ],
   ["src/lib/certificates.functions.ts", ["verifyCertificatePublic"]],
-  ["src/lib/staff-login.functions.ts", ["trackStaffLoginRateLimit"]],
+  [
+    "src/lib/staff-login.functions.ts",
+    ["trackStaffLoginRateLimit", "signInStaffWithPassword", "signInReviewerWithPassword"],
+  ],
 ]);
 
 function walkFiles(dir: string): string[] {
@@ -100,7 +103,7 @@ describe("Payment Integrity, Auth Guard & Coordinator Login Security", () => {
 
   test("classifyRazorpayKeyMode & resolveGatewayPaymentMode block test keys unless ALLOW_TEST_PAYMENTS is true", () => {
     expect(classifyRazorpayKeyMode("rzp_live_ABC123")).toBe("live");
-    expect(classifyRazorpayKeyMode("rzp_test_T2Y5LEIJesmauz")).toBe("test");
+    expect(classifyRazorpayKeyMode("rzp_test_MockKey0000001")).toBe("test");
     expect(classifyRazorpayKeyMode("")).toBe("unknown");
 
     expect(
@@ -112,14 +115,14 @@ describe("Payment Integrity, Auth Guard & Coordinator Login Security", () => {
     });
 
     expect(() =>
-      resolveGatewayPaymentMode({ keyId: "rzp_test_T2Y5LEIJesmauz", allowTestPayments: false }),
+      resolveGatewayPaymentMode({ keyId: "rzp_test_MockKey0000001", allowTestPayments: false }),
     ).toThrow(/Test-mode payment credentials are disabled/);
 
     expect(
-      resolveGatewayPaymentMode({ keyId: "rzp_test_T2Y5LEIJesmauz", allowTestPayments: true }),
+      resolveGatewayPaymentMode({ keyId: "rzp_test_MockKey0000001", allowTestPayments: true }),
     ).toEqual({
       gatewayEnv: "test",
-      keyPrefix: "rzp_test_T2Y5LEI",
+      keyPrefix: "rzp_test_MockKey",
       keyMode: "test",
     });
   });
@@ -167,5 +170,23 @@ describe("Payment Integrity, Auth Guard & Coordinator Login Security", () => {
     expect(mapStaffAuthErrorMessage({ message: "User not found" })).toBe(
       "Incorrect email or password. Please try again.",
     );
+  });
+
+  test("security audit hardening: QR ownership binding, server MFA/password enforcement, and login proxy", () => {
+    const entryFns = fs.readFileSync(path.join(ROOT, "src/lib/entry-qr.functions.ts"), "utf8");
+    const authMw = fs.readFileSync(path.join(ROOT, "src/lib/admin-auth-middleware.ts"), "utf8");
+    const authHelper = fs.readFileSync(path.join(ROOT, "src/lib/admin-auth-client.ts"), "utf8");
+    const mig0034 = fs.readFileSync(
+      path.join(ROOT, "drizzle/migrations/0034_security_audit_hardening.sql"),
+      "utf8",
+    );
+
+    expect(entryFns).toContain("confirm_qr_entry");
+    expect(entryFns).toContain("_expected_user_id: keyPayload.key.userId");
+    expect(authMw).toContain('tokenAal !== "aal2"');
+    expect(authMw).toContain("requireAdminAuthForOnboarding");
+    expect(authHelper).toContain("signInStaffWithPassword");
+    expect(mig0034).toContain("CREATE OR REPLACE FUNCTION public.confirm_qr_entry");
+    expect(mig0034).toContain("CREATE OR REPLACE FUNCTION public.mfa_aal_satisfied");
   });
 });

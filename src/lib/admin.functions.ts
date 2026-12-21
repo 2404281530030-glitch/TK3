@@ -5,6 +5,7 @@ import {
   assertAdminPermission,
   attachAdminAuth,
   requireAdminAuth,
+  requireAdminAuthForOnboarding,
 } from "@/lib/admin-auth-middleware";
 import { isAdminOrSuperAdminRole } from "@/lib/admin-setup-status";
 import { AppError, SERVER_NOT_CONFIGURED_MESSAGE, serializeServerError } from "@/lib/errors";
@@ -33,7 +34,7 @@ export type AdminActionResult =
     };
 
 export const verifyAdminServerSession = createServerFn({ method: "POST" })
-  .middleware([attachAdminAuth, requireAdminAuth])
+  .middleware([attachAdminAuth, requireAdminAuthForOnboarding])
   .handler(async ({ context }) => {
     return {
       ok: true as const,

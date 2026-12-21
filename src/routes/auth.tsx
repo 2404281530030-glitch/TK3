@@ -24,6 +24,7 @@ import {
   type GoogleProviderStatus,
 } from "@/lib/post-login";
 import { getMyProfileGateState } from "@/lib/profile";
+import { enforceStudentSessionLifecycle, markBrowserSessionAlive } from "@/lib/browser-session";
 import { consumeReturnTo, sanitizeReturnPath, saveReturnTo } from "@/lib/return-to";
 import { performSignOut } from "@/lib/auth-actions";
 import { formatEditionLabel } from "@/lib/types/events";
@@ -203,6 +204,7 @@ function AuthPage() {
 
   const finishLogin = useCallback(
     async (session: Session) => {
+      markBrowserSessionAlive();
       const userId = session.user.id;
       if (loginHandledRef.current === userId) return;
       loginHandledRef.current = userId;
@@ -251,6 +253,7 @@ function AuthPage() {
 
   useEffect(() => {
     let active = true;
+    enforceStudentSessionLifecycle();
 
     supabase.auth
       .getSession()
@@ -286,6 +289,7 @@ function AuthPage() {
     setBusy(true);
 
     try {
+      markBrowserSessionAlive();
       const target = getPostLoginDestination({ returnTo: search.returnTo });
       saveReturnTo(target);
       setWelcomeMarker(target);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, KeyRound, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { adminClient } from "@/lib/admin-client";
+import { SuperAdminPasswordCard } from "@/components/admin/SuperAdminPasswordCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +15,15 @@ interface TotpFactor {
   status: string;
 }
 
-export function AdminSecurityPanel() {
+export function AdminSecurityPanel({
+  isSuperAdmin = false,
+  email = "",
+  onSignedOut,
+}: {
+  isSuperAdmin?: boolean;
+  email?: string;
+  onSignedOut?: (() => Promise<void> | void) | undefined;
+} = {}) {
   const [factors, setFactors] = useState<TotpFactor[]>([]);
   const [aal, setAal] = useState<string>("aal1");
   const [loading, setLoading] = useState(true);
@@ -115,104 +124,107 @@ export function AdminSecurityPanel() {
   const verifiedFactors = factors.filter((f) => f.status === "verified");
 
   return (
-    <Card className="border-border/80 bg-card shadow-xs">
-      <CardHeader>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <CardTitle className="font-display flex items-center gap-2 text-base">
-              <KeyRound className="h-4 w-4 text-primary" />
-              Two-Factor Authentication (TOTP 2FA)
-            </CardTitle>
-            <CardDescription>
-              Protect organiser sign-in with Google Authenticator, Authy, or 1Password
-            </CardDescription>
-          </div>
-          <Badge variant={verifiedFactors.length > 0 ? "default" : "outline"} className="gap-1">
-            {verifiedFactors.length > 0 ? (
-              <>
-                <ShieldCheck className="h-3.5 w-3.5" />
-                2FA Enabled ({aal})
-              </>
-            ) : (
-              <>
-                <ShieldAlert className="h-3.5 w-3.5 text-amber" />
-                Not Enabled
-              </>
-            )}
-          </Badge>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {loading ? (
-          <p className="mb-0 text-sm text-muted-foreground">Checking MFA factors…</p>
-        ) : verifiedFactors.length > 0 ? (
-          <div className="space-y-2.5">
-            {verifiedFactors.map((f) => (
-              <div
-                key={f.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-border p-3 text-sm"
-              >
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-success" />
-                  <span>{f.friendly_name || "Authenticator App"}</span>
-                </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  className="text-destructive hover:text-destructive"
-                  onClick={() => void removeFactor(f.id)}
-                >
-                  <Trash2 className="mr-1 h-3.5 w-3.5" />
-                  Remove
-                </Button>
-              </div>
-            ))}
-          </div>
-        ) : enrollFactorId && qrSvgDataUri ? (
-          <div className="space-y-4 rounded-xl border border-border bg-muted/30 p-4">
-            <p className="mb-0 text-sm font-medium">
-              1. Scan this QR code in your authenticator app:
-            </p>
-            <div className="flex flex-wrap items-center gap-4">
-              <img
-                src={qrSvgDataUri}
-                alt="TOTP QR code"
-                className="h-40 w-40 rounded-xl border border-border bg-white p-2"
-              />
-              {manualSecret && (
-                <div className="max-w-xs space-y-1 text-xs">
-                  <p className="mb-0 text-muted-foreground">Or enter setup key manually:</p>
-                  <code className="block break-all rounded bg-background p-2 font-mono text-[11px]">
-                    {manualSecret}
-                  </code>
-                </div>
+    <div className="space-y-6">
+      <Card className="border-border/80 bg-card shadow-xs">
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="font-display flex items-center gap-2 text-base">
+                <KeyRound className="h-4 w-4 text-primary" />
+                Two-Factor Authentication (TOTP 2FA)
+              </CardTitle>
+              <CardDescription>
+                Protect organiser sign-in with Google Authenticator, Authy, or 1Password
+              </CardDescription>
+            </div>
+            <Badge variant={verifiedFactors.length > 0 ? "default" : "outline"} className="gap-1">
+              {verifiedFactors.length > 0 ? (
+                <>
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  2FA Enabled ({aal})
+                </>
+              ) : (
+                <>
+                  <ShieldAlert className="h-3.5 w-3.5 text-amber" />
+                  Not Enabled
+                </>
               )}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {loading ? (
+            <p className="mb-0 text-sm text-muted-foreground">Checking MFA factors…</p>
+          ) : verifiedFactors.length > 0 ? (
+            <div className="space-y-2.5">
+              {verifiedFactors.map((f) => (
+                <div
+                  key={f.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-border p-3 text-sm"
+                >
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-success" />
+                    <span>{f.friendly_name || "Authenticator App"}</span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    className="text-destructive hover:text-destructive"
+                    onClick={() => void removeFactor(f.id)}
+                  >
+                    <Trash2 className="mr-1 h-3.5 w-3.5" />
+                    Remove
+                  </Button>
+                </div>
+              ))}
             </div>
-            <div className="max-w-xs space-y-2">
-              <Label htmlFor="mfa-verify-code">2. Enter 6-digit verification code</Label>
-              <div className="flex gap-2">
-                <Input
-                  id="mfa-verify-code"
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="123456"
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
-                  className="font-mono"
+          ) : enrollFactorId && qrSvgDataUri ? (
+            <div className="space-y-4 rounded-xl border border-border bg-muted/30 p-4">
+              <p className="mb-0 text-sm font-medium">
+                1. Scan this QR code in your authenticator app:
+              </p>
+              <div className="flex flex-wrap items-center gap-4">
+                <img
+                  src={qrSvgDataUri}
+                  alt="TOTP QR code"
+                  className="h-40 w-40 rounded-xl border border-border bg-white p-2"
                 />
-                <Button type="button" disabled={busy} onClick={() => void confirmEnroll()}>
-                  Verify
-                </Button>
+                {manualSecret && (
+                  <div className="max-w-xs space-y-1 text-xs">
+                    <p className="mb-0 text-muted-foreground">Or enter setup key manually:</p>
+                    <code className="block break-all rounded bg-background p-2 font-mono text-[11px]">
+                      {manualSecret}
+                    </code>
+                  </div>
+                )}
+              </div>
+              <div className="max-w-xs space-y-2">
+                <Label htmlFor="mfa-verify-code">2. Enter 6-digit verification code</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="mfa-verify-code"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="123456"
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    className="font-mono"
+                  />
+                  <Button type="button" disabled={busy} onClick={() => void confirmEnroll()}>
+                    Verify
+                  </Button>
+                </div>
               </div>
             </div>
-          </div>
-        ) : (
-          <Button type="button" disabled={busy} onClick={() => void startEnroll()}>
-            Set up TOTP 2FA
-          </Button>
-        )}
-      </CardContent>
-    </Card>
+          ) : (
+            <Button type="button" disabled={busy} onClick={() => void startEnroll()}>
+              Set up TOTP 2FA
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+      {isSuperAdmin && <SuperAdminPasswordCard email={email} onSignedOut={onSignedOut} />}
+    </div>
   );
 }

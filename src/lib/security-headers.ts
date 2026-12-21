@@ -113,6 +113,9 @@ export function buildSecurityHeaders(options: SecurityHeaderOptions = {}): Recor
     "Permissions-Policy":
       "camera=(self), microphone=(), geolocation=(self), usb=(), magnetometer=(), gyroscope=(), accelerometer=()",
     "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+    // Enforce core structural directives strictly without breaking dynamic payment/Turnstile scripts.
+    "Content-Security-Policy":
+      "base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
     "Content-Security-Policy-Report-Only": buildCspReportOnly({
       supabaseUrl: options.supabaseUrl,
       nonce: options.nonce,

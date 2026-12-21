@@ -270,6 +270,44 @@ export const toggleCoordinatorStatusSchema = z
   })
   .strict();
 
+export const removeStaffOrCoordinatorSchema = z
+  .object({
+    userId: z.string().uuid().optional(),
+    coordinatorId: z.string().uuid().optional(),
+    reason: safeSingleText(0, 300, "Removal reason").optional().default(""),
+  })
+  .strict()
+  .refine((d) => Boolean(d.userId || d.coordinatorId), {
+    message: "Select a valid staff member or coordinator to remove.",
+  });
+
+export const changeOwnSuperAdminPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Enter your current password.").max(256),
+    newPassword: z
+      .string()
+      .min(12, "New password must be at least 12 characters.")
+      .max(72, "Password cannot exceed 72 characters."),
+    confirmPassword: z.string().min(1, "Confirm your new password.").max(72),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.newPassword !== data.confirmPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["confirmPassword"],
+        message: "New password and confirmation do not match.",
+      });
+    }
+    if (data.newPassword === data.currentPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["newPassword"],
+        message: "New password must be different from your current password.",
+      });
+    }
+  });
+
 export const announcementSchema = z
   .object({
     title: safeSingleText(2, 120, "Title"),

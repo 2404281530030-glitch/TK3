@@ -27,8 +27,10 @@ import {
 } from "../src/lib/rbac";
 import { canSeeEmailSecretDetails, shouldShowMigrationBanner } from "../src/lib/admin-setup-status";
 import {
+  changeOwnSuperAdminPasswordSchema,
   couponSchema,
   createStaffAccountSchema,
+  removeStaffOrCoordinatorSchema,
   resetStaffPasswordSchema,
   sponsorSchema,
   staffInviteSchema,
@@ -557,5 +559,65 @@ describe("admin session isolation & static security", () => {
     expect(canSeeEmailSecretDetails(["super_admin"])).toBe(true);
     expect(canSeeEmailSecretDetails(["admin"])).toBe(false);
     expect(canSeeEmailSecretDetails(["event_manager"])).toBe(false);
+  });
+
+  test("permanent staff/coordinator removal and Super Admin password change enforce strict validation and security controls", () => {
+    expect(removeStaffOrCoordinatorSchema.safeParse({}).success).toBe(false);
+    expect(
+      removeStaffOrCoordinatorSchema.safeParse({
+        userId: "00000000-0000-4000-8000-000000000001",
+      }).success,
+    ).toBe(true);
+    expect(
+      removeStaffOrCoordinatorSchema.safeParse({
+        coordinatorId: "00000000-0000-4000-8000-000000000002",
+        reason: "<script>alert(1)</script>",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      changeOwnSuperAdminPasswordSchema.safeParse({
+        currentPassword: "OldPassword#2027",
+        newPassword: "NewStrongPassword#2027",
+        confirmPassword: "NewStrongPassword#2027",
+      }).success,
+    ).toBe(true);
+    expect(
+      changeOwnSuperAdminPasswordSchema.safeParse({
+        currentPassword: "OldPassword#2027",
+        newPassword: "OldPassword#2027",
+        confirmPassword: "OldPassword#2027",
+      }).success,
+    ).toBe(false);
+    expect(
+      changeOwnSuperAdminPasswordSchema.safeParse({
+        currentPassword: "OldPassword#2027",
+        newPassword: "NewStrongPassword#2027",
+        confirmPassword: "MismatchPassword#2027",
+      }).success,
+    ).toBe(false);
+    expect(
+      changeOwnSuperAdminPasswordSchema.safeParse({
+        currentPassword: "OldPassword#2027",
+        newPassword: "short",
+        confirmPassword: "short",
+      }).success,
+    ).toBe(false);
+
+    const opsSrc = fs.readFileSync(path.join(ROOT, "src/lib/admin-ops.functions.ts"), "utf8");
+    const mwSrc = fs.readFileSync(path.join(ROOT, "src/lib/admin-auth-middleware.ts"), "utf8");
+    const rbacUiSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/admin/StaffRbacManager.tsx"),
+      "utf8",
+    );
+
+    expect(opsSrc).toContain("permanently_remove_staff_or_coordinator");
+    expect(opsSrc).toContain("changeSuperAdminPasswordAdmin");
+    expect(opsSrc).toContain("revoke_user_auth_sessions");
+    expect(mwSrc).toContain("sessionRevokedAfter");
+    expect(mwSrc).toContain("activeSessionIds");
+    expect(rbacUiSrc).toContain("Assigned Admins");
+    expect(rbacUiSrc).toContain("SuperAdminPasswordCard");
+    expect(rbacUiSrc).toContain("removeStaffOrCoordinatorAdmin");
   });
 });
