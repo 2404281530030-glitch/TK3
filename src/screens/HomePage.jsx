@@ -1,4 +1,5 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { lazy, Suspense, useState } from "react";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { Hero3 } from "@/components/Hero3";
 import { EventTile } from "@/components/EventTile";
@@ -11,10 +12,19 @@ import { Reveal3D } from "@/components/motion/Reveal3D";
 import { LetterGridText } from "@/components/motion/LetterGridText";
 import { FlipGroupProvider } from "@/components/motion/FlipCard";
 import { IncompleteProfileBanner } from "@/components/IncompleteProfileBanner";
+import { EnvelopeErrorBoundary } from "@/components/welcome/EnvelopeErrorBoundary";
+import { useAuth } from "@/hooks/useAuth";
+import { useProfileCompletedGate } from "@/hooks/useProfileCompletedGate";
 import { useFaqs, usePublishedEvents, useSiteSettings } from "@/hooks/usePublicCatalog";
 import { Button } from "@/components/ui/button";
 
+const LazyCampusEntranceModal = lazy(() => import("@/components/CampusEntranceModal"));
+
 function HomePage() {
+  const navigate = useNavigate();
+  const [entranceOpen, setEntranceOpen] = useState(false);
+  const { user } = useAuth();
+  const { profileCompleted } = useProfileCompletedGate();
   const settingsQuery = useSiteSettings();
   const eventsQuery = usePublishedEvents();
   const faqsQuery = useFaqs();
@@ -173,13 +183,46 @@ function HomePage() {
                 Pay the registration fee once, get your participant ID, and pick up to {maxEvents}{" "}
                 events — build your team right from your dashboard.
               </p>
-              <Button asChild variant="hero" size="lg" className="mt-6 min-h-12 px-8">
-                <Link to="/register">Get your pass</Link>
+              <Button
+                type="button"
+                variant="hero"
+                size="lg"
+                onClick={() => setEntranceOpen(true)}
+                className="mt-6 min-h-12 px-8"
+              >
+                Get your pass
               </Button>
             </div>
           </div>
         </Reveal3D>
       </section>
+
+      {entranceOpen && (
+        <EnvelopeErrorBoundary
+          onFallback={() => {
+            setEntranceOpen(false);
+            void navigate({ to: "/register" });
+          }}
+        >
+          <Suspense
+            fallback={
+              <div
+                aria-hidden="true"
+                className="fixed inset-0 z-[70] h-[100dvh] w-screen bg-[#050B16]"
+              />
+            }
+          >
+            <LazyCampusEntranceModal
+              open={entranceOpen}
+              onClose={() => setEntranceOpen(false)}
+              settings={settings}
+              events={events}
+              user={user}
+              profileCompleted={profileCompleted}
+            />
+          </Suspense>
+        </EnvelopeErrorBoundary>
+      )}
     </div>
   );
 }

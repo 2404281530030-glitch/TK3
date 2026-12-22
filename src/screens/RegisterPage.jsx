@@ -2,12 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { CheckCircle2, CreditCard, IdCard, Users } from "lucide-react";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { CatalogErrorState, CatalogLoadingGrid } from "@/components/QueryStatePanel";
-import { Button } from "@/components/ui/button";
-import { uiMessages } from "@/config/messages";
+import { RegisterHeroSection } from "@/components/RegisterHeroSection";
 import { useAuth } from "@/hooks/useAuth";
 import { useProfileCompletedGate } from "@/hooks/useProfileCompletedGate";
 import { usePublishedEvents, useSiteSettings } from "@/hooks/usePublicCatalog";
-import { formatEditionLabel } from "@/lib/types/events";
 
 function RegisterPage() {
   const { user } = useAuth();
@@ -43,10 +41,7 @@ function RegisterPage() {
     );
   }
 
-  const editionTitle = formatEditionLabel(settings);
   const maxEvents = settings?.maxEvents ?? 4;
-  const baseFee = settings?.feeAmount ?? 0;
-  const open = settings?.registrationsOpen ?? false;
 
   const steps = [
     {
@@ -80,70 +75,12 @@ function RegisterPage() {
         <AnnouncementBanner text={settings?.announcement} />
       </div>
 
-      <div className="grid items-center gap-10 lg:grid-cols-2">
-        <div>
-          <p className="section-eyebrow">Registration</p>
-          <h1 className="font-display mt-2 text-4xl font-black md:text-5xl">
-            Get your <span className="text-gradient">{editionTitle}</span> pass
-          </h1>
-          <p className="mt-4 text-lg text-muted-foreground">
-            One base registration unlocks participation in up to {maxEvents} published events across
-            departments.
-          </p>
-          <div className="mt-8 flex flex-wrap items-center gap-4">
-            {open ? (
-              user && !profileCompleted ? (
-                <Button asChild variant="hero" size="lg">
-                  <Link to="/profile">{uiMessages.profile.completeFirstGate}</Link>
-                </Button>
-              ) : (
-                <Button asChild variant="hero" size="lg">
-                  <Link
-                    to={user ? "/dashboard" : "/auth"}
-                    search={user ? undefined : { returnTo: "/profile" }}
-                  >
-                    {user ? "Go to my dashboard" : "Continue with Google"}
-                  </Link>
-                </Button>
-              )
-            ) : (
-              <p className="rounded-full border border-warning/50 px-4 py-2 text-warning">
-                Registrations are currently closed
-              </p>
-            )}
-            {!user && (
-              <Link to="/auth" className="text-sm text-muted-foreground hover:text-foreground">
-                Already registered? Sign in
-              </Link>
-            )}
-          </div>
-        </div>
-
-        <div className="glass glow rounded-3xl p-8 text-center">
-          <p className="text-sm uppercase tracking-widest text-muted-foreground">
-            Base Festival Pass
-          </p>
-          <p className="font-display text-gradient mt-2 text-6xl font-black tabular-nums">
-            ₹{baseFee}
-          </p>
-          <p className="mt-2 text-sm text-muted-foreground">
-            per person · covers up to {maxEvents} Base Pass events (Hackathon and standalone events
-            have their own direct pass)
-          </p>
-          <ul className="mt-6 space-y-2 text-left text-sm">
-            {[
-              "Unique random participant ID",
-              "Personal schedule & venues",
-              "Team creation & invites",
-              "Certificate of participation",
-            ].map((t) => (
-              <li key={t} className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" /> {t}
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
+      <RegisterHeroSection
+        settings={settings}
+        events={events}
+        user={user}
+        profileCompleted={profileCompleted}
+      />
 
       <div className="mt-16 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
         {steps.map((s) => (

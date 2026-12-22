@@ -20,12 +20,12 @@ import {
   getStubUserRoles,
   isWelcomeForcedInDev,
   sanitizeWelcomeFirstName,
-  setWelcomeMarker,
   type GoogleProviderStatus,
 } from "@/lib/post-login";
 import { getMyProfileGateState } from "@/lib/profile";
 import { enforceStudentSessionLifecycle, markBrowserSessionAlive } from "@/lib/browser-session";
-import { consumeReturnTo, sanitizeReturnPath, saveReturnTo } from "@/lib/return-to";
+import { startGoogleOAuthRedirect } from "@/lib/google-oauth";
+import { consumeReturnTo, sanitizeReturnPath } from "@/lib/return-to";
 import { performSignOut } from "@/lib/auth-actions";
 import { formatEditionLabel } from "@/lib/types/events";
 import { useSiteSettings } from "@/hooks/usePublicCatalog";
@@ -288,26 +288,18 @@ function AuthPage() {
     setErrorMsg(null);
     setBusy(true);
 
-    try {
-      markBrowserSessionAlive();
-      const target = getPostLoginDestination({ returnTo: search.returnTo });
-      saveReturnTo(target);
-      setWelcomeMarker(target);
-
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: `${window.location.origin}/auth`,
-        },
-      });
-      if (error) {
-        clearWelcomeMarker();
-        setErrorMsg(uiMessages.auth.errors.server_error);
-        setBusy(false);
-      }
-    } catch {
-      clearWelcomeMarker();
-      setErrorMsg(uiMessages.auth.errors.default);
+    const res = await startGoogleOAuthRedirect({ returnTo: search.returnTo });
+    if (res.status === "in_app_browser") {
+      setErrorMsg(uiMessages.auth.inAppBannerBody);
+      setBusy(false);
+      return;
+    }
+    if (res.status === "error") {
+      setErrorMsg(
+        res.messageKey === "server_error"
+          ? uiMessages.auth.errors.server_error
+          : uiMessages.auth.errors.default,
+      );
       setBusy(false);
     }
   };
