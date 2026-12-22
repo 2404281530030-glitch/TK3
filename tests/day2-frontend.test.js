@@ -333,7 +333,7 @@ describe("architecture, media policy & bundle security", () => {
 
     expect(configSrc).toContain('"/campus-entrance.mp4"');
     expect(configSrc).toContain('"/img/campus-entrance-poster.webp"');
-    expect(configSrc).toContain("1.35");
+    expect(configSrc).toContain("1.5");
 
     expect(modalSrc).toContain("createPortal");
     expect(modalSrc).toContain("autoPlay");
@@ -345,9 +345,10 @@ describe("architecture, media policy & bundle security", () => {
     expect(modalSrc).toContain("KASHI INSTITUTE OF TECHNOLOGY");
     expect(modalSrc).toContain("INTRO_LOADING");
     expect(modalSrc).toContain("VIDEO_PLAYING");
-    expect(modalSrc).toContain("VIDEO_COMPLETED");
-    expect(modalSrc).toContain("FADING_OUT");
-    expect(modalSrc).toContain('navigate({ to: "/register" })');
+    expect(modalSrc).toContain("VIDEO_EXITING");
+    expect(modalSrc).toContain("LOGIN_SCREEN");
+    expect(modalSrc).toContain("pauseVideoHard");
+    expect(modalSrc).toContain("startGoogleOAuthRedirect");
     expect(modalSrc).toContain("VIDEO_LOAD_TIMEOUT_MS");
 
     expect(registerHeroSrc).toContain("Continue with Google");
