@@ -309,9 +309,11 @@ describe("architecture, media policy & bundle security", () => {
     expect(cinematicSrc).toContain("/hero-video.mp4");
   });
 
-  test("cinematic campus entrance flow configures fast smooth playback, portal stacking over footer, skip transition, Google OAuth reuse, and media limits", () => {
+  test("cinematic campus entrance flow configures fast smooth playback, portal stacking over footer, skip transition, night campus backdrop, Google OAuth reuse, and media limits", () => {
     expect(fs.existsSync(path.join(ROOT, "public/campus-entrance.mp4"))).toBe(true);
     expect(fs.existsSync(path.join(ROOT, "public/img/campus-entrance-poster.webp"))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, "public/img/campus-night-bg.webp"))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, "public/img/campus-night-bg-800.webp"))).toBe(true);
 
     const sizeCheck = checkPublicSizes({ strictVideo: true });
     expect(sizeCheck.violations).toEqual([]);
@@ -319,6 +321,10 @@ describe("architecture, media policy & bundle security", () => {
     const configSrc = fs.readFileSync(path.join(ROOT, "src/lib/campus-entrance.ts"), "utf8");
     const modalSrc = fs.readFileSync(
       path.join(ROOT, "src/components/CampusEntranceModal.tsx"),
+      "utf8",
+    );
+    const backdropSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/CampusNightBackdrop.tsx"),
       "utf8",
     );
     const registerHeroSrc = fs.readFileSync(
@@ -350,6 +356,13 @@ describe("architecture, media policy & bundle security", () => {
     expect(modalSrc).toContain("pauseVideoHard");
     expect(modalSrc).toContain("startGoogleOAuthRedirect");
     expect(modalSrc).toContain("VIDEO_LOAD_TIMEOUT_MS");
+    expect(modalSrc).toContain("CampusNightBackdrop");
+
+    expect(backdropSrc).toContain("campus-night-bg.webp");
+    expect(backdropSrc).toContain("campus-night-bg-800.webp");
+    expect(backdropSrc).toContain("campus-kenburns");
+    expect(backdropSrc).toContain("campus-aurora");
+    expect(backdropSrc).toContain("campus-twinkle");
 
     expect(registerHeroSrc).toContain("Continue with Google");
     expect(registerHeroSrc).toContain("Already registered? Sign in");

@@ -562,3 +562,58 @@ html.site-theme-light:not(.admin-theme-dark):not(.admin-theme-light) .glow-sky {
     0 0 0 1px oklch(0.54 0.185 238 / 28%),
     0 12px 32px -10px oklch(0.54 0.185 238 / 20%);
 }
+
+@keyframes campus-kenburns-frames {
+  0% {
+    transform: scale(1.04) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.11) translate3d(0, -1.2%, 0);
+  }
+}
+
+@keyframes campus-aurora-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(2.5%, -3%, 0) scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes campus-star-twinkle {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.25);
+  }
+}
+
+.campus-kenburns {
+  animation: campus-kenburns-frames 22s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.campus-aurora {
+  animation: campus-aurora-drift 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.campus-twinkle {
+  animation: campus-star-twinkle 4.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-kenburns,
+  .campus-aurora,
+  .campus-twinkle {
+    animation: none !important;
+  }
+}

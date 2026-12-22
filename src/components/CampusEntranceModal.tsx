@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { CampusNightBackdrop } from "@/components/CampusNightBackdrop";
 import { Button } from "@/components/ui/button";
 import { uiMessages } from "@/config/messages";
 import { useAuth } from "@/hooks/useAuth";
@@ -450,17 +451,12 @@ export function CampusEntranceModal({
       ) : (
         <div
           className={cn(
-            "relative flex min-h-full w-full flex-col justify-between bg-[linear-gradient(155deg,#050B16_0%,#071426_55%,#050B16_100%)] transition-all duration-500 ease-out motion-reduce:transition-none",
+            "relative flex min-h-full w-full flex-col justify-between bg-[#050B16] transition-all duration-500 ease-out motion-reduce:transition-none",
             loginVisible ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0",
           )}
         >
-          {/* Energetic ambient gradient beams matching Techkriti 3.0 */}
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-            <div className="grid-lines grid-lines-animated absolute inset-0 opacity-40" />
-            <div className="absolute -left-24 top-10 h-96 w-96 rounded-full bg-[#00A8FF]/18 blur-[120px]" />
-            <div className="absolute -right-24 bottom-8 h-96 w-96 rounded-full bg-[#EF477B]/16 blur-[130px]" />
-            <div className="absolute left-1/2 top-1/2 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#00C8FF]/10 blur-[110px]" />
-          </div>
+          {/* Animated night campus architecture backdrop blended into the portal theme */}
+          <CampusNightBackdrop />
 
           <header className="relative z-10 mx-auto flex w-full max-w-5xl items-center justify-between px-5 pt-[max(1.25rem,env(safe-area-inset-top))] sm:pt-6">
             <div className="flex items-center gap-2.5">
@@ -480,15 +476,15 @@ export function CampusEntranceModal({
               type="button"
               onClick={onClose}
               aria-label="Back to homepage"
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[#00C8FF]/30 bg-[#0B1424]/80 px-3.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-[#00C8FF]/70 hover:text-white"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[#00C8FF]/35 bg-[#071426]/75 px-3.5 py-1.5 text-xs font-medium text-slate-200 backdrop-blur-md transition-colors hover:border-[#00C8FF]/70 hover:text-white"
             >
               <X className="h-4 w-4" aria-hidden="true" />
               <span>Close</span>
             </button>
           </header>
 
-          <main className="relative z-10 mx-auto flex w-full max-w-xl flex-1 items-center px-4 py-8 sm:px-5 sm:py-10">
-            <div className="relative w-full overflow-hidden rounded-3xl border border-[#00C8FF]/35 bg-[#0B1424]/92 p-6 shadow-[0_0_55px_-10px_rgba(0,168,255,0.48)] backdrop-blur-2xl sm:p-9">
+          <main className="relative z-10 mx-auto flex w-full max-w-lg flex-1 items-center px-4 py-8 sm:px-5 sm:py-10">
+            <div className="relative w-full overflow-hidden rounded-3xl border border-[#00C8FF]/40 bg-[#071426]/68 p-6 shadow-[0_0_60px_-10px_rgba(0,168,255,0.5)] backdrop-blur-xl sm:p-9">
               {/* Top glowing hairline beam */}
               <div
                 aria-hidden="true"
