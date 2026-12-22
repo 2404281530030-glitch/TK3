@@ -380,4 +380,36 @@ describe("architecture, media policy & bundle security", () => {
     expect(authSrc).toContain("startGoogleOAuthRedirect");
     expect(oauthSrc).toContain('provider: "google"');
   });
+
+  test("auth route merges one-shot twilight campus reveal that stops permanently after ending", () => {
+    for (const rel of [
+      "public/auth-campus-reveal.mp4",
+      "public/auth-campus-reveal.webm",
+      "public/img/auth-campus-end.webp",
+      "public/img/auth-campus-poster.webp",
+    ]) {
+      expect(fs.existsSync(path.join(ROOT, rel))).toBe(true);
+    }
+
+    const sizeCheck = checkPublicSizes({ strictVideo: true });
+    expect(sizeCheck.violations).toEqual([]);
+
+    const showcaseSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/auth/AuthCampusShowcase.tsx"),
+      "utf8",
+    );
+    const authSrc = fs.readFileSync(path.join(ROOT, "src/routes/auth.tsx"), "utf8");
+
+    expect(showcaseSrc).toContain("autoPlay");
+    expect(showcaseSrc).toContain("muted");
+    expect(showcaseSrc).toContain("playsInline");
+    expect(showcaseSrc).not.toMatch(/\bloop\b/);
+    expect(showcaseSrc).toContain("settlePlayback");
+    expect(showcaseSrc).toContain("auth-showcase-mask");
+    expect(showcaseSrc).toContain("/img/auth-campus-end.webp");
+
+    expect(authSrc).toContain("AuthCampusShowcase");
+    expect(authSrc).toContain("startGoogleOAuthRedirect");
+    expect(authSrc).toContain("noindex");
+  });
 });
