@@ -38,6 +38,7 @@ export function MyEvent({
   team,
   roster,
   myId,
+  canLeave = true,
   onChange,
 }: {
   reg: Reg;
@@ -45,6 +46,7 @@ export function MyEvent({
   team?: Team | undefined;
   roster: Roster[];
   myId: string;
+  canLeave?: boolean;
   onChange: () => void;
 }) {
   const [teamName, setTeamName] = useState("");
@@ -122,17 +124,19 @@ export function MyEvent({
                 {ev?.title ?? reg.event_slug}
               </h3>
             </div>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              disabled={busyAction}
-              onClick={() => setConfirmLeave(true)}
-              aria-label={`Leave ${ev?.title ?? reg.event_slug}`}
-              className="min-h-11 min-w-11 shrink-0 rounded-xl text-muted-foreground hover:text-destructive"
-            >
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-            </Button>
+            {canLeave && (
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                disabled={busyAction}
+                onClick={() => setConfirmLeave(true)}
+                aria-label={`Leave ${ev?.title ?? reg.event_slug}`}
+                className="min-h-11 min-w-11 shrink-0 rounded-xl text-muted-foreground hover:text-destructive"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            )}
           </div>
 
           {dateMeta && ev && (

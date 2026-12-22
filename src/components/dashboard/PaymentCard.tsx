@@ -21,6 +21,7 @@ import { createFeeOrder, syncFeePayment, verifyFeePayment } from "@/lib/payments
 import { loadRazorpay } from "@/lib/load-razorpay";
 import { DEFAULT_LOGO_PATH, DEFAULT_SITE_NAME, formatKolkataDateTime } from "@/lib/date-utils";
 import { buildFeeReceiptData, downloadFeeReceiptPng } from "@/lib/receipt";
+import type { PublicEvent } from "@/lib/types/events";
 import { isValidCollegeName } from "@/lib/validation/profile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,7 +35,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { uiMessages } from "@/config/messages";
 import { DashboardCardError, DashboardCardSkeleton } from "./CardStateShell";
-import type { Participant } from "./types";
+import type { Participant, PassCapabilities } from "./types";
 
 type CheckoutUiState = "idle" | "verifying" | "pending_confirmation" | "failed";
 
@@ -68,6 +69,10 @@ export function PaymentCard({
   onReceiptOpenChange,
   onRetrySettings,
   onPaymentConfirmed,
+  passCapabilities,
+  standaloneEvents = [],
+  selectedTrackEventSlug = null,
+  basePassEventCount,
 }: {
   me: Participant;
   feeAmount: number;
@@ -83,6 +88,10 @@ export function PaymentCard({
   onReceiptOpenChange?: ((open: boolean) => void) | undefined;
   onRetrySettings: () => void;
   onPaymentConfirmed: () => void;
+  passCapabilities?: PassCapabilities | undefined;
+  standaloneEvents?: readonly PublicEvent[] | undefined;
+  selectedTrackEventSlug?: string | null | undefined;
+  basePassEventCount?: number | undefined;
 }) {
   const createOrder = useServerFn(createFeeOrder);
   const verify = useServerFn(verifyFeePayment);
@@ -95,11 +104,43 @@ export function PaymentCard({
   const [showCouponInput, setShowCouponInput] = useState(false);
   const [orderSummary, setOrderSummary] = useState<OrderQuoteSummary | null>(null);
   const [internalReceiptOpen, setInternalReceiptOpen] = useState(false);
+  const [checkoutTrack, setCheckoutTrack] = useState<string>("base");
   const attemptKeyRef = useRef<string>(makeAttemptKey());
   const isReceiptOpen = receiptOpen ?? internalReceiptOpen;
   const setReceiptOpen = onReceiptOpenChange ?? setInternalReceiptOpen;
 
+  const standaloneList = useMemo(
+    () => standaloneEvents.filter((e) => e.includedInBasePass === false),
+    [standaloneEvents],
+  );
+
+  useEffect(() => {
+    if (!selectedTrackEventSlug) return;
+    if (standaloneList.some((e) => e.slug === selectedTrackEventSlug)) {
+      setCheckoutTrack(selectedTrackEventSlug);
+      setOrderSummary(null);
+      setActionError(null);
+      attemptKeyRef.current = makeAttemptKey();
+    }
+  }, [selectedTrackEventSlug, standaloneList]);
+
   const paid = me.payment_status === "paid";
+  const hasBasePass = passCapabilities ? passCapabilities.hasBasePass : paid;
+  const paidStandaloneIds = useMemo(
+    () => new Set(passCapabilities?.paidEventIds ?? []),
+    [passCapabilities],
+  );
+  const unpaidStandalone = useMemo(
+    () => standaloneList.filter((e) => !paidStandaloneIds.has(e.id)),
+    [standaloneList, paidStandaloneIds],
+  );
+  const selectedStandalone = useMemo(
+    () =>
+      checkoutTrack !== "base"
+        ? (standaloneList.find((e) => e.slug === checkoutTrack) ?? null)
+        : null,
+    [checkoutTrack, standaloneList],
+  );
   const profileDone = Boolean(me.profile_completed) && isValidCollegeName(me.college ?? "");
   const previewMode = Boolean(import.meta.env.DEV && isDevPreview);
   const activeOrderId = orderSummary?.orderId ?? me.razorpay_order_id ?? null;
@@ -201,8 +242,14 @@ export function PaymentCard({
     }
   };
 
-  const pay = async () => {
+  const pay = async (explicitStandalone?: PublicEvent | null) => {
     if (busy) return;
+    const targetEv = explicitStandalone === undefined ? selectedStandalone : explicitStandalone;
+    if (targetEv && targetEv.feeAmount <= 0) {
+      toast.error(`${targetEv.title} fee is not configured yet. Contact the organisers.`);
+      return;
+    }
+
     setBusy(true);
     setActionError(null);
     setCheckoutState("idle");
@@ -213,8 +260,10 @@ export function PaymentCard({
       if (!ok) throw new Error("Could not load Razorpay. Check your connection.");
       const o = await createOrder({
         data: {
+          includeBasePass: !targetEv,
+          eventIds: targetEv ? [targetEv.id] : [],
           couponCode: trimmedCoupon || undefined,
-          idempotencyKey: attemptKeyRef.current,
+          idempotencyKey: explicitStandalone ? makeAttemptKey() : attemptKeyRef.current,
         },
       });
       setOrderSummary({
@@ -247,7 +296,9 @@ export function PaymentCard({
         currency: "INR",
         order_id: o.orderId,
         name: festivalTitle || "Techkriti 3.0",
-        description: `Festival Pass · Up to ${maxEvents} Events`,
+        description: targetEv
+          ? `${targetEv.title} · Standalone Registration`
+          : `Festival Pass · Up to ${maxEvents} Events`,
         ...(resolvedLogo ? { image: resolvedLogo } : {}),
         prefill: { name: o.name, email: o.email, contact: o.phone },
         theme: {
@@ -438,19 +489,147 @@ export function PaymentCard({
               </Button>
             </div>
           )}
+
+          {!hasBasePass && (
+            <div className="rounded-2xl border border-primary/25 bg-primary/5 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="mb-0 text-sm font-semibold text-foreground">
+                    Unlock Other Events · Base Festival Pass
+                  </p>
+                  <p className="mb-0 mt-0.5 text-xs text-muted-foreground">
+                    Your current payment covers only standalone registration. Pay ₹{feeAmount} to
+                    also join up to {maxEvents}{" "}
+                    {typeof basePassEventCount === "number"
+                      ? `of ${basePassEventCount} fest events`
+                      : "fest events"}
+                    .
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="hero"
+                  size="sm"
+                  disabled={busy || !registrationsOpen}
+                  onClick={() => void pay(null)}
+                  className="min-h-10 shrink-0 rounded-xl px-4"
+                >
+                  {busy ? "Processing…" : `Pay ₹${feeAmount} · Base Pass`}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {hasBasePass && unpaidStandalone.length > 0 && (
+            <div className="space-y-2.5">
+              {unpaidStandalone.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-background/40 p-4"
+                >
+                  <div>
+                    <p className="mb-0 text-sm font-semibold text-foreground">
+                      Standalone Registration · {ev.title}
+                    </p>
+                    <p className="mb-0 mt-0.5 text-xs text-muted-foreground">
+                      {ev.feeAmount > 0
+                        ? `Separate entry track (₹${ev.feeAmount} ${ev.feeMode === "per_team" ? "per team" : "per person"}) · Does not use your ${maxEvents} Base Pass slots.`
+                        : "Standalone event fee is currently being finalized by organisers."}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || !registrationsOpen || ev.feeAmount <= 0}
+                    onClick={() => void pay(ev)}
+                    className="min-h-10 shrink-0 rounded-xl px-4"
+                  >
+                    {ev.feeAmount > 0
+                      ? busy
+                        ? "Processing…"
+                        : `Pay ₹${ev.feeAmount} & Register`
+                      : "Fee TBA"}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="mt-4 space-y-4">
+          {standaloneList.length > 0 && (
+            <div
+              role="tablist"
+              aria-label="Choose registration track"
+              className="grid gap-2 sm:grid-cols-2"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={checkoutTrack === "base"}
+                onClick={() => {
+                  setCheckoutTrack("base");
+                  setOrderSummary(null);
+                  setActionError(null);
+                  attemptKeyRef.current = makeAttemptKey();
+                }}
+                className={`rounded-xl border p-3 text-left transition-colors ${
+                  checkoutTrack === "base"
+                    ? "border-primary bg-primary/10 text-foreground"
+                    : "border-border/70 bg-background/40 text-muted-foreground hover:border-primary/40"
+                }`}
+              >
+                <p className="mb-0 text-xs font-semibold text-foreground">
+                  Base Pass · Other Events
+                </p>
+                <p className="mb-0 mt-0.5 text-[11px]">
+                  ₹{feeAmount} · Join up to {maxEvents} fest events
+                </p>
+              </button>
+              {standaloneList.map((ev) => (
+                <button
+                  key={ev.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={checkoutTrack === ev.slug}
+                  onClick={() => {
+                    setCheckoutTrack(ev.slug);
+                    setOrderSummary(null);
+                    setActionError(null);
+                    attemptKeyRef.current = makeAttemptKey();
+                  }}
+                  className={`rounded-xl border p-3 text-left transition-colors ${
+                    checkoutTrack === ev.slug
+                      ? "border-primary bg-primary/10 text-foreground"
+                      : "border-border/70 bg-background/40 text-muted-foreground hover:border-primary/40"
+                  }`}
+                >
+                  <p className="mb-0 text-xs font-semibold text-foreground">{ev.title} Only</p>
+                  <p className="mb-0 mt-0.5 text-[11px]">
+                    {ev.feeAmount > 0
+                      ? `₹${ev.feeAmount} ${ev.feeMode === "per_team" ? "per team" : "per person"} · Standalone`
+                      : "Fee TBA"}
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="rounded-2xl border border-border/70 bg-background/50 p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
                 <p className="mb-0 text-xs font-medium text-muted-foreground">
-                  One-time All-Access Festival Pass
+                  {selectedStandalone
+                    ? `Standalone Track · ${selectedStandalone.title}`
+                    : "Base Pass · Covered Fest Events"}
                 </p>
                 <p className="font-display mb-0 mt-0.5 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-                  ₹{feeAmount}
+                  ₹{selectedStandalone ? selectedStandalone.feeAmount : feeAmount}
                   <span className="ml-2 text-xs font-normal text-muted-foreground">
-                    INR · inclusive of gateway taxes
+                    {selectedStandalone
+                      ? `INR · ${selectedStandalone.feeMode === "per_team" ? "per team" : "per person"}`
+                      : "INR · inclusive of gateway taxes"}
                   </span>
                 </p>
               </div>
@@ -463,7 +642,11 @@ export function PaymentCard({
             <div className="mt-3.5 grid gap-2 border-t border-border/60 pt-3.5 text-xs text-muted-foreground sm:grid-cols-2">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-                <span>Join up to {maxEvents} fest events</span>
+                <span>
+                  {selectedStandalone
+                    ? `Direct entry in ${selectedStandalone.title}`
+                    : `Join up to ${maxEvents} fest events`}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <QrCode className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
@@ -569,17 +752,28 @@ export function PaymentCard({
             <Button
               variant="hero"
               size="lg"
-              disabled={!profileDone || busy || !registrationsOpen}
-              onClick={pay}
+              disabled={
+                !profileDone ||
+                busy ||
+                !registrationsOpen ||
+                Boolean(selectedStandalone && selectedStandalone.feeAmount <= 0)
+              }
+              onClick={() => void pay()}
               className="min-h-11 rounded-xl px-7 shadow-md"
             >
               {checkoutState === "verifying"
                 ? "Verifying…"
                 : busy
                   ? "Processing…"
-                  : checkoutState === "failed"
-                    ? `Retry Pay ₹${orderSummary ? Math.round(orderSummary.payablePaise / 100) : feeAmount}`
-                    : `Pay ₹${feeAmount} & Unlock Pass`}
+                  : selectedStandalone
+                    ? selectedStandalone.feeAmount <= 0
+                      ? "Standalone Fee TBA"
+                      : checkoutState === "failed"
+                        ? `Retry Pay ₹${orderSummary ? Math.round(orderSummary.payablePaise / 100) : selectedStandalone.feeAmount}`
+                        : `Pay ₹${selectedStandalone.feeAmount} · ${selectedStandalone.title}`
+                    : checkoutState === "failed"
+                      ? `Retry Pay ₹${orderSummary ? Math.round(orderSummary.payablePaise / 100) : feeAmount}`
+                      : `Pay ₹${feeAmount} & Unlock Pass`}
             </Button>
             {activeOrderId && (
               <Button

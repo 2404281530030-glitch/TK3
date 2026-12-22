@@ -21,6 +21,7 @@ export interface AdminEventRow {
   prize: string | null;
   fee_amount: number;
   fee_mode: FeeMode;
+  included_in_base_pass: boolean;
   seats_total: number | null;
   registration_deadline: string | null;
   coordinator_name: string | null;
@@ -123,6 +124,7 @@ export const ADMIN_EVENT_COLUMNS = [
   "admin_notes",
   "status",
   "sort_order",
+  "included_in_base_pass",
   "version",
   "created_at",
   "updated_at",

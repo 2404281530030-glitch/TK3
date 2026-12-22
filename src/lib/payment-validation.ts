@@ -21,6 +21,7 @@ const COUPON_CODE_RE = /^[A-Za-z0-9_-]{3,32}$/;
 /** Strict order-creation input validator; rejects unexpected client amount/currency/userId tampering. */
 export const createFeeOrderInputSchema = z
   .object({
+    includeBasePass: z.boolean().optional().default(true),
     eventIds: z.array(z.string().uuid()).max(10).optional().default([]),
     couponCode: z
       .string()
@@ -39,7 +40,10 @@ export const createFeeOrderInputSchema = z
         message: "Invalid checkout idempotency key.",
       }),
   })
-  .strict();
+  .strict()
+  .refine((val) => val.includeBasePass || val.eventIds.length > 0, {
+    message: "Select an event or include the Base Pass.",
+  });
 
 export type CreateFeeOrderInput = z.infer<typeof createFeeOrderInputSchema>;
 

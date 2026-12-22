@@ -498,7 +498,7 @@ function AdminConsole({
       if (isCoordinatorOnly) {
         const ev = await fromExtendedTable(supabase as never, "events")
           .select(
-            "id, slug, title, department, type_label, min_team, max_team, fee_amount, seats_total, status, sort_order",
+            "id, slug, title, department, type_label, min_team, max_team, fee_amount, included_in_base_pass, seats_total, status, sort_order",
           )
           .order("sort_order", { ascending: true })
           .order("slug", { ascending: true });
@@ -516,7 +516,7 @@ function AdminConsole({
         supabase.from("teams").select(ADMIN_TEAM_COLUMNS),
         fromExtendedTable(supabase as never, "events")
           .select(
-            "id, slug, title, department, type_label, min_team, max_team, fee_amount, seats_total, status, sort_order",
+            "id, slug, title, department, type_label, min_team, max_team, fee_amount, included_in_base_pass, seats_total, status, sort_order",
           )
           .order("sort_order", { ascending: true })
           .order("slug", { ascending: true }),
@@ -532,6 +532,7 @@ function AdminConsole({
             live_paid_at: string | null;
             test_captured_paise: number;
             quarantined_count: number;
+            is_staff_or_coordinator?: boolean;
           }>,
         })),
         supabase
@@ -549,21 +550,23 @@ function AdminConsole({
       if (ledgerSummaryRes.ok && ledgerSummaryRes.summaries.length > 0) {
         const byUser = new Map(ledgerSummaryRes.summaries.map((s) => [s.user_id, s]));
         setPeople(
-          rawPeople.map((row) => {
-            const summary = byUser.get(row.user_id);
-            if (!summary) return row;
-            return {
-              ...row,
-              payment_status: summary.effective_payment_status,
-              amount_paid: summary.effective_amount_paid,
-              razorpay_order_id: summary.live_order_id,
-              razorpay_payment_id: summary.live_payment_id,
-              paid_at: summary.live_paid_at,
-              test_captured_paise: summary.test_captured_paise,
-              quarantined_count: summary.quarantined_count,
-              ledger_derived: true,
-            };
-          }),
+          rawPeople
+            .filter((row) => !byUser.get(row.user_id)?.is_staff_or_coordinator)
+            .map((row) => {
+              const summary = byUser.get(row.user_id);
+              if (!summary) return row;
+              return {
+                ...row,
+                payment_status: summary.effective_payment_status,
+                amount_paid: summary.effective_amount_paid,
+                razorpay_order_id: summary.live_order_id,
+                razorpay_payment_id: summary.live_payment_id,
+                paid_at: summary.live_paid_at,
+                test_captured_paise: summary.test_captured_paise,
+                quarantined_count: summary.quarantined_count,
+                ledger_derived: true,
+              };
+            }),
         );
       } else {
         setPeople(rawPeople);

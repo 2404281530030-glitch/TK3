@@ -31,6 +31,18 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
+interface PricingEventRow {
+  id: string;
+  slug: string;
+  title: string;
+  department: string;
+  fee_amount: number;
+  fee_mode: "per_person" | "per_team";
+  included_in_base_pass: boolean;
+  status: string;
+  sort_order: number;
+}
+
 interface SettingsDraft {
   eventName: string;
   eventEdition: number;
@@ -108,6 +120,10 @@ export function SiteSettingsManager({ onChanged }: { onChanged?: () => void }) {
   const invalidateCacheFn = useServerFn(invalidatePublicCatalogAdmin);
   const [loadedRow, setLoadedRow] = useState<AdminSettingsRow | null>(null);
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
+  const [pricingEvents, setPricingEvents] = useState<PricingEventRow[]>([]);
+  const [hackathonFee, setHackathonFee] = useState<number>(0);
+  const [hackathonFeeMode, setHackathonFeeMode] = useState<"per_person" | "per_team">("per_person");
+  const [basePassMap, setBasePassMap] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
@@ -120,17 +136,47 @@ export function SiteSettingsManager({ onChanged }: { onChanged?: () => void }) {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await fromExtendedTable(adminClient as never, "settings")
-      .select(ADMIN_SETTINGS_COLUMNS)
-      .eq("id", 1)
-      .maybeSingle();
+    const [settingsRes, eventsRes] = await Promise.all([
+      fromExtendedTable(adminClient as never, "settings")
+        .select(ADMIN_SETTINGS_COLUMNS)
+        .eq("id", 1)
+        .maybeSingle(),
+      fromExtendedTable(adminClient as never, "events")
+        .select(
+          "id, slug, title, department, fee_amount, fee_mode, included_in_base_pass, status, sort_order",
+        )
+        .order("sort_order", { ascending: true })
+        .order("slug", { ascending: true }),
+    ]);
 
-    if (error || !data) {
+    if (settingsRes.error || !settingsRes.data) {
       toast.error("Could not load site settings.");
     } else {
-      const row = data as AdminSettingsRow;
+      const row = settingsRes.data as AdminSettingsRow;
       setLoadedRow(row);
       setDraft(rowToDraft(row));
+    }
+
+    if (!eventsRes.error && Array.isArray(eventsRes.data)) {
+      const evRows = (eventsRes.data as unknown as PricingEventRow[])
+        .filter((ev) => ev.status !== "archived")
+        .map((ev) => ({
+          ...ev,
+          fee_amount: Number(ev.fee_amount ?? 0),
+          fee_mode: ev.fee_mode === "per_team" ? ("per_team" as const) : ("per_person" as const),
+          included_in_base_pass: ev.included_in_base_pass !== false,
+        }));
+      setPricingEvents(evRows);
+      const map: Record<string, boolean> = {};
+      for (const ev of evRows) {
+        map[ev.id] = ev.included_in_base_pass;
+      }
+      setBasePassMap(map);
+      const hack = evRows.find((ev) => ev.slug === "hackathon");
+      if (hack) {
+        setHackathonFee(hack.fee_amount);
+        setHackathonFeeMode(hack.fee_mode);
+      }
     }
     setLoading(false);
   }, []);
@@ -242,9 +288,45 @@ export function SiteSettingsManager({ onChanged }: { onChanged?: () => void }) {
     setLoadedRow(updated);
     setDraft(rowToDraft(updated));
     setConflictRow(null);
+
+    let eventUpdated = false;
+    const hackFeeClamped = Math.max(0, Math.min(50000, Math.trunc(hackathonFee || 0)));
+    for (const ev of pricingEvents) {
+      const nextIncluded = Boolean(basePassMap[ev.id] ?? ev.included_in_base_pass);
+      const isHackathon = ev.slug === "hackathon";
+      const patch: Record<string, unknown> = {};
+      if (nextIncluded !== ev.included_in_base_pass) {
+        patch["included_in_base_pass"] = nextIncluded;
+      }
+      if (isHackathon) {
+        if (hackFeeClamped !== ev.fee_amount) {
+          patch["fee_amount"] = hackFeeClamped;
+        }
+        if (hackathonFeeMode !== ev.fee_mode) {
+          patch["fee_mode"] = hackathonFeeMode;
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        const evUpd = await fromExtendedTable(adminClient as never, "events")
+          .update(patch)
+          .eq("id", ev.id);
+        if (evUpd.error) {
+          toast.error(
+            `Settings saved, but failed updating ${ev.title}: ${mapAdminDbError(evUpd.error)}`,
+          );
+        } else {
+          eventUpdated = true;
+        }
+      }
+    }
+
+    if (eventUpdated) {
+      await load();
+    }
+
     setAuditRefresh((n) => n + 1);
-    void invalidateCacheFn({ data: { scope: "settings" } }).catch(() => {});
-    toast.success("Site settings saved.");
+    void invalidateCacheFn({ data: { scope: eventUpdated ? "all" : "settings" } }).catch(() => {});
+    toast.success("Site settings & pricing rules saved.");
     onChanged?.();
   };
 
@@ -252,9 +334,26 @@ export function SiteSettingsManager({ onChanged }: { onChanged?: () => void }) {
     const payload = buildValidatedPayload();
     if (!payload || !loadedRow) return;
 
+    const hackFeeClamped = Math.max(0, Math.min(50000, Math.trunc(hackathonFee || 0)));
+    const hackRow = pricingEvents.find((ev) => ev.slug === "hackathon");
+    const toggledCount = pricingEvents.filter(
+      (ev) => Boolean(basePassMap[ev.id] ?? ev.included_in_base_pass) !== ev.included_in_base_pass,
+    ).length;
+
     const changes: string[] = [];
     if (payload["fee_amount"] !== loadedRow.fee_amount) {
       changes.push(`base fee from ₹${loadedRow.fee_amount} to ₹${payload["fee_amount"]}`);
+    }
+    if (
+      hackRow &&
+      (hackFeeClamped !== hackRow.fee_amount || hackathonFeeMode !== hackRow.fee_mode)
+    ) {
+      changes.push(
+        `Hackathon fee to ₹${hackFeeClamped} (${hackathonFeeMode === "per_team" ? "per team" : "per person"})`,
+      );
+    }
+    if (toggledCount > 0) {
+      changes.push(`Base Pass eligibility for ${toggledCount} event(s)`);
     }
     if (payload["registrations_open"] !== loadedRow.registrations_open) {
       changes.push(payload["registrations_open"] ? "re-open registrations" : "CLOSE registrations");
@@ -263,7 +362,7 @@ export function SiteSettingsManager({ onChanged }: { onChanged?: () => void }) {
     if (changes.length > 0) {
       setConfirmSensitiveSave({
         payload,
-        summary: `You are about to ${changes.join(" and ")}.`,
+        summary: `You are about to update ${changes.join(", ")}.`,
       });
       return;
     }
@@ -334,7 +433,7 @@ export function SiteSettingsManager({ onChanged }: { onChanged?: () => void }) {
             />
           </div>
           <div>
-            <Label htmlFor="set-max-events">Max events per participant (1–10)</Label>
+            <Label htmlFor="set-max-events">Max Base Pass events per student (1–10)</Label>
             <Input
               id="set-max-events"
               type="number"
@@ -347,6 +446,132 @@ export function SiteSettingsManager({ onChanged }: { onChanged?: () => void }) {
             />
           </div>
         </div>
+
+        {(() => {
+          const hackRow = pricingEvents.find((ev) => ev.slug === "hackathon");
+          if (!hackRow) return null;
+          const hackIncluded = Boolean(basePassMap[hackRow.id]);
+          return (
+            <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-semibold">Hackathon Separate Registration Fee</h4>
+                  <p className="text-xs text-muted-foreground">
+                    Students wanting only {hackRow.title} pay this price without paying the ₹
+                    {draft.feeAmount} Base Pass.
+                  </p>
+                </div>
+                <span className="rounded-full bg-background px-2.5 py-0.5 text-[11px] font-medium border border-border">
+                  {hackIncluded ? "Included in Base Pass" : "Standalone Track"}
+                </span>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="set-hackathon-fee">Hackathon price (₹)</Label>
+                  <Input
+                    id="set-hackathon-fee"
+                    type="number"
+                    min={0}
+                    max={50000}
+                    value={hackathonFee}
+                    onChange={(e) =>
+                      setHackathonFee(Math.max(0, Math.min(50000, Number(e.target.value) || 0)))
+                    }
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="set-hackathon-fee-mode">Hackathon fee mode</Label>
+                  <select
+                    id="set-hackathon-fee-mode"
+                    className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    value={hackathonFeeMode}
+                    onChange={(e) =>
+                      setHackathonFeeMode(e.target.value === "per_team" ? "per_team" : "per_person")
+                    }
+                  >
+                    <option value="per_person">Per person</option>
+                    <option value="per_team">Per team (leader pays once)</option>
+                  </select>
+                </div>
+              </div>
+              {!hackIncluded && hackathonFee <= 0 ? (
+                <p className="text-xs text-amber-600 dark:text-amber-400">
+                  Set Hackathon price above ₹0 before saving so students can pay and register for
+                  Hackathon.
+                </p>
+              ) : null}
+            </div>
+          );
+        })()}
+
+        {pricingEvents.length > 0 ? (
+          <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-semibold">
+                  Events Included in ₹{draft.feeAmount} Base Pass (pick up to {draft.maxEvents})
+                </h4>
+                <p className="text-xs text-muted-foreground">
+                  Checked events unlock when a student pays the Base Pass. Unchecked events require
+                  their own separate payment and do not count toward the {draft.maxEvents}-event
+                  limit.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const next: Record<string, boolean> = {};
+                  for (const ev of pricingEvents) {
+                    next[ev.id] = ev.slug !== "hackathon";
+                  }
+                  setBasePassMap(next);
+                }}
+              >
+                Reset: All except Hackathon
+              </Button>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {pricingEvents.map((ev) => {
+                const checked = Boolean(basePassMap[ev.id]);
+                const effectiveFee = ev.slug === "hackathon" ? hackathonFee : ev.fee_amount;
+                return (
+                  <label
+                    key={ev.id}
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-2.5 text-xs transition-colors ${
+                      checked ? "border-primary/40 bg-primary/5" : "border-border bg-background/70"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        setBasePassMap((prev) => ({
+                          ...prev,
+                          [ev.id]: e.target.checked,
+                        }))
+                      }
+                      className="mt-0.5 h-4 w-4 accent-primary"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium text-foreground">{ev.title}</span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {checked
+                          ? effectiveFee > 0
+                            ? `Base Pass + ₹${effectiveFee}`
+                            : "Covered by Base Pass"
+                          : effectiveFee > 0
+                            ? `Standalone · ₹${effectiveFee}`
+                            : "Standalone · Set fee > ₹0"}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
 
         <p className="rounded bg-muted/60 p-2.5 text-xs text-muted-foreground">
           Legacy fee columns (`team_fee`: ₹{loadedRow.team_fee}, `gaming_fee`: ₹

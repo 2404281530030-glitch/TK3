@@ -45,6 +45,7 @@ export interface DashboardNextStepInput {
   profileCompleted: boolean;
   hasValidCollege?: boolean;
   paid: boolean;
+  hasBasePass?: boolean;
   registrationsOpen: boolean;
   feeAmount: number;
   eventsCount: number;
@@ -102,8 +103,23 @@ export function getDashboardNextStep(input: DashboardNextStepInput): DashboardNe
       key: "pay_fee",
       badge: "Step 2 · Unlock your pass",
       title: `Pay the ₹${input.feeAmount} festival pass fee`,
-      description: `One-time registration unlocks your official festival pass and lets you join up to ${input.maxEvents} events.`,
-      ctaLabel: `Pay ₹${input.feeAmount}`,
+      description: `Choose the ₹${input.feeAmount} Base Pass (up to ${input.maxEvents} fest events) or register separately for Hackathon below.`,
+      ctaLabel: `View payment options`,
+      ctaType: "anchor",
+      ctaTarget: "#payment-card",
+      tone: "sky",
+    };
+  }
+
+  const hasBasePass = input.hasBasePass ?? input.paid;
+  if (!hasBasePass && !input.hasTeamEventWithoutTeam) {
+    return {
+      key: "all_set",
+      badge: "Standalone Pass Active",
+      title: "Hackathon pass confirmed",
+      description:
+        "Your standalone event registration is active. Want to join other fest competitions too? Unlock the Base Pass anytime.",
+      ctaLabel: "Unlock Base Pass",
       ctaType: "anchor",
       ctaTarget: "#payment-card",
       tone: "sky",

@@ -188,6 +188,7 @@ export const eventFormSchema = z
       }),
     feeAmount: z.number().int().min(0, "Fee cannot be negative.").max(50000, "Fee max is ₹50,000."),
     feeMode: z.enum(["per_person", "per_team"]).default("per_person"),
+    includedInBasePass: z.boolean().default(true),
     seatsTotal: z
       .number()
       .int()

@@ -17,6 +17,7 @@ import {
 } from "@/lib/admin-ops.functions";
 import { COURSE_OPTIONS, SEMESTER_OPTIONS, YEAR_OPTIONS } from "@/config/profile-options";
 import { downloadCsv } from "@/lib/csv";
+import { downloadEntryRosterPdf } from "@/lib/pdf-roster";
 import { formatKolkataDateTime } from "@/lib/date-utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -361,6 +362,52 @@ export function UsersManager({
           >
             <Download className="h-4 w-4" />
             Export CSV ({filtered.length})
+          </Button>
+          <Button
+            type="button"
+            variant="hero"
+            onClick={() => {
+              const scopeParts = [
+                collegeFilter === "all"
+                  ? "College: All"
+                  : collegeFilter === "__missing__"
+                    ? "College: Missing"
+                    : `College: ${collegeFilter}`,
+                eventFilter === "all" ? "Event: All" : `Event: ${eventTitle(eventFilter)}`,
+                status === "all" ? "Status: All" : `Status: ${status}`,
+              ];
+              downloadEntryRosterPdf({
+                title: "Techkriti 3.0 - Offline Gate Entry Roster",
+                filterSummary: scopeParts.join(" | "),
+                filename: `techkriti-entry-${collegeFilter === "all" ? "all-colleges" : collegeFilter}-${eventFilter === "all" ? "all-events" : eventFilter}.pdf`,
+                rows: filtered.map((p) => {
+                  const userRegs = userEventSlugs.get(p.user_id) ?? [];
+                  const evNames = userRegs.map((r) => eventTitle(r.event_slug)).join(", ");
+                  const acad = [p.course, p.branch, p.year].filter(Boolean).join(" / ") || "-";
+                  const payLabel =
+                    p.payment_status === "paid"
+                      ? `PAID Rs.${p.amount_paid}`
+                      : p.payment_status === "refunded"
+                        ? "REFUND"
+                        : "PENDING";
+                  return {
+                    participantCode: p.participant_code,
+                    fullName: p.full_name || "Unnamed",
+                    email: p.email,
+                    phone: p.phone || "-",
+                    college: p.college || "Missing college",
+                    academicLabel: acad,
+                    eventsLabel: evNames || "No events joined",
+                    paymentLabel: payLabel,
+                  };
+                }),
+              });
+            }}
+            disabled={!filtered.length}
+            className="gap-2"
+          >
+            <Download className="h-4 w-4" />
+            Entry PDF ({filtered.length})
           </Button>
         </CardContent>
       </Card>

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { performSignOut } from "@/lib/auth-actions";
 import { DEFAULT_SITE_NAME } from "@/lib/date-utils";
+import { getMyPassCapabilities } from "@/lib/payments.functions";
 import { getMyProfile } from "@/lib/profile";
 import { formatEditionLabel } from "@/lib/types/events";
 import { isValidCollegeName } from "@/lib/validation/profile";
@@ -41,7 +42,7 @@ import {
   isDashboardDevPreview,
   type DashboardDevPreviewPreset,
 } from "@/components/dashboard/dev-preview";
-import type { Invite, Reg, Roster, Team } from "@/components/dashboard/types";
+import type { Invite, PassCapabilities, Reg, Roster, Team } from "@/components/dashboard/types";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   headers: privateNoStoreHeaders,
@@ -117,6 +118,7 @@ function Dashboard() {
 
   const devPreview = import.meta.env.DEV && isDashboardDevPreview();
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const [selectedStandaloneSlug, setSelectedStandaloneSlug] = useState<string | null>(null);
   const [devPreset, setDevPreset] = useState<DashboardDevPreviewPreset>(() =>
     import.meta.env.DEV ? getDevPreviewPreset() : "paid",
   );
@@ -157,6 +159,14 @@ function Dashboard() {
     retry: 1,
   });
 
+  const passCapsQuery = useQuery({
+    queryKey: ["student", user.id, "pass-capabilities"],
+    queryFn: () => getMyPassCapabilities(),
+    enabled: !devPreview,
+    staleTime: 15_000,
+    retry: 1,
+  });
+
   const events = useMemo(
     () => (devData ? devData.events : (eventsQuery.data ?? [])),
     [devData, eventsQuery.data],
@@ -188,6 +198,18 @@ function Dashboard() {
     () => (devData ? devData.invites : (invitesQuery.data ?? [])),
     [devData, invitesQuery.data],
   );
+  const standaloneEvents = useMemo(
+    () => events.filter((e) => e.includedInBasePass === false),
+    [events],
+  );
+  const basePassEventCount = useMemo(
+    () => events.filter((e) => e.includedInBasePass !== false).length,
+    [events],
+  );
+  const basePassRegs = useMemo(
+    () => regs.filter((r) => eventMap.get(r.event_slug)?.includedInBasePass !== false),
+    [regs, eventMap],
+  );
 
   const refreshStudentData = useCallback(() => {
     if (devPreview) return;
@@ -195,7 +217,8 @@ function Dashboard() {
     void regsTeamsQuery.refetch();
     void invitesQuery.refetch();
     void eventsQuery.refetch();
-  }, [devPreview, profileQuery, regsTeamsQuery, invitesQuery, eventsQuery]);
+    void passCapsQuery.refetch();
+  }, [devPreview, profileQuery, regsTeamsQuery, invitesQuery, eventsQuery, passCapsQuery]);
 
   const selectDevPreset = useCallback((preset: DashboardDevPreviewPreset) => {
     if (!import.meta.env.DEV || typeof window === "undefined") return;
@@ -304,6 +327,10 @@ function Dashboard() {
   const hasValidCollege = isValidCollegeName(me.college ?? "");
   const profileUnlocked = profileDone && hasValidCollege;
   const paid = me.payment_status === "paid";
+  const passCapabilities: PassCapabilities | undefined = devData
+    ? { hasBasePass: paid, paidEventIds: [], paidEventSlugs: [] }
+    : passCapsQuery.data;
+  const hasBasePass = passCapabilities ? passCapabilities.hasBasePass : paid;
   const completion = computeProfileCompletion(me);
   const hasTeamEventWithoutTeam = regs.some(
     (reg) => !reg.team_id && Boolean(eventMap.get(reg.event_slug)?.isTeam),
@@ -312,6 +339,7 @@ function Dashboard() {
     profileCompleted: profileDone,
     hasValidCollege,
     paid,
+    hasBasePass,
     registrationsOpen,
     feeAmount,
     eventsCount: regs.length,
@@ -423,6 +451,10 @@ function Dashboard() {
                 onReceiptOpenChange={setReceiptOpen}
                 onRetrySettings={() => void settingsQuery.refetch()}
                 onPaymentConfirmed={refreshStudentData}
+                passCapabilities={passCapabilities}
+                standaloneEvents={standaloneEvents}
+                selectedTrackEventSlug={selectedStandaloneSlug}
+                basePassEventCount={basePassEventCount}
               />
 
               <TeamInvitesSection
@@ -449,7 +481,10 @@ function Dashboard() {
                       </h2>
                     </div>
                     <span className="text-xs font-medium text-muted-foreground sm:text-sm">
-                      {regs.length} / {maxEvents} selected
+                      {basePassRegs.length} / {maxEvents} base pass slots
+                      {regs.length > basePassRegs.length
+                        ? ` · +${regs.length - basePassRegs.length} standalone`
+                        : ""}
                     </span>
                   </div>
 
@@ -473,21 +508,26 @@ function Dashboard() {
                     />
                   ) : (
                     <div className="grid gap-4 md:grid-cols-2">
-                      {regs.map((r) => (
-                        <MyEvent
-                          key={r.id}
-                          reg={r}
-                          ev={eventMap.get(r.event_slug)}
-                          team={r.team_id ? teams[r.team_id] : undefined}
-                          roster={r.team_id ? (rosters[r.team_id] ?? []) : []}
-                          myId={me.user_id}
-                          onChange={refreshStudentData}
-                        />
-                      ))}
+                      {regs.map((r) => {
+                        const evMeta = eventMap.get(r.event_slug);
+                        return (
+                          <MyEvent
+                            key={r.id}
+                            reg={r}
+                            ev={evMeta}
+                            team={r.team_id ? teams[r.team_id] : undefined}
+                            roster={r.team_id ? (rosters[r.team_id] ?? []) : []}
+                            myId={me.user_id}
+                            canLeave={evMeta?.includedInBasePass !== false}
+                            onChange={refreshStudentData}
+                          />
+                        );
+                      })}
                     </div>
                   )}
 
-                  {regs.length < maxEvents && (
+                  {((hasBasePass && basePassRegs.length < maxEvents) ||
+                    standaloneEvents.some((e) => !regs.some((r) => r.event_slug === e.slug))) && (
                     <BrowseEvents
                       events={events}
                       loading={devPreview ? false : eventsQuery.isLoading}
@@ -495,6 +535,15 @@ function Dashboard() {
                       onRetry={() => void eventsQuery.refetch()}
                       taken={regs.map((r) => r.event_slug)}
                       registrationsOpen={registrationsOpen}
+                      hasBasePass={hasBasePass}
+                      baseLimitReached={basePassRegs.length >= maxEvents}
+                      paidEventIds={passCapabilities?.paidEventIds ?? []}
+                      onPayStandalone={(ev) => {
+                        setSelectedStandaloneSlug(ev.slug);
+                        document
+                          .getElementById("payment-card")
+                          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                      }}
                       onChange={refreshStudentData}
                     />
                   )}

@@ -117,7 +117,9 @@ function EventTileBack({
             )}
             {event.feeAmount > 0 && (
               <span className="rounded-full border border-primary/35 px-2 py-0.5 font-medium text-primary">
-                +₹{event.feeAmount} {event.feeMode === "per_team" ? "/ team" : "/ person"}
+                {event.includedInBasePass === false ? "" : "+"}₹{event.feeAmount}{" "}
+                {event.feeMode === "per_team" ? "/ team" : "/ person"}
+                {event.includedInBasePass === false ? " · Standalone" : ""}
               </span>
             )}
           </div>

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Building2,
   CalendarDays,
@@ -19,6 +19,7 @@ import {
   type AdminTeamRecord,
 } from "@/lib/admin-analytics";
 import { downloadCsv } from "@/lib/csv";
+import { downloadEntryRosterPdf } from "@/lib/pdf-roster";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -44,6 +45,91 @@ export function ReportsManager({
   );
   const summary = useMemo(() => buildPaymentBreakdown(people), [people]);
   const titleMap = useMemo(() => new Map(eventsMeta.map((e) => [e.slug, e.title])), [eventsMeta]);
+
+  const [pdfCollege, setPdfCollege] = useState<string>("all");
+  const [pdfEvent, setPdfEvent] = useState<string>("all");
+  const [pdfStatus, setPdfStatus] = useState<"all" | "paid" | "pending">("all");
+
+  const distinctCollegeOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of people) {
+      const clean = (p.college ?? "").trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (!map.has(key)) map.set(key, clean);
+    }
+    return [...map.values()].sort((a, b) => a.localeCompare(b));
+  }, [people]);
+
+  const pdfEventMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const r of regs) {
+      const list = map.get(r.user_id) ?? [];
+      list.push(r.event_slug);
+      map.set(r.user_id, list);
+    }
+    return map;
+  }, [regs]);
+
+  const pdfMatchedPeople = useMemo(() => {
+    const targetCol = pdfCollege.toLowerCase();
+    return people
+      .filter((p) => {
+        if (pdfStatus !== "all" && p.payment_status !== pdfStatus) return false;
+        const cleanCol = (p.college ?? "").trim();
+        if (pdfCollege === "__missing__") {
+          if (cleanCol !== "") return false;
+        } else if (pdfCollege !== "all") {
+          if (cleanCol.toLowerCase() !== targetCol) return false;
+        }
+        if (pdfEvent !== "all") {
+          const joined = pdfEventMap.get(p.user_id) ?? [];
+          if (!joined.includes(pdfEvent)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (a.full_name || "").localeCompare(b.full_name || ""));
+  }, [people, pdfCollege, pdfEvent, pdfStatus, pdfEventMap]);
+
+  const handleDownloadPdfRoster = () => {
+    const collegeLabel =
+      pdfCollege === "all"
+        ? "All Colleges"
+        : pdfCollege === "__missing__"
+          ? "Missing College"
+          : pdfCollege;
+    const eventLabel = pdfEvent === "all" ? "All Events" : (titleMap.get(pdfEvent) ?? pdfEvent);
+    const statusLabel =
+      pdfStatus === "paid" ? "Paid Only" : pdfStatus === "pending" ? "Pending Only" : "All Status";
+
+    downloadEntryRosterPdf({
+      title: "Techkriti 3.0 - Offline Gate Entry Roster",
+      filterSummary: `College: ${collegeLabel} | Event: ${eventLabel} | Status: ${statusLabel}`,
+      filename: `techkriti-gate-roster-${pdfCollege === "all" ? "all-colleges" : pdfCollege}-${pdfEvent === "all" ? "all-events" : pdfEvent}.pdf`,
+      rows: pdfMatchedPeople.map((p) => {
+        const joinedSlugs = pdfEventMap.get(p.user_id) ?? [];
+        const eventsLabel =
+          joinedSlugs.map((slug) => titleMap.get(slug) ?? slug).join(", ") || "No events joined";
+        const acad = [p.course, p.branch, p.year].filter(Boolean).join(" / ") || "-";
+        const payLabel =
+          p.payment_status === "paid"
+            ? `PAID Rs.${p.amount_paid}`
+            : p.payment_status === "refunded"
+              ? "REFUND"
+              : "PENDING";
+        return {
+          participantCode: p.participant_code,
+          fullName: p.full_name || "Unnamed",
+          email: p.email,
+          phone: p.phone || "-",
+          college: (p.college ?? "").trim() || "Missing college",
+          academicLabel: acad,
+          eventsLabel,
+          paymentLabel: payLabel,
+        };
+      }),
+    });
+  };
   const personMap = useMemo(() => new Map(people.map((p) => [p.user_id, p])), [people]);
 
   const reports = [
@@ -204,6 +290,68 @@ export function ReportsManager({
             before download.
           </CardDescription>
         </CardHeader>
+      </Card>
+
+      <Card className="border-primary/25 bg-card shadow-xs">
+        <CardHeader className="pb-3">
+          <CardTitle className="font-display flex items-center gap-2 text-base">
+            <Download className="h-4 w-4 text-primary" />
+            Offline Gate-Entry PDF Roster (By College or Event)
+          </CardTitle>
+          <CardDescription>
+            Download a printable A4 backup participant list for gate coordinators in case the
+            network or server goes down during check-in.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap items-center gap-3">
+          <select
+            aria-label="PDF College filter"
+            value={pdfCollege}
+            onChange={(e) => setPdfCollege(e.target.value)}
+            className="h-9 max-w-[260px] rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value="all">All Colleges ({distinctCollegeOptions.length})</option>
+            <option value="__missing__">Missing college</option>
+            {distinctCollegeOptions.map((col) => (
+              <option key={col} value={col}>
+                {col}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="PDF Event filter"
+            value={pdfEvent}
+            onChange={(e) => setPdfEvent(e.target.value)}
+            className="h-9 max-w-[240px] rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value="all">All Events ({eventsMeta.length})</option>
+            {eventsMeta.map((ev) => (
+              <option key={ev.slug} value={ev.slug}>
+                {ev.title}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="PDF Payment filter"
+            value={pdfStatus}
+            onChange={(e) => setPdfStatus(e.target.value as "all" | "paid" | "pending")}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value="all">All Payment Statuses</option>
+            <option value="paid">Paid Only</option>
+            <option value="pending">Pending Only</option>
+          </select>
+          <Button
+            type="button"
+            variant="hero"
+            disabled={pdfMatchedPeople.length === 0}
+            onClick={handleDownloadPdfRoster}
+            className="gap-2"
+          >
+            <Download className="h-4 w-4" />
+            Download PDF ({pdfMatchedPeople.length})
+          </Button>
+        </CardContent>
       </Card>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

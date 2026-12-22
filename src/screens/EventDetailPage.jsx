@@ -90,15 +90,26 @@ function EventDetailPage({ loadError = false }) {
         : "Individual",
     },
     ...(event.prize ? [{ icon: Trophy, label: "Prize", value: event.prize }] : []),
-    ...(event.feeAmount > 0
+    ...(event.includedInBasePass === false
       ? [
           {
             icon: IndianRupee,
-            label: "Extra event fee",
-            value: `₹${event.feeAmount} (${event.feeMode === "per_team" ? "per team" : "per person"})`,
+            label: "Standalone fee",
+            value:
+              event.feeAmount > 0
+                ? `₹${event.feeAmount} (${event.feeMode === "per_team" ? "per team" : "per person"})`
+                : "Standalone pass",
           },
         ]
-      : []),
+      : event.feeAmount > 0
+        ? [
+            {
+              icon: IndianRupee,
+              label: "Extra event fee",
+              value: `₹${event.feeAmount} (${event.feeMode === "per_team" ? "per team" : "per person"})`,
+            },
+          ]
+        : []),
   ];
 
   return (

@@ -23,6 +23,7 @@ export interface PublicEvent {
   prize: string | null;
   feeAmount: number;
   feeMode: FeeMode;
+  includedInBasePass: boolean;
   seatsTotal: number | null;
   seatsLeft: number | null;
   registrationDeadline: string | null;
@@ -173,6 +174,7 @@ export function normalizePublicEvent(raw: unknown): PublicEvent {
     prize: asNullableString(row["prize"]),
     feeAmount: Math.max(0, asInt(row["fee_amount"], 0)),
     feeMode: row["fee_mode"] === "per_team" ? "per_team" : "per_person",
+    includedInBasePass: asBool(row["included_in_base_pass"], true),
     seatsTotal: asNullableInt(row["seats_total"]),
     seatsLeft: asNullableInt(row["seats_left"]),
     registrationDeadline: asNullableString(row["registration_deadline"]),

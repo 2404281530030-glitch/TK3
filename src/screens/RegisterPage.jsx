@@ -127,8 +127,8 @@ function RegisterPage() {
             ₹{baseFee}
           </p>
           <p className="mt-2 text-sm text-muted-foreground">
-            per person · covers up to {maxEvents} events (select events may list an additional
-            add-on fee)
+            per person · covers up to {maxEvents} Base Pass events (Hackathon and standalone events
+            have their own direct pass)
           </p>
           <ul className="mt-6 space-y-2 text-left text-sm">
             {[
@@ -159,7 +159,7 @@ function RegisterPage() {
         <div className="glass mt-12 rounded-3xl border border-primary/25 p-8">
           <p className="section-eyebrow">Event-specific fees</p>
           <h2 className="font-display mt-2 text-2xl font-bold">
-            Special events with additional entry fee
+            Standalone &amp; special-fee events
           </h2>
           <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {extraFeeEvents.map((ev) => (
@@ -171,7 +171,9 @@ function RegisterPage() {
               >
                 <p className="font-display font-semibold">{ev.title}</p>
                 <p className="mt-1 text-sm text-primary">
-                  +₹{ev.feeAmount} ({ev.feeMode === "per_team" ? "per team" : "per person"})
+                  {ev.includedInBasePass === false ? "" : "+"}₹{ev.feeAmount} (
+                  {ev.feeMode === "per_team" ? "per team" : "per person"})
+                  {ev.includedInBasePass === false ? " · Standalone pass" : ""}
                 </p>
               </Link>
             ))}

@@ -16,6 +16,11 @@ export function BrowseEvents({
   onRetry,
   taken,
   registrationsOpen = true,
+  hasBasePass = true,
+  baseLimitReached = false,
+  paidEventIds = [],
+  payingSlug = null,
+  onPayStandalone,
   onChange,
 }: {
   events: readonly PublicEvent[];
@@ -24,11 +29,20 @@ export function BrowseEvents({
   onRetry: () => void;
   taken: string[];
   registrationsOpen?: boolean;
+  hasBasePass?: boolean;
+  baseLimitReached?: boolean;
+  paidEventIds?: string[];
+  payingSlug?: string | null;
+  onPayStandalone?: ((ev: PublicEvent) => Promise<void> | void) | undefined;
   onChange: () => void;
 }) {
   const [teamNames, setTeamNames] = useState<Record<string, string>>({});
   const [joiningSlug, setJoiningSlug] = useState<string | null>(null);
-  const available = events.filter((e) => !taken.includes(e.slug));
+  const available = events.filter(
+    (e) =>
+      !taken.includes(e.slug) &&
+      (e.includedInBasePass === false || (hasBasePass && !baseLimitReached)),
+  );
 
   const join = async (slug: string, team: boolean) => {
     if (!registrationsOpen) return;
@@ -87,7 +101,9 @@ export function BrowseEvents({
             const dlMeta = deadlineState(e.registrationDeadline);
             const blocked = !registrationsOpen || seatMeta.full || dlMeta.closed;
             const dateMeta = formatEventDate(e.startsAt, e.endsAt);
-            const busy = joiningSlug === e.slug;
+            const busy = joiningSlug === e.slug || payingSlug === e.slug;
+            const isStandalone = e.includedInBasePass === false;
+            const isStandalonePaid = isStandalone && paidEventIds.includes(e.id);
 
             return (
               <div
@@ -114,6 +130,11 @@ export function BrowseEvents({
                   <p className="mb-0 mt-1 text-xs text-muted-foreground">
                     {dateMeta.dayLabel} · {e.isTeam ? `Team up to ${e.maxTeam}` : "Solo"}
                     {seatMeta.label ? ` · ${seatMeta.label}` : ""}
+                    {isStandalone
+                      ? e.feeAmount > 0
+                        ? ` · Standalone ₹${e.feeAmount}${e.feeMode === "per_team" ? " / team" : ""}`
+                        : " · Standalone Event"
+                      : " · Included in Base Pass"}
                   </p>
                 </div>
                 {blocked ? (
@@ -124,6 +145,25 @@ export function BrowseEvents({
                         ? "Seats full"
                         : "Deadline passed"}
                   </Button>
+                ) : isStandalone && !isStandalonePaid ? (
+                  e.feeAmount <= 0 ? (
+                    <Button type="button" size="sm" disabled className="mt-4 min-h-11 w-full">
+                      Fee TBA by organisers
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="hero"
+                      disabled={busy || !onPayStandalone}
+                      onClick={() => void onPayStandalone?.(e)}
+                      className="mt-4 min-h-11 w-full rounded-xl"
+                    >
+                      {busy
+                        ? "Opening checkout…"
+                        : `Pay ₹${e.feeAmount}${e.feeMode === "per_team" ? " / team" : ""} & Register`}
+                    </Button>
+                  )
                 ) : e.isTeam ? (
                   <div className="mt-4 flex gap-2">
                     <Input

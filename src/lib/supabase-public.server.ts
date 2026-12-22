@@ -45,6 +45,7 @@ export const EVENTS_PUBLIC_COLUMNS = [
   "coordinator_phone",
   "coordinator_email",
   "sort_order",
+  "included_in_base_pass",
 ].join(", ");
 
 export const SETTINGS_PUBLIC_COLUMNS = [

@@ -2,6 +2,12 @@ import type { ParticipantProfile } from "@/lib/supabase-extended";
 
 export type Participant = ParticipantProfile;
 
+export interface PassCapabilities {
+  hasBasePass: boolean;
+  paidEventIds: string[];
+  paidEventSlugs: string[];
+}
+
 export type Reg = {
   id: string;
   event_slug: string;

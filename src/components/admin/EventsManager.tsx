@@ -80,6 +80,7 @@ interface EventDraftState {
   prize: string;
   feeAmount: number;
   feeMode: "per_person" | "per_team";
+  includedInBasePass: boolean;
   seatsTotal: string;
   coordinatorName: string;
   coordinatorPhone: string;
@@ -111,6 +112,7 @@ function emptyDraft(defaultDept: string, nextSort: number): EventDraftState {
     prize: "",
     feeAmount: 0,
     feeMode: "per_person",
+    includedInBasePass: true,
     seatsTotal: "",
     coordinatorName: "",
     coordinatorPhone: "",
@@ -143,6 +145,7 @@ function rowToDraft(row: AdminEventRow): EventDraftState {
     prize: row.prize ?? "",
     feeAmount: row.fee_amount ?? 0,
     feeMode: row.fee_mode === "per_team" ? "per_team" : "per_person",
+    includedInBasePass: row.included_in_base_pass !== false,
     seatsTotal: typeof row.seats_total === "number" ? String(row.seats_total) : "",
     coordinatorName: row.coordinator_name ?? "",
     coordinatorPhone: row.coordinator_phone ?? "",
@@ -329,6 +332,7 @@ export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerPro
       prize: draft.prize || null,
       feeAmount: draft.feeAmount,
       feeMode: draft.feeMode,
+      includedInBasePass: draft.includedInBasePass,
       seatsTotal: seatsNum,
       registrationDeadline: fromKolkataDateTimeLocalInput(draft.deadlineLocal),
       coordinatorName: draft.coordinatorName || null,
@@ -366,6 +370,7 @@ export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerPro
       prize: v.prize,
       fee_amount: v.feeAmount,
       fee_mode: v.feeMode,
+      included_in_base_pass: v.includedInBasePass,
       seats_total: v.seatsTotal,
       registration_deadline: v.registrationDeadline,
       coordinator_name: v.coordinatorName,
@@ -436,7 +441,9 @@ export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerPro
     if (editingRow) {
       const existingRegCount = regCounts.get(editingRow.slug) ?? 0;
       const feeChanged =
-        dbRow["fee_amount"] !== editingRow.fee_amount || dbRow["fee_mode"] !== editingRow.fee_mode;
+        dbRow["fee_amount"] !== editingRow.fee_amount ||
+        dbRow["fee_mode"] !== editingRow.fee_mode ||
+        dbRow["included_in_base_pass"] !== editingRow.included_in_base_pass;
       if (existingRegCount > 0 && feeChanged) {
         setPendingFeeSavePayload({ dbRow, forceOverwrite: false });
         return;
@@ -617,7 +624,13 @@ export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerPro
                     </td>
                     <td className="p-3 text-xs">{row.department}</td>
                     <td className="p-3 tabular-nums text-xs">
-                      {row.fee_amount > 0 ? `₹${row.fee_amount}` : "Included"}
+                      {row.included_in_base_pass === false
+                        ? row.fee_amount > 0
+                          ? `Standalone · ₹${row.fee_amount}`
+                          : "Standalone · ₹0"
+                        : row.fee_amount > 0
+                          ? `Base + ₹${row.fee_amount}`
+                          : "In Base Pass"}
                     </td>
                     <td className="p-3 tabular-nums text-xs">
                       {regCount} / {row.seats_total ?? "∞"}
@@ -1065,7 +1078,7 @@ export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerPro
             </div>
 
             <div>
-              <Label htmlFor="ev-fee-mode">Fee mode (stored for Day 5–6 cart)</Label>
+              <Label htmlFor="ev-fee-mode">Fee mode</Label>
               <select
                 id="ev-fee-mode"
                 className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
@@ -1080,6 +1093,21 @@ export function EventsManager({ regs, teams, onCatalogChange }: EventsManagerPro
                 <option value="per_person">per_person</option>
                 <option value="per_team">per_team</option>
               </select>
+            </div>
+
+            <div className="sm:col-span-2 flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2.5">
+              <div>
+                <Label htmlFor="ev-base-pass">Included in Base Pass price</Label>
+                <p className="text-xs text-muted-foreground">
+                  ON = covered by Base Pass (uses 1 slot of max events). OFF = standalone paid event
+                  (e.g. Hackathon).
+                </p>
+              </div>
+              <Switch
+                id="ev-base-pass"
+                checked={draft.includedInBasePass}
+                onCheckedChange={(v) => setDraft((p) => ({ ...p, includedInBasePass: v }))}
+              />
             </div>
 
             <div>

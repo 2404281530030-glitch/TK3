@@ -93,6 +93,30 @@ async function createRazorpayGatewayOrder(params: {
   return order;
 }
 
+export interface PassCapabilities {
+  hasBasePass: boolean;
+  paidEventIds: string[];
+  paidEventSlugs: string[];
+}
+
+export const getMyPassCapabilities = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<PassCapabilities> => {
+    const supabaseAdmin = await getAdminClientNormalized();
+    const rpcClient = asExtendedRpc(supabaseAdmin);
+    const res = await rpcClient.rpc<PassCapabilities>("get_participant_pass_capabilities", {
+      _user: context.userId,
+    });
+    if (res.error || !res.data) {
+      return { hasBasePass: false, paidEventIds: [], paidEventSlugs: [] };
+    }
+    return {
+      hasBasePass: Boolean(res.data.hasBasePass),
+      paidEventIds: Array.isArray(res.data.paidEventIds) ? res.data.paidEventIds : [],
+      paidEventSlugs: Array.isArray(res.data.paidEventSlugs) ? res.data.paidEventSlugs : [],
+    };
+  });
+
 export const createFeeOrder = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((raw: unknown) => createFeeOrderInputSchema.parse(raw ?? {}))
@@ -146,7 +170,18 @@ export const createFeeOrder = createServerFn({ method: "POST" })
     if (error || !me || me.is_blocked || me.deleted_at) {
       throw new Error("Participant account is unavailable for payment.");
     }
-    if (me.payment_status === "paid" && data.eventIds.length === 0) {
+    const capRes = await rpcClient.rpc<PassCapabilities>("get_participant_pass_capabilities", {
+      _user: userId,
+    });
+    if (!capRes.error && capRes.data) {
+      const paidSet = new Set(capRes.data.paidEventIds ?? []);
+      if (data.includeBasePass && capRes.data.hasBasePass && data.eventIds.length === 0) {
+        throw new Error("Base Festival Pass already paid");
+      }
+      if (!data.includeBasePass && data.eventIds.every((id) => paidSet.has(id))) {
+        throw new Error("Selected event registration is already paid");
+      }
+    } else if (me.payment_status === "paid" && data.eventIds.length === 0) {
       throw new Error("Fee already paid");
     }
     if (!me.profile_completed || !isValidCollegeName(me.college)) {
@@ -170,7 +205,8 @@ export const createFeeOrder = createServerFn({ method: "POST" })
 
     // All orders flow strictly through the normalized checkouts + payments ledger.
     {
-      const isPlainBasePass = data.eventIds.length === 0 && !data.couponCode;
+      const isPlainBasePass =
+        data.includeBasePass && data.eventIds.length === 0 && !data.couponCode;
 
       // Reuse unexpired active base-pass order first (safe across double-clicks and page reloads)
       if (isPlainBasePass && !data.idempotencyKey) {
@@ -283,7 +319,7 @@ export const createFeeOrder = createServerFn({ method: "POST" })
       const bucket = Math.floor(Date.now() / 15_000);
       const effectiveKey = data.idempotencyKey
         ? `co_${data.idempotencyKey}`
-        : `co_${sortedEvents || "pass"}_${data.couponCode || "none"}_${bucket}`;
+        : `co_${data.includeBasePass ? "pass" : "ev"}_${sortedEvents || "none"}_${data.couponCode || "none"}_${bucket}`;
 
       const coRes = await rpcClient.rpc<CheckoutRpcPayload>("create_checkout_with_coupon", {
         _user: userId,
@@ -291,6 +327,7 @@ export const createFeeOrder = createServerFn({ method: "POST" })
         _coupon_code: data.couponCode ?? null,
         _idempotency_key: effectiveKey,
         _hold_minutes: 15,
+        _include_base_pass: data.includeBasePass,
       });
 
       const missingV2Rpc = Boolean(

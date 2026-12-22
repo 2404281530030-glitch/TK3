@@ -2261,6 +2261,7 @@ export interface ParticipantLedgerSummaryRow {
   live_paid_at: string | null;
   test_captured_paise: number;
   quarantined_count: number;
+  is_staff_or_coordinator?: boolean;
 }
 
 export const updateParticipantProfileAdmin = createServerFn({ method: "POST" })
@@ -2371,6 +2372,7 @@ export const listParticipantLedgerSummariesAdmin = createServerFn({ method: "POS
         live_paid_at: r["live_paid_at"] ? String(r["live_paid_at"]) : null,
         test_captured_paise: Number(r["test_captured_paise"] ?? 0) || 0,
         quarantined_count: Number(r["quarantined_count"] ?? 0) || 0,
+        is_staff_or_coordinator: Boolean(r["is_staff_or_coordinator"]),
       };
     });
 

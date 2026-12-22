@@ -84,6 +84,7 @@ export interface AdminEventMetaRecord {
   min_team: number;
   max_team: number;
   fee_amount?: number;
+  included_in_base_pass?: boolean;
   seats_total?: number | null;
   status: string;
   sort_order: number;

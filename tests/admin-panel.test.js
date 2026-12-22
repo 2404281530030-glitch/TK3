@@ -26,6 +26,7 @@ import {
   ROLE_SELECT_GROUPS,
 } from "../src/lib/rbac";
 import { canSeeEmailSecretDetails, shouldShowMigrationBanner } from "../src/lib/admin-setup-status";
+import { buildEntryRosterPdfBytes, normalizePdfAscii } from "../src/lib/pdf-roster";
 import {
   changeOwnSuperAdminPasswordSchema,
   couponSchema,
@@ -619,5 +620,58 @@ describe("admin session isolation & static security", () => {
     expect(rbacUiSrc).toContain("Assigned Admins");
     expect(rbacUiSrc).toContain("SuperAdminPasswordCard");
     expect(rbacUiSrc).toContain("removeStaffOrCoordinatorAdmin");
+  });
+
+  test("offline gate-entry PDF roster builds valid multi-page PDF and excludes coordinators from Users", () => {
+    expect(normalizePdfAscii("Techकृति 3.0 · ₹199 (CSE)")).toBe("Techkriti 3.0 - Rs.199 (CSE)");
+
+    const rows = Array.from({ length: 42 }, (_, idx) => ({
+      participantCode: `TK3-CODE${String(idx + 1).padStart(2, "0")}`,
+      fullName: `Student (Batch ${idx + 1}) Techकृति`,
+      email: `student${idx + 1}@example.com`,
+      phone: `9876543${String(idx + 10).slice(-3)}`,
+      college: idx % 2 === 0 ? "Kashi Institute of Technology, Varanasi" : "IIT (BHU) Varanasi",
+      academicLabel: "B.Tech / CSE / 3rd",
+      eventsLabel: idx % 3 === 0 ? "24-Hour Hackathon, Robo Wars" : "Debugging Contest",
+      paymentLabel: idx % 2 === 0 ? "PAID Rs.199" : "PENDING",
+    }));
+
+    const bytes = buildEntryRosterPdfBytes({
+      title: "Techकृति 3.0 Offline Entry Roster",
+      filterSummary: "College: All Colleges | Event: All Events",
+      generatedAtLabel: "22 Dec 2026, 10:30 IST",
+      rows,
+    });
+
+    const ascii = Buffer.from(bytes).toString("latin1");
+    expect(ascii.startsWith("%PDF-1.4\n")).toBe(true);
+    expect(ascii.trimEnd().endsWith("%%EOF")).toBe(true);
+    expect(ascii).toContain("/Count 3");
+    expect(ascii).toContain("Page 1 of 3");
+    expect(ascii).toContain("Page 2 of 3");
+    expect(ascii).toContain("Page 3 of 3");
+    expect(ascii).toContain("Techkriti 3.0 Offline Entry Roster");
+    expect(ascii).toContain("TK3-CODE01");
+    expect(ascii).toContain("TK3-CODE42");
+
+    const adminRouteSrc = fs.readFileSync(path.join(ROOT, "src/routes/admin.tsx"), "utf8");
+    const usersUiSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/admin/UsersManager.tsx"),
+      "utf8",
+    );
+    const reportsUiSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/admin/ReportsManager.tsx"),
+      "utf8",
+    );
+    const settingsUiSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/admin/SiteSettingsManager.tsx"),
+      "utf8",
+    );
+
+    expect(adminRouteSrc).toContain("is_staff_or_coordinator");
+    expect(usersUiSrc).toContain("downloadEntryRosterPdf");
+    expect(reportsUiSrc).toContain("downloadEntryRosterPdf");
+    expect(settingsUiSrc).toContain("Hackathon Separate Registration Fee");
+    expect(settingsUiSrc).toContain("included_in_base_pass");
   });
 });

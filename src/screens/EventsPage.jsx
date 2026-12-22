@@ -30,8 +30,8 @@ function EventsPage() {
         Events &amp; Competitions
       </h1>
       <p className="mt-3 max-w-2xl text-muted-foreground">
-        Events are open across departments — join any published event, up to {maxEvents} per
-        participant.
+        Base Pass unlocks up to {maxEvents} covered fest events, while standalone events like
+        Hackathon have their own direct registration pass.
       </p>
 
       <div className="-mx-5">

@@ -7,6 +7,7 @@ import {
   extractSafeGatewayErrorMeta,
 } from "../src/lib/payment-validation";
 import { isFeatureFlagEnabled } from "../src/lib/server-env";
+import { getDashboardNextStep } from "../src/components/dashboard/dashboard-state";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 
@@ -78,5 +79,56 @@ describe("Phase 2 server-side order creation hardening", () => {
     expect(src).toContain("attach_payment_order");
     expect(src).toContain("payment_capture: 1");
     expect(src).not.toContain("await res.text()}`");
+  });
+
+  test("standalone Hackathon vs Base Pass checkout separation is enforced cleanly", () => {
+    const def = createFeeOrderInputSchema.safeParse({});
+    expect(def.success).toBe(true);
+    if (def.success) {
+      expect(def.data.includeBasePass).toBe(true);
+      expect(def.data.eventIds).toEqual([]);
+    }
+
+    const hackOnly = createFeeOrderInputSchema.safeParse({
+      includeBasePass: false,
+      eventIds: ["11111111-1111-4111-8111-111111111111"],
+    });
+    expect(hackOnly.success).toBe(true);
+    if (hackOnly.success) {
+      expect(hackOnly.data.includeBasePass).toBe(false);
+    }
+
+    expect(
+      createFeeOrderInputSchema.safeParse({
+        includeBasePass: false,
+        eventIds: [],
+      }).success,
+    ).toBe(false);
+
+    const paymentsSrc = fs.readFileSync(path.join(ROOT, "src/lib/payments.functions.ts"), "utf8");
+    const mig0036 = fs.readFileSync(
+      path.join(ROOT, "drizzle/migrations/0036_hackathon_vs_base_pass_and_users_filter.sql"),
+      "utf8",
+    );
+    expect(paymentsSrc).toContain("get_participant_pass_capabilities");
+    expect(paymentsSrc).toContain("_include_base_pass");
+    expect(mig0036).toContain("included_in_base_pass");
+    expect(mig0036).toContain("check_can_join");
+    expect(mig0036).toContain("is_staff_or_coordinator_only");
+
+    const hackStep = getDashboardNextStep({
+      profileCompleted: true,
+      hasValidCollege: true,
+      paid: true,
+      hasBasePass: false,
+      registrationsOpen: true,
+      feeAmount: 199,
+      eventsCount: 1,
+      maxEvents: 4,
+      pendingInvitesCount: 0,
+      hasTeamEventWithoutTeam: false,
+    });
+    expect(hackStep.ctaTarget).toBe("#payment-card");
+    expect(hackStep.title.toLowerCase()).toContain("hackathon");
   });
 });
