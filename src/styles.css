@@ -610,10 +610,61 @@ html.site-theme-light:not(.admin-theme-dark):not(.admin-theme-light) .glow-sky {
   animation: campus-star-twinkle 4.2s ease-in-out infinite;
 }
 
+@keyframes auth-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes auth-float-y {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes auth-mote {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(0.85);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translate3d(6px, -22px, 0) scale(1.2);
+    opacity: 0.85;
+  }
+}
+
+.auth-spin-slow {
+  animation: auth-orbit 22s linear infinite;
+}
+
+.auth-spin-reverse {
+  animation: auth-orbit 30s linear infinite reverse;
+}
+
+.auth-emblem-float {
+  animation: auth-float-y 6s ease-in-out infinite;
+}
+
+.auth-mote-float {
+  animation: auth-mote 8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .campus-kenburns,
   .campus-aurora,
-  .campus-twinkle {
+  .campus-twinkle,
+  .auth-spin-slow,
+  .auth-spin-reverse,
+  .auth-emblem-float,
+  .auth-mote-float {
     animation: none !important;
   }
 }

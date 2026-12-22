@@ -1,194 +1,107 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useMotionMode } from "@/lib/motion/MotionProvider";
 import { cn } from "@/lib/utils";
 
-export const AUTH_REVEAL_MP4_SRC = "/auth-campus-reveal.mp4";
-export const AUTH_REVEAL_WEBM_SRC = "/auth-campus-reveal.webm";
-export const AUTH_REVEAL_POSTER_SRC = "/img/auth-campus-poster.webp";
-export const AUTH_REVEAL_END_SRC = "/img/auth-campus-end.webp";
+export const AUTH_HD_BG_SRC = "/img/auth-campus-hd.webp";
+export const AUTH_HD_BG_960_SRC = "/img/auth-campus-hd-960.webp";
 
-const REVEAL_WATCHDOG_MS = 4800;
+const NIGHT_STARS = [
+  { left: "9%", top: "12%", delay: "0s", size: "2px", tone: "bg-sky-200" },
+  { left: "18%", top: "8%", delay: "1.2s", size: "2.5px", tone: "bg-white" },
+  { left: "27%", top: "15%", delay: "2.4s", size: "2px", tone: "bg-[#00C8FF]" },
+  { left: "36%", top: "7%", delay: "0.8s", size: "2.5px", tone: "bg-white" },
+  { left: "44%", top: "13%", delay: "1.9s", size: "2px", tone: "bg-amber-200" },
+  { left: "58%", top: "9%", delay: "2.9s", size: "2.5px", tone: "bg-[#00C8FF]" },
+  { left: "66%", top: "14%", delay: "0.5s", size: "2px", tone: "bg-white" },
+  { left: "76%", top: "10%", delay: "1.6s", size: "2.5px", tone: "bg-sky-200" },
+  { left: "84%", top: "17%", delay: "2.2s", size: "2px", tone: "bg-white" },
+  { left: "92%", top: "11%", delay: "1.1s", size: "2px", tone: "bg-amber-200" },
+  { left: "13%", top: "22%", delay: "2.7s", size: "2px", tone: "bg-[#00C8FF]" },
+  { left: "89%", top: "23%", delay: "0.3s", size: "2px", tone: "bg-sky-200" },
+] as const;
+
+const COURTYARD_MOTES = [
+  { left: "16%", bottom: "18%", delay: "0s", size: "4px", tone: "bg-amber-300/80" },
+  { left: "29%", bottom: "14%", delay: "1.8s", size: "3px", tone: "bg-[#00C8FF]/80" },
+  { left: "41%", bottom: "21%", delay: "3.2s", size: "4px", tone: "bg-amber-200/80" },
+  { left: "62%", bottom: "16%", delay: "0.9s", size: "3px", tone: "bg-[#00C8FF]/75" },
+  { left: "78%", bottom: "22%", delay: "2.5s", size: "4px", tone: "bg-amber-300/80" },
+  { left: "87%", bottom: "15%", delay: "4.1s", size: "3px", tone: "bg-[#EF477B]/75" },
+] as const;
 
 /**
- * Full-screen edge-to-edge twilight Techkriti 3.0 x KIT campus backdrop on /auth.
- * Plays the animated sequence once cleanly, pauses permanently on finish (never loops),
- * and crossfades onto the merged final twilight still without abrupt seams.
+ * Full-screen 1080p HD twilight Kashi Institute of Technology campus backdrop
+ * with GPU-composited Ken Burns drift, twinkling stars, floating courtyard motes,
+ * aurora ambience, and a clean cinematic light sweep.
  */
-export function AuthCampusShowcase() {
-  const { mode, hydrated } = useMotionMode();
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const finishedRef = useRef(false);
-  const videoReadyRef = useRef(false);
-  const watchdogRef = useRef<number | null>(null);
-  const unmountTimerRef = useRef<number | null>(null);
-  const rafRef = useRef<number | null>(null);
-
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
-  const [revealEnded, setRevealEnded] = useState(false);
-  const [videoMounted, setVideoMounted] = useState(true);
-  const [videoReady, setVideoReady] = useState(false);
-
-  const clearTimers = useCallback(() => {
-    if (watchdogRef.current !== null) {
-      window.clearTimeout(watchdogRef.current);
-      watchdogRef.current = null;
-    }
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (unmountTimerRef.current !== null) {
-      window.clearTimeout(unmountTimerRef.current);
-      unmountTimerRef.current = null;
-    }
-  }, []);
-
-  const settlePlayback = useCallback(() => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    clearTimers();
-
-    const vid = videoRef.current;
-    if (vid) {
-      try {
-        vid.pause();
-      } catch {
-        // ignore browser pause errors
-      }
-    }
-
-    setRevealEnded(true);
-    unmountTimerRef.current = window.setTimeout(() => {
-      unmountTimerRef.current = null;
-      setVideoMounted(false);
-    }, 520);
-  }, [clearTimers]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const mql = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    if (mql?.matches) {
-      setPrefersReducedMotion(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (hydrated && mode === "none") {
-      setPrefersReducedMotion(true);
-    }
-  }, [hydrated, mode]);
-
-  useEffect(() => {
-    if (prefersReducedMotion) {
-      finishedRef.current = true;
-      setRevealEnded(true);
-      setVideoMounted(false);
-      clearTimers();
-      return;
-    }
-
-    const vid = videoRef.current;
-    if (!vid || finishedRef.current) return;
-
-    const tick = () => {
-      if (finishedRef.current || !videoRef.current) return;
-      const cur = videoRef.current;
-      if (cur.currentTime > 0.04 && !videoReadyRef.current) {
-        videoReadyRef.current = true;
-        setVideoReady(true);
-      }
-      if (
-        Number.isFinite(cur.duration) &&
-        cur.duration > 0 &&
-        cur.currentTime >= cur.duration - 0.06
-      ) {
-        settlePlayback();
-        return;
-      }
-      rafRef.current = window.requestAnimationFrame(tick);
-    };
-
-    const onPlaying = () => {
-      if (finishedRef.current) {
-        settlePlayback();
-        return;
-      }
-      if (!videoReadyRef.current) {
-        videoReadyRef.current = true;
-        setVideoReady(true);
-      }
-      if (rafRef.current === null) {
-        rafRef.current = window.requestAnimationFrame(tick);
-      }
-    };
-
-    const onEnded = () => {
-      settlePlayback();
-    };
-
-    const onError = () => {
-      settlePlayback();
-    };
-
-    vid.addEventListener("playing", onPlaying);
-    vid.addEventListener("ended", onEnded);
-    vid.addEventListener("error", onError);
-
-    watchdogRef.current = window.setTimeout(() => {
-      settlePlayback();
-    }, REVEAL_WATCHDOG_MS);
-
-    const playPromise = vid.play();
-    if (playPromise && typeof playPromise.catch === "function") {
-      playPromise.catch(() => {
-        settlePlayback();
-      });
-    }
-
-    return () => {
-      vid.removeEventListener("playing", onPlaying);
-      vid.removeEventListener("ended", onEnded);
-      vid.removeEventListener("error", onError);
-      clearTimers();
-    };
-  }, [prefersReducedMotion, settlePlayback, clearTimers]);
-
+export function AuthCampusShowcase({ animated = true }: { animated?: boolean }) {
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-      {/* Settled full-screen final frame once playback finishes or on reduced motion */}
-      <img
-        src={AUTH_REVEAL_END_SRC}
-        alt=""
-        className={cn(
-          "h-full w-full object-cover object-[72%_44%] brightness-[0.94] contrast-[1.04] saturate-[1.02] transition-opacity duration-500 ease-out sm:object-[64%_46%] lg:object-center",
-          revealEnded ? "opacity-100" : "opacity-0",
-        )}
-      />
-
-      {/* One-shot full-screen reveal animation (never loops; pauses & settles permanently on end) */}
-      {videoMounted && !prefersReducedMotion && (
-        <video
-          ref={videoRef}
-          poster={AUTH_REVEAL_POSTER_SRC}
-          autoPlay
-          muted
-          playsInline
-          preload="auto"
+      {/* Razor-sharp 1080p WebP campus photography kept bright & crystal clear */}
+      <picture className="block h-full w-full">
+        <source
+          type="image/webp"
+          srcSet={`${AUTH_HD_BG_960_SRC} 960w, ${AUTH_HD_BG_SRC} 1920w`}
+          sizes="100vw"
+        />
+        <img
+          src={AUTH_HD_BG_SRC}
+          alt=""
+          loading="eager"
+          decoding="async"
           className={cn(
-            "absolute inset-0 h-full w-full object-cover object-[72%_44%] brightness-[0.94] contrast-[1.04] saturate-[1.02] transition-opacity duration-500 ease-out sm:object-[64%_46%] lg:object-center",
-            revealEnded ? "opacity-0" : videoReady ? "opacity-100" : "opacity-95",
+            "h-full w-full object-cover object-[50%_46%] brightness-[1.03] contrast-[1.03] saturate-[1.05]",
+            animated && "campus-kenburns",
           )}
-        >
-          <source src={AUTH_REVEAL_WEBM_SRC} type="video/webm" />
-          <source src={AUTH_REVEAL_MP4_SRC} type="video/mp4" />
-        </video>
+        />
+      </picture>
+
+      {/* Gentle edge-only sky & floor dissolves so navbar/footer stay crisp without dimming the building */}
+      <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-background/65 via-background/20 to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#050B16]/85 via-[#050B16]/30 to-transparent" />
+
+      {/* Subtle drifting neon aurora glow along outer sky corners */}
+      {animated && (
+        <>
+          <div className="campus-aurora absolute -left-24 top-12 h-80 w-80 rounded-full bg-[#00A8FF]/14 blur-[110px]" />
+          <div
+            className="campus-aurora absolute -right-24 top-16 h-80 w-80 rounded-full bg-[#EF477B]/12 blur-[120px]"
+            style={{ animationDelay: "-6s" }}
+          />
+          <div className="cinematic-sweep absolute inset-0 opacity-75" />
+        </>
       )}
 
-      {/* Directional twilight color harmony: keep left emblem vivid while softly deepening the building side for glass legibility */}
-      <div className="absolute inset-0 bg-[linear-gradient(96deg,rgba(5,11,22,0.12)_0%,rgba(5,12,26,0.16)_46%,rgba(5,13,30,0.44)_100%)]" />
+      {/* Twinkling sky stars above the illuminated roofline */}
+      {NIGHT_STARS.map((star, idx) => (
+        <span
+          key={idx}
+          className={cn("absolute rounded-full", star.tone, animated && "campus-twinkle")}
+          style={{
+            left: star.left,
+            top: star.top,
+            width: star.size,
+            height: star.size,
+            animationDelay: star.delay,
+            boxShadow: "0 0 8px rgba(125, 211, 252, 0.8)",
+          }}
+        />
+      ))}
 
-      {/* Top/bottom seamless dissolve under SiteNav & into SiteFooter */}
-      <div className="absolute inset-0 bg-gradient-to-b from-background/80 via-transparent to-[#050B16]/90" />
+      {/* Warm twilight courtyard firefly motes */}
+      {animated &&
+        COURTYARD_MOTES.map((mote, idx) => (
+          <span
+            key={idx}
+            className={cn("auth-mote-float absolute rounded-full blur-[0.5px]", mote.tone)}
+            style={{
+              left: mote.left,
+              bottom: mote.bottom,
+              width: mote.size,
+              height: mote.size,
+              animationDelay: mote.delay,
+              boxShadow: "0 0 12px rgba(251, 191, 36, 0.65)",
+            }}
+          />
+        ))}
     </div>
   );
 }

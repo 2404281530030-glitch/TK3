@@ -381,13 +381,8 @@ describe("architecture, media policy & bundle security", () => {
     expect(oauthSrc).toContain('provider: "google"');
   });
 
-  test("auth route merges one-shot twilight campus reveal that stops permanently after ending", () => {
-    for (const rel of [
-      "public/auth-campus-reveal.mp4",
-      "public/auth-campus-reveal.webm",
-      "public/img/auth-campus-end.webp",
-      "public/img/auth-campus-poster.webp",
-    ]) {
+  test("auth route renders 1080p HD twilight campus backdrop, compact orbital crest, rich animations, and clear translucent glass card", () => {
+    for (const rel of ["public/img/auth-campus-hd.webp", "public/img/auth-campus-hd-960.webp"]) {
       expect(fs.existsSync(path.join(ROOT, rel))).toBe(true);
     }
 
@@ -400,18 +395,21 @@ describe("architecture, media policy & bundle security", () => {
     );
     const authSrc = fs.readFileSync(path.join(ROOT, "src/routes/auth.tsx"), "utf8");
 
-    expect(showcaseSrc).toContain("autoPlay");
-    expect(showcaseSrc).toContain("muted");
-    expect(showcaseSrc).toContain("playsInline");
-    expect(showcaseSrc).not.toMatch(/\bloop\b/);
-    expect(showcaseSrc).toContain("settlePlayback");
+    expect(showcaseSrc).toContain("/img/auth-campus-hd.webp");
+    expect(showcaseSrc).toContain("/img/auth-campus-hd-960.webp");
+    expect(showcaseSrc).toContain("campus-kenburns");
+    expect(showcaseSrc).toContain("campus-twinkle");
+    expect(showcaseSrc).toContain("auth-mote-float");
+    expect(showcaseSrc).toContain("cinematic-sweep");
     expect(showcaseSrc).toContain("absolute inset-0");
     expect(showcaseSrc).toContain("object-cover");
-    expect(showcaseSrc).toContain("/img/auth-campus-end.webp");
 
     expect(authSrc).toContain("AuthCampusShowcase");
+    expect(authSrc).toContain("auth-spin-slow");
+    expect(authSrc).toContain("LetterGridText");
+    expect(authSrc).toContain("Reveal3D");
     expect(authSrc).toContain("lg:justify-end");
-    expect(authSrc).toContain("backdrop-blur-md");
+    expect(authSrc).toContain("backdrop-blur-[5px]");
     expect(authSrc).toContain("startGoogleOAuthRedirect");
     expect(authSrc).toContain("noindex");
   });

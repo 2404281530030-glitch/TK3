@@ -9,7 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { uiMessages } from "@/config/messages";
 import { WELCOME_ENVELOPE_ENABLED } from "@/config/welcome";
 import { parseOAuthErrorMessage } from "@/lib/auth-errors";
-import { DEFAULT_SITE_NAME, formatSiteDateRange } from "@/lib/date-utils";
+import { DEFAULT_LOGO_PATH, DEFAULT_SITE_NAME, formatSiteDateRange } from "@/lib/date-utils";
 import { detectInAppBrowser } from "@/lib/in-app-browser";
 import { useMotionMode } from "@/lib/motion/MotionProvider";
 import {
@@ -32,6 +32,8 @@ import { useSiteSettings } from "@/hooks/usePublicCatalog";
 import { AuthCampusShowcase } from "@/components/auth/AuthCampusShowcase";
 import { ReviewerSignInPanel } from "@/components/auth/ReviewerSignInPanel";
 import { EnvelopeErrorBoundary } from "@/components/welcome/EnvelopeErrorBoundary";
+import { LetterGridText } from "@/components/motion/LetterGridText";
+import { Reveal3D } from "@/components/motion/Reveal3D";
 import { Button } from "@/components/ui/button";
 
 const LazyEnvelopeReveal = lazy(() => import("@/components/welcome/EnvelopeReveal"));
@@ -422,117 +424,181 @@ function AuthPage() {
     );
   }
 
+  const editionLabel = settings ? formatEditionLabel(settings) : DEFAULT_SITE_NAME;
+  const collegeShort =
+    settings?.collegeName?.split(",")[0]?.trim() || "Kashi Institute of Technology";
+  const logoSrc = settings?.logoUrl || DEFAULT_LOGO_PATH;
+  const isBackdropAnimated = !hydrated || mode !== "none";
+
   return (
     <section
       aria-label="Sign in to Techकृति 3.0"
-      className="relative flex min-h-screen w-full items-center overflow-hidden bg-[#050B16] px-4 pb-14 pt-24 text-white sm:px-6 lg:px-10"
+      className="relative flex min-h-screen w-full items-center overflow-hidden bg-[#050B16] px-4 pb-12 pt-24 text-white sm:px-6 lg:px-10"
     >
-      <AuthCampusShowcase />
+      <AuthCampusShowcase animated={isBackdropAnimated} />
 
-      <div className="relative z-10 mx-auto flex w-full max-w-7xl justify-center lg:justify-end">
-        <div className="w-full max-w-[420px] rounded-3xl border border-sky-200/20 bg-[#051024]/36 p-6 shadow-[0_20px_60px_-16px_rgba(3,10,26,0.72),inset_0_1px_0_0_rgba(255,255,255,0.14)] backdrop-blur-md sm:p-7 lg:mr-2 xl:mr-6 [&_.bg-background\/40]:bg-[#040c1c]/40 [&_.border-border\/60]:border-white/12 [&_.border-border\/70]:border-white/15 [&_.text-muted-foreground]:text-slate-200/85">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-sky-300">
-            {uiMessages.auth.eyebrow}
-          </p>
-          <h1 className="font-display mt-2 text-2xl font-bold text-white drop-shadow-[0_2px_10px_rgba(4,10,24,0.85)] sm:text-3xl">
-            {uiMessages.auth.heading}
-          </h1>
-          <p className="mt-2.5 text-sm leading-relaxed text-slate-200/90 drop-shadow-[0_1px_6px_rgba(4,10,24,0.8)]">
-            {uiMessages.auth.subtitle}
-          </p>
+      <div className="relative z-10 mx-auto grid w-full max-w-7xl items-center gap-6 lg:grid-cols-12 lg:items-end lg:gap-8">
+        {/* Compact animated Techकृति 3.0 crest lockup leaving the main campus building unobstructed */}
+        <div className="flex justify-center lg:col-span-6 lg:justify-start lg:pb-2">
+          <Reveal3D preset="slideLeft" className="w-full max-w-sm">
+            <div className="inline-flex w-full items-center gap-4 rounded-2xl border border-white/18 bg-[#050f22]/30 px-4 py-3.5 shadow-[0_16px_42px_-12px_rgba(3,10,26,0.65),inset_0_1px_0_0_rgba(255,255,255,0.16)] backdrop-blur-[5px] sm:w-auto sm:px-5">
+              <div className="auth-emblem-float relative flex h-16 w-16 shrink-0 items-center justify-center sm:h-20 sm:w-20">
+                <span
+                  aria-hidden="true"
+                  className="auth-spin-slow absolute inset-0 rounded-full border border-dashed border-[#00C8FF]/70"
+                />
+                <span
+                  aria-hidden="true"
+                  className="auth-spin-reverse absolute inset-1 rounded-full border-r-2 border-t-2 border-[#EF477B]/75"
+                />
+                <picture className="relative z-10 h-12 w-12 sm:h-14 sm:w-14">
+                  {!settings?.logoUrl && (
+                    <source type="image/webp" srcSet="/img/techkriti-logo-256.webp" />
+                  )}
+                  <img
+                    src={logoSrc}
+                    alt={`${editionLabel} emblem`}
+                    width={96}
+                    height={96}
+                    className="h-full w-full rounded-full object-contain drop-shadow-[0_0_14px_rgba(0,200,255,0.55)]"
+                  />
+                </picture>
+              </div>
 
-          {inAppName && (
-            <div
-              role="status"
-              className="mt-4 rounded-xl border border-amber/40 bg-amber/15 p-3.5 text-left text-sm backdrop-blur-sm"
-            >
-              <p className="flex items-center gap-2 font-semibold text-amber">
-                <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {uiMessages.auth.inAppBannerTitle} ({inAppName})
+              <div className="min-w-0">
+                <div className="font-display text-2xl font-black tracking-tight text-white drop-shadow-[0_2px_10px_rgba(3,9,22,0.85)] sm:text-3xl">
+                  <span className="bg-[linear-gradient(100deg,#00C8FF_0%,#38BDF8_50%,#EF477B_100%)] bg-clip-text text-transparent">
+                    <LetterGridText text={editionLabel} immediate showCellGrid={false} />
+                  </span>
+                </div>
+                <div className="mt-1 h-0.5 w-14 rounded-full bg-gradient-to-r from-[#00C8FF] via-[#00A8FF] to-[#EF477B]" />
+                <p className="mb-0 mt-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-sky-200/90">
+                  Innovate · Compete · Create · Connect
+                </p>
+                <p className="mb-0 mt-0.5 truncate text-[11px] font-medium text-slate-200/80">
+                  {collegeShort}
+                </p>
+              </div>
+            </div>
+          </Reveal3D>
+        </div>
+
+        {/* Clear-view translucent glass sign-in card layered cleanly over the illuminated right facade */}
+        <div className="flex justify-center lg:col-span-6 lg:justify-end">
+          <Reveal3D preset="slideRight" delay={0.08} className="w-full max-w-[400px]">
+            <div className="relative w-full overflow-hidden rounded-3xl border border-white/22 bg-[#061329]/28 p-6 shadow-[0_20px_50px_-14px_rgba(3,10,26,0.58),inset_0_1px_0_0_rgba(255,255,255,0.22)] backdrop-blur-[5px] sm:p-7 [&_.bg-background\/40]:bg-[#040c1c]/35 [&_.border-border\/60]:border-white/15 [&_.border-border\/70]:border-white/18 [&_.text-muted-foreground]:text-slate-100/90">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#00C8FF]/85 to-[#EF477B]/85"
+              />
+
+              <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-sky-300 drop-shadow-[0_1px_6px_rgba(4,10,24,0.85)]">
+                {uiMessages.auth.eyebrow}
               </p>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-100/90">
-                {uiMessages.auth.inAppBannerBody}
+              <h1 className="font-display mt-2 text-2xl font-bold text-white drop-shadow-[0_2px_10px_rgba(4,10,24,0.9)] sm:text-3xl">
+                {uiMessages.auth.heading}
+              </h1>
+              <p className="mt-2.5 text-sm leading-relaxed text-slate-100/95 drop-shadow-[0_1px_8px_rgba(4,10,24,0.88)]">
+                {uiMessages.auth.subtitle}
               </p>
+
+              {inAppName && (
+                <div
+                  role="status"
+                  className="mt-4 rounded-xl border border-amber/40 bg-amber/15 p-3.5 text-left text-sm backdrop-blur-sm"
+                >
+                  <p className="flex items-center gap-2 font-semibold text-amber">
+                    <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    {uiMessages.auth.inAppBannerTitle} ({inAppName})
+                  </p>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-100/90">
+                    {uiMessages.auth.inAppBannerBody}
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={copyPageLink}
+                    className="mt-3 min-h-10 rounded-lg border-white/25 bg-[#051024]/55 text-white hover:bg-[#051024]/75"
+                  >
+                    {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                    {copied ? "Copied" : uiMessages.auth.copyLink}
+                  </Button>
+                </div>
+              )}
+
+              {providerStatus === "disabled" && (
+                <div
+                  role="status"
+                  className="mt-4 rounded-xl border border-amber/40 bg-amber/15 p-3.5 text-left text-sm backdrop-blur-sm"
+                >
+                  <p className="text-slate-100">{uiMessages.auth.providerDisabledNotice}</p>
+                  <Link
+                    to="/contact"
+                    className="mt-2 inline-flex min-h-9 items-center text-xs font-semibold text-sky-300 underline underline-offset-2"
+                  >
+                    {uiMessages.auth.providerContactLink}
+                  </Link>
+                </div>
+              )}
+
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="mt-4 flex items-start gap-2.5 rounded-xl border border-destructive/50 bg-destructive/20 p-3.5 text-sm text-rose-100 backdrop-blur-sm"
+                >
+                  <AlertCircle
+                    className="mt-0.5 h-4 w-4 shrink-0 text-rose-300"
+                    aria-hidden="true"
+                  />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
               <Button
                 type="button"
-                size="sm"
-                variant="outline"
-                onClick={copyPageLink}
-                className="mt-3 min-h-10 rounded-lg border-white/25 bg-[#051024]/55 text-white hover:bg-[#051024]/75"
+                variant="hero"
+                size="lg"
+                disabled={busy || providerStatus === "disabled"}
+                onClick={signInWithGoogle}
+                className="mt-5 min-h-12 w-full rounded-xl text-base font-semibold shadow-[0_10px_30px_-8px_rgba(0,168,255,0.45)]"
               >
-                {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                {copied ? "Copied" : uiMessages.auth.copyLink}
+                <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81"
+                  />
+                </svg>
+                {busy ? uiMessages.auth.redirectingButton : uiMessages.auth.googleButton}
               </Button>
+
+              <div className="mt-4 flex items-start gap-2 rounded-xl border border-white/18 bg-[#040c1c]/35 p-3 text-xs text-slate-100/90 backdrop-blur-[4px]">
+                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300" aria-hidden="true" />
+                <span>
+                  Student sign-in uses Google only. If you previously registered with email and
+                  password using a verified Google email address, continue with that same Google
+                  account; contact the organisers if you used a non-Google address.
+                </span>
+              </div>
+
+              <ReviewerSignInPanel disabled={busy} />
+
+              <p className="mt-4 flex items-center justify-center gap-1.5 text-center text-xs text-slate-100/90 drop-shadow-[0_1px_6px_rgba(4,10,24,0.85)]">
+                <ShieldCheck className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                <span>
+                  {uiMessages.auth.termsPrefix}{" "}
+                  <Link to="/privacy" className="text-sky-300 underline underline-offset-2">
+                    {uiMessages.auth.privacyLink}
+                  </Link>{" "}
+                  &amp;{" "}
+                  <Link to="/terms" className="text-sky-300 underline underline-offset-2">
+                    {uiMessages.auth.termsLink}
+                  </Link>
+                  .
+                </span>
+              </p>
             </div>
-          )}
-
-          {providerStatus === "disabled" && (
-            <div
-              role="status"
-              className="mt-4 rounded-xl border border-amber/40 bg-amber/15 p-3.5 text-left text-sm backdrop-blur-sm"
-            >
-              <p className="text-slate-100">{uiMessages.auth.providerDisabledNotice}</p>
-              <Link
-                to="/contact"
-                className="mt-2 inline-flex min-h-9 items-center text-xs font-semibold text-sky-300 underline underline-offset-2"
-              >
-                {uiMessages.auth.providerContactLink}
-              </Link>
-            </div>
-          )}
-
-          {errorMsg && (
-            <div
-              role="alert"
-              className="mt-4 flex items-start gap-2.5 rounded-xl border border-destructive/50 bg-destructive/20 p-3.5 text-sm text-rose-100 backdrop-blur-sm"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          <Button
-            type="button"
-            variant="hero"
-            size="lg"
-            disabled={busy || providerStatus === "disabled"}
-            onClick={signInWithGoogle}
-            className="mt-5 min-h-12 w-full rounded-xl text-base font-semibold shadow-[0_10px_30px_-8px_rgba(0,168,255,0.45)]"
-          >
-            <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81"
-              />
-            </svg>
-            {busy ? uiMessages.auth.redirectingButton : uiMessages.auth.googleButton}
-          </Button>
-
-          <div className="mt-4 flex items-start gap-2 rounded-xl border border-white/15 bg-[#040c1c]/42 p-3 text-xs text-slate-200/90 backdrop-blur-sm">
-            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300" aria-hidden="true" />
-            <span>
-              Student sign-in uses Google only. If you previously registered with email and password
-              using a verified Google email address, continue with that same Google account; contact
-              the organisers if you used a non-Google address.
-            </span>
-          </div>
-
-          <ReviewerSignInPanel disabled={busy} />
-
-          <p className="mt-4 flex items-center justify-center gap-1.5 text-center text-xs text-slate-200/85">
-            <ShieldCheck className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
-            <span>
-              {uiMessages.auth.termsPrefix}{" "}
-              <Link to="/privacy" className="text-sky-300 underline underline-offset-2">
-                {uiMessages.auth.privacyLink}
-              </Link>{" "}
-              &amp;{" "}
-              <Link to="/terms" className="text-sky-300 underline underline-offset-2">
-                {uiMessages.auth.termsLink}
-              </Link>
-              .
-            </span>
-          </p>
+          </Reveal3D>
         </div>
       </div>
     </section>
