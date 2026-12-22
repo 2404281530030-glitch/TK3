@@ -4,6 +4,7 @@ import path from "node:path";
 const PUBLIC_DIR = path.join(process.cwd(), "public");
 const MAX_DEFAULT_BYTES = 400 * 1024; // 400 KB
 const MAX_VIDEO_BYTES = 1.5 * 1024 * 1024; // 1.5 MB
+const MAX_ENTRANCE_VIDEO_BYTES = 6 * 1024 * 1024; // 6 MB (lazy-loaded on click only)
 
 export type PublicSizeCheckResult = {
   violations: Array<{ file: string; bytes: number; limitBytes: number }>;
@@ -32,8 +33,12 @@ export function checkPublicSizes(options: { strictVideo?: boolean } = {}): Publi
     const rel = path.relative(PUBLIC_DIR, full).replace(/\\/g, "/");
     const bytes = fs.statSync(full).size;
     const isHeroVideo = rel === "hero-video.mp4" || rel === "hero-video.webm";
-    const isVideoAsset = isHeroVideo || rel === "campus-entrance.mp4";
-    const limitBytes = isVideoAsset ? MAX_VIDEO_BYTES : MAX_DEFAULT_BYTES;
+    const isEntranceVideo = rel === "campus-entrance.mp4";
+    const limitBytes = isEntranceVideo
+      ? MAX_ENTRANCE_VIDEO_BYTES
+      : isHeroVideo
+        ? MAX_VIDEO_BYTES
+        : MAX_DEFAULT_BYTES;
 
     if (bytes > limitBytes) {
       if (isHeroVideo && !strictVideo) {

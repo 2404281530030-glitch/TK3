@@ -20,13 +20,16 @@ import { Toaster } from "@/components/ui/sonner";
 import { MotionProvider } from "@/lib/motion/MotionProvider";
 import { JsonLd } from "@/components/JsonLd";
 import { useSiteTheme } from "@/hooks/useSiteTheme";
+import { EnvelopeErrorBoundary } from "@/components/welcome/EnvelopeErrorBoundary";
 import { siteSettingsQueryOptions, useSiteSettings } from "@/hooks/usePublicCatalog";
 import { DEFAULT_SITE_NAME, SITE_LOCALE } from "@/lib/date-utils";
 import { buildOrganizationJsonLd } from "@/lib/jsonld";
 import { applySiteDocumentTheme } from "@/lib/site-theme";
 import { formatEditionLabel } from "@/lib/types/events";
+import { OPEN_CAMPUS_ENTRANCE_EVENT } from "@/lib/campus-entrance";
 
 const LazyParticleBackground = lazy(() => import("@/components/ParticleBackground"));
+const LazyCampusEntranceModal = lazy(() => import("@/components/CampusEntranceModal"));
 
 function NotFoundComponent() {
   return (
@@ -178,6 +181,39 @@ function DeferredNeonBackground() {
   );
 }
 
+function DeferredCampusEntrance() {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener(OPEN_CAMPUS_ENTRANCE_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_CAMPUS_ENTRANCE_EVENT, onOpen);
+  }, []);
+
+  if (!open) return null;
+
+  return (
+    <EnvelopeErrorBoundary
+      onFallback={() => {
+        setOpen(false);
+        void router.navigate({ to: "/register" });
+      }}
+    >
+      <Suspense
+        fallback={
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 z-[9999] h-[100dvh] w-screen bg-[#050B16]"
+          />
+        }
+      >
+        <LazyCampusEntranceModal open={open} onClose={() => setOpen(false)} />
+      </Suspense>
+    </EnvelopeErrorBoundary>
+  );
+}
+
 function OrganizationJsonLdHead({
   initialSettings,
 }: {
@@ -229,6 +265,8 @@ function RootComponent() {
         </div>
         {!isAdmin && <SiteFooter />}
       </MotionProvider>
+
+      {!isPrivateWorkspace && <DeferredCampusEntrance />}
 
       <Toaster richColors position="top-center" />
     </QueryClientProvider>

@@ -309,13 +309,14 @@ describe("architecture, media policy & bundle security", () => {
     expect(cinematicSrc).toContain("/hero-video.mp4");
   });
 
-  test("cinematic campus entrance flow configures 0.75x video, skip transition, Google OAuth reuse, and media limits", () => {
+  test("cinematic campus entrance flow configures fast smooth playback, portal stacking over footer, skip transition, Google OAuth reuse, and media limits", () => {
     expect(fs.existsSync(path.join(ROOT, "public/campus-entrance.mp4"))).toBe(true);
     expect(fs.existsSync(path.join(ROOT, "public/img/campus-entrance-poster.webp"))).toBe(true);
 
     const sizeCheck = checkPublicSizes({ strictVideo: true });
     expect(sizeCheck.violations).toEqual([]);
 
+    const configSrc = fs.readFileSync(path.join(ROOT, "src/lib/campus-entrance.ts"), "utf8");
     const modalSrc = fs.readFileSync(
       path.join(ROOT, "src/components/CampusEntranceModal.tsx"),
       "utf8",
@@ -325,12 +326,16 @@ describe("architecture, media policy & bundle security", () => {
       "utf8",
     );
     const homeSrc = fs.readFileSync(path.join(ROOT, "src/screens/HomePage.jsx"), "utf8");
+    const rootSrc = fs.readFileSync(path.join(ROOT, "src/routes/__root.tsx"), "utf8");
+    const regSrc = fs.readFileSync(path.join(ROOT, "src/screens/RegisterPage.jsx"), "utf8");
     const authSrc = fs.readFileSync(path.join(ROOT, "src/routes/auth.tsx"), "utf8");
     const oauthSrc = fs.readFileSync(path.join(ROOT, "src/lib/google-oauth.ts"), "utf8");
 
-    expect(modalSrc).toContain('"/campus-entrance.mp4"');
-    expect(modalSrc).toContain('"/img/campus-entrance-poster.webp"');
-    expect(modalSrc).toContain("0.75");
+    expect(configSrc).toContain('"/campus-entrance.mp4"');
+    expect(configSrc).toContain('"/img/campus-entrance-poster.webp"');
+    expect(configSrc).toContain("1.35");
+
+    expect(modalSrc).toContain("createPortal");
     expect(modalSrc).toContain("autoPlay");
     expect(modalSrc).toContain("muted");
     expect(modalSrc).toContain("playsInline");
@@ -341,8 +346,8 @@ describe("architecture, media policy & bundle security", () => {
     expect(modalSrc).toContain("INTRO_LOADING");
     expect(modalSrc).toContain("VIDEO_PLAYING");
     expect(modalSrc).toContain("VIDEO_COMPLETED");
-    expect(modalSrc).toContain("LOGIN_SCREEN");
-    expect(modalSrc).toContain("startGoogleOAuthRedirect");
+    expect(modalSrc).toContain("FADING_OUT");
+    expect(modalSrc).toContain('navigate({ to: "/register" })');
     expect(modalSrc).toContain("VIDEO_LOAD_TIMEOUT_MS");
 
     expect(registerHeroSrc).toContain("Continue with Google");
@@ -352,9 +357,12 @@ describe("architecture, media policy & bundle security", () => {
     expect(registerHeroSrc).toContain("Certificate of participation");
 
     expect(homeSrc).toContain("Get your pass");
-    expect(homeSrc).toContain("LazyCampusEntranceModal");
-    expect(homeSrc).toContain("setEntranceOpen(true)");
+    expect(homeSrc).toContain("openCampusEntrance");
 
+    expect(rootSrc).toContain("DeferredCampusEntrance");
+    expect(rootSrc).toContain("LazyCampusEntranceModal");
+
+    expect(regSrc).toContain("startGoogleOAuthRedirect");
     expect(authSrc).toContain("startGoogleOAuthRedirect");
     expect(oauthSrc).toContain('provider: "google"');
   });

@@ -1,15 +1,19 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { CheckCircle2, CreditCard, IdCard, Users } from "lucide-react";
+import { useState } from "react";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { CatalogErrorState, CatalogLoadingGrid } from "@/components/QueryStatePanel";
 import { RegisterHeroSection } from "@/components/RegisterHeroSection";
 import { useAuth } from "@/hooks/useAuth";
 import { useProfileCompletedGate } from "@/hooks/useProfileCompletedGate";
 import { usePublishedEvents, useSiteSettings } from "@/hooks/usePublicCatalog";
+import { startGoogleOAuthRedirect } from "@/lib/google-oauth";
 
 function RegisterPage() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { profileCompleted } = useProfileCompletedGate();
+  const [googleBusy, setGoogleBusy] = useState(false);
   const settingsQuery = useSiteSettings();
   const eventsQuery = usePublishedEvents();
 
@@ -80,6 +84,16 @@ function RegisterPage() {
         events={events}
         user={user}
         profileCompleted={profileCompleted}
+        googleBusy={googleBusy}
+        onContinueWithGoogle={async () => {
+          if (googleBusy) return;
+          setGoogleBusy(true);
+          const res = await startGoogleOAuthRedirect({ returnTo: "/profile" });
+          if (res.status !== "redirecting") {
+            setGoogleBusy(false);
+            await navigate({ to: "/auth", search: { returnTo: "/profile" } });
+          }
+        }}
       />
 
       <div className="mt-16 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
