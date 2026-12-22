@@ -422,130 +422,117 @@ function AuthPage() {
     );
   }
 
-  const campusLabel = settings?.collegeName?.trim() || "Kashi Institute of Technology · Varanasi";
-
   return (
     <section
       aria-label="Sign in to Techकृति 3.0"
-      className="relative flex min-h-screen items-center justify-center overflow-x-hidden px-4 pb-16 pt-24 sm:px-6 lg:px-8"
+      className="relative flex min-h-screen w-full items-center overflow-hidden bg-[#050B16] px-4 pb-14 pt-24 text-white sm:px-6 lg:px-10"
     >
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="campus-aurora absolute -left-28 top-1/4 h-[28rem] w-[28rem] rounded-full bg-[#00A8FF]/12 blur-[130px]" />
-        <div
-          className="campus-aurora absolute -right-24 bottom-1/4 h-[26rem] w-[26rem] rounded-full bg-[#EF477B]/10 blur-[130px]"
-          style={{ animationDelay: "-6s" }}
-        />
-      </div>
+      <AuthCampusShowcase />
 
-      <div className="relative z-10 mx-auto grid w-full max-w-6xl items-center gap-6 lg:grid-cols-12 lg:gap-10">
-        <div className="lg:col-span-7">
-          <AuthCampusShowcase campusLabel={campusLabel} />
-        </div>
+      <div className="relative z-10 mx-auto flex w-full max-w-7xl justify-center lg:justify-end">
+        <div className="w-full max-w-[420px] rounded-3xl border border-sky-200/20 bg-[#051024]/36 p-6 shadow-[0_20px_60px_-16px_rgba(3,10,26,0.72),inset_0_1px_0_0_rgba(255,255,255,0.14)] backdrop-blur-md sm:p-7 lg:mr-2 xl:mr-6 [&_.bg-background\/40]:bg-[#040c1c]/40 [&_.border-border\/60]:border-white/12 [&_.border-border\/70]:border-white/15 [&_.text-muted-foreground]:text-slate-200/85">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-sky-300">
+            {uiMessages.auth.eyebrow}
+          </p>
+          <h1 className="font-display mt-2 text-2xl font-bold text-white drop-shadow-[0_2px_10px_rgba(4,10,24,0.85)] sm:text-3xl">
+            {uiMessages.auth.heading}
+          </h1>
+          <p className="mt-2.5 text-sm leading-relaxed text-slate-200/90 drop-shadow-[0_1px_6px_rgba(4,10,24,0.8)]">
+            {uiMessages.auth.subtitle}
+          </p>
 
-        <div className="lg:col-span-5">
-          <div className="glass glow-sky mx-auto -mt-3 w-full max-w-md rounded-3xl border border-primary/30 p-7 backdrop-blur-xl sm:p-8 lg:mt-0">
-            <p className="section-eyebrow">{uiMessages.auth.eyebrow}</p>
-            <h1 className="font-display mt-2 text-3xl font-bold">{uiMessages.auth.heading}</h1>
-            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-              {uiMessages.auth.subtitle}
-            </p>
-
-            {inAppName && (
-              <div
-                role="status"
-                className="mt-5 rounded-xl border border-amber/40 bg-amber/10 p-4 text-left text-sm"
-              >
-                <p className="flex items-center gap-2 font-semibold text-amber">
-                  <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {uiMessages.auth.inAppBannerTitle} ({inAppName})
-                </p>
-                <p className="mt-1.5 text-xs leading-relaxed text-foreground/85">
-                  {uiMessages.auth.inAppBannerBody}
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={copyPageLink}
-                  className="mt-3 min-h-11 rounded-lg"
-                >
-                  {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                  {copied ? "Copied" : uiMessages.auth.copyLink}
-                </Button>
-              </div>
-            )}
-
-            {providerStatus === "disabled" && (
-              <div
-                role="status"
-                className="mt-5 rounded-xl border border-amber/40 bg-amber/10 p-4 text-left text-sm"
-              >
-                <p className="text-foreground/90">{uiMessages.auth.providerDisabledNotice}</p>
-                <Link
-                  to="/contact"
-                  className="mt-2 inline-flex min-h-9 items-center text-xs font-semibold text-primary underline underline-offset-2"
-                >
-                  {uiMessages.auth.providerContactLink}
-                </Link>
-              </div>
-            )}
-
-            {errorMsg && (
-              <div
-                role="alert"
-                className="mt-5 flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 text-sm text-destructive-foreground"
-              >
-                <AlertCircle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
-                  aria-hidden="true"
-                />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            <Button
-              type="button"
-              variant="hero"
-              size="lg"
-              disabled={busy || providerStatus === "disabled"}
-              onClick={signInWithGoogle}
-              className="mt-6 min-h-12 w-full rounded-xl text-base font-semibold"
+          {inAppName && (
+            <div
+              role="status"
+              className="mt-4 rounded-xl border border-amber/40 bg-amber/15 p-3.5 text-left text-sm backdrop-blur-sm"
             >
-              <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="currentColor"
-                  d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81"
-                />
-              </svg>
-              {busy ? uiMessages.auth.redirectingButton : uiMessages.auth.googleButton}
-            </Button>
-
-            <div className="mt-5 flex items-start gap-2 rounded-xl border border-border/70 bg-secondary/40 p-3 text-xs text-muted-foreground">
-              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span>
-                Student sign-in uses Google only. If you previously registered with email and
-                password using a verified Google email address, continue with that same Google
-                account; contact the organisers if you used a non-Google address.
-              </span>
+              <p className="flex items-center gap-2 font-semibold text-amber">
+                <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {uiMessages.auth.inAppBannerTitle} ({inAppName})
+              </p>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-100/90">
+                {uiMessages.auth.inAppBannerBody}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={copyPageLink}
+                className="mt-3 min-h-10 rounded-lg border-white/25 bg-[#051024]/55 text-white hover:bg-[#051024]/75"
+              >
+                {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                {copied ? "Copied" : uiMessages.auth.copyLink}
+              </Button>
             </div>
+          )}
 
-            <ReviewerSignInPanel disabled={busy} />
+          {providerStatus === "disabled" && (
+            <div
+              role="status"
+              className="mt-4 rounded-xl border border-amber/40 bg-amber/15 p-3.5 text-left text-sm backdrop-blur-sm"
+            >
+              <p className="text-slate-100">{uiMessages.auth.providerDisabledNotice}</p>
+              <Link
+                to="/contact"
+                className="mt-2 inline-flex min-h-9 items-center text-xs font-semibold text-sky-300 underline underline-offset-2"
+              >
+                {uiMessages.auth.providerContactLink}
+              </Link>
+            </div>
+          )}
 
-            <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
-              <ShieldCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              <span>
-                {uiMessages.auth.termsPrefix}{" "}
-                <Link to="/privacy" className="text-primary underline underline-offset-2">
-                  {uiMessages.auth.privacyLink}
-                </Link>{" "}
-                &amp;{" "}
-                <Link to="/terms" className="text-primary underline underline-offset-2">
-                  {uiMessages.auth.termsLink}
-                </Link>
-                .
-              </span>
-            </p>
+          {errorMsg && (
+            <div
+              role="alert"
+              className="mt-4 flex items-start gap-2.5 rounded-xl border border-destructive/50 bg-destructive/20 p-3.5 text-sm text-rose-100 backdrop-blur-sm"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          <Button
+            type="button"
+            variant="hero"
+            size="lg"
+            disabled={busy || providerStatus === "disabled"}
+            onClick={signInWithGoogle}
+            className="mt-5 min-h-12 w-full rounded-xl text-base font-semibold shadow-[0_10px_30px_-8px_rgba(0,168,255,0.45)]"
+          >
+            <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81"
+              />
+            </svg>
+            {busy ? uiMessages.auth.redirectingButton : uiMessages.auth.googleButton}
+          </Button>
+
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-white/15 bg-[#040c1c]/42 p-3 text-xs text-slate-200/90 backdrop-blur-sm">
+            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300" aria-hidden="true" />
+            <span>
+              Student sign-in uses Google only. If you previously registered with email and password
+              using a verified Google email address, continue with that same Google account; contact
+              the organisers if you used a non-Google address.
+            </span>
           </div>
+
+          <ReviewerSignInPanel disabled={busy} />
+
+          <p className="mt-4 flex items-center justify-center gap-1.5 text-center text-xs text-slate-200/85">
+            <ShieldCheck className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+            <span>
+              {uiMessages.auth.termsPrefix}{" "}
+              <Link to="/privacy" className="text-sky-300 underline underline-offset-2">
+                {uiMessages.auth.privacyLink}
+              </Link>{" "}
+              &amp;{" "}
+              <Link to="/terms" className="text-sky-300 underline underline-offset-2">
+                {uiMessages.auth.termsLink}
+              </Link>
+              .
+            </span>
+          </p>
         </div>
       </div>
     </section>

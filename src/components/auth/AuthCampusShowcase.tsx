@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Sparkles } from "lucide-react";
 import { useMotionMode } from "@/lib/motion/MotionProvider";
 import { cn } from "@/lib/utils";
 
@@ -10,17 +9,12 @@ export const AUTH_REVEAL_END_SRC = "/img/auth-campus-end.webp";
 
 const REVEAL_WATCHDOG_MS = 4800;
 
-export interface AuthCampusShowcaseProps {
-  campusLabel?: string;
-}
-
 /**
- * Plays the twilight Techkriti 3.0 x KIT campus reveal once smoothly on /auth mount,
- * stops permanently when finished (never loops), and settles onto the merged twilight still.
+ * Full-screen edge-to-edge twilight Techkriti 3.0 x KIT campus backdrop on /auth.
+ * Plays the animated sequence once cleanly, pauses permanently on finish (never loops),
+ * and crossfades onto the merged final twilight still without abrupt seams.
  */
-export function AuthCampusShowcase({
-  campusLabel = "Kashi Institute of Technology · Varanasi",
-}: AuthCampusShowcaseProps) {
+export function AuthCampusShowcase() {
   const { mode, hydrated } = useMotionMode();
   const videoRef = useRef<HTMLVideoElement>(null);
   const finishedRef = useRef(false);
@@ -160,56 +154,41 @@ export function AuthCampusShowcase({
   }, [prefersReducedMotion, settlePlayback, clearTimers]);
 
   return (
-    <div className="relative w-full select-none">
-      {/* Ambient cyan & pink glow uniting showcase and login card */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -inset-6 -z-10 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(0,168,255,0.2)_0%,rgba(239,71,123,0.12)_48%,transparent_76%)] blur-2xl"
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+      {/* Settled full-screen final frame once playback finishes or on reduced motion */}
+      <img
+        src={AUTH_REVEAL_END_SRC}
+        alt=""
+        className={cn(
+          "h-full w-full object-cover object-[72%_44%] brightness-[0.94] contrast-[1.04] saturate-[1.02] transition-opacity duration-500 ease-out sm:object-[64%_46%] lg:object-center",
+          revealEnded ? "opacity-100" : "opacity-0",
+        )}
       />
 
-      <div className="auth-showcase-mask relative aspect-video w-full overflow-hidden">
-        {/* Settled crisp twilight frame (visible immediately on reduced motion or smoothly after video ends) */}
-        <img
-          src={AUTH_REVEAL_END_SRC}
-          alt="Techkriti 3.0 illuminated campus showcase at Kashi Institute of Technology"
+      {/* One-shot full-screen reveal animation (never loops; pauses & settles permanently on end) */}
+      {videoMounted && !prefersReducedMotion && (
+        <video
+          ref={videoRef}
+          poster={AUTH_REVEAL_POSTER_SRC}
+          autoPlay
+          muted
+          playsInline
+          preload="auto"
           className={cn(
-            "h-full w-full object-cover object-center transition-opacity duration-500 ease-out",
-            revealEnded ? "opacity-100" : "opacity-0",
+            "absolute inset-0 h-full w-full object-cover object-[72%_44%] brightness-[0.94] contrast-[1.04] saturate-[1.02] transition-opacity duration-500 ease-out sm:object-[64%_46%] lg:object-center",
+            revealEnded ? "opacity-0" : videoReady ? "opacity-100" : "opacity-95",
           )}
-        />
+        >
+          <source src={AUTH_REVEAL_WEBM_SRC} type="video/webm" />
+          <source src={AUTH_REVEAL_MP4_SRC} type="video/mp4" />
+        </video>
+      )}
 
-        {/* One-shot reveal video (never loops; pauses & crossfades permanently to static final frame on end) */}
-        {videoMounted && !prefersReducedMotion && (
-          <video
-            ref={videoRef}
-            poster={AUTH_REVEAL_POSTER_SRC}
-            autoPlay
-            muted
-            playsInline
-            preload="auto"
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-500 ease-out",
-              revealEnded ? "opacity-0" : videoReady ? "opacity-100" : "opacity-95",
-            )}
-          >
-            <source src={AUTH_REVEAL_WEBM_SRC} type="video/webm" />
-            <source src={AUTH_REVEAL_MP4_SRC} type="video/mp4" />
-          </video>
-        )}
+      {/* Directional twilight color harmony: keep left emblem vivid while softly deepening the building side for glass legibility */}
+      <div className="absolute inset-0 bg-[linear-gradient(96deg,rgba(5,11,22,0.12)_0%,rgba(5,12,26,0.16)_46%,rgba(5,13,30,0.44)_100%)]" />
 
-        {/* Edge-softening vignette inside the feathered mask */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_82%_80%_at_50%_48%,transparent_54%,rgba(5,11,22,0.5)_100%)]"
-        />
-      </div>
-
-      {/* Subtle caption below feathered artwork */}
-      <div className="mt-2 flex items-center justify-center gap-2 text-[11px] font-medium tracking-wider text-muted-foreground lg:justify-start lg:pl-4">
-        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#00C8FF]" aria-hidden="true" />
-        <span className="uppercase">{campusLabel}</span>
-      </div>
+      {/* Top/bottom seamless dissolve under SiteNav & into SiteFooter */}
+      <div className="absolute inset-0 bg-gradient-to-b from-background/80 via-transparent to-[#050B16]/90" />
     </div>
   );
 }

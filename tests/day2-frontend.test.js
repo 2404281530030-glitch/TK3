@@ -405,10 +405,13 @@ describe("architecture, media policy & bundle security", () => {
     expect(showcaseSrc).toContain("playsInline");
     expect(showcaseSrc).not.toMatch(/\bloop\b/);
     expect(showcaseSrc).toContain("settlePlayback");
-    expect(showcaseSrc).toContain("auth-showcase-mask");
+    expect(showcaseSrc).toContain("absolute inset-0");
+    expect(showcaseSrc).toContain("object-cover");
     expect(showcaseSrc).toContain("/img/auth-campus-end.webp");
 
     expect(authSrc).toContain("AuthCampusShowcase");
+    expect(authSrc).toContain("lg:justify-end");
+    expect(authSrc).toContain("backdrop-blur-md");
     expect(authSrc).toContain("startGoogleOAuthRedirect");
     expect(authSrc).toContain("noindex");
   });

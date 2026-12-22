@@ -610,17 +610,6 @@ html.site-theme-light:not(.admin-theme-dark):not(.admin-theme-light) .glow-sky {
   animation: campus-star-twinkle 4.2s ease-in-out infinite;
 }
 
-.auth-showcase-mask {
-  -webkit-mask-image:
-    linear-gradient(to right, transparent 0%, #000 10%, #000 88%, transparent 100%),
-    linear-gradient(to bottom, transparent 0%, #000 10%, #000 86%, transparent 100%);
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(to right, transparent 0%, #000 10%, #000 88%, transparent 100%),
-    linear-gradient(to bottom, transparent 0%, #000 10%, #000 86%, transparent 100%);
-  mask-composite: intersect;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .campus-kenburns,
   .campus-aurora,
