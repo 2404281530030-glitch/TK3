@@ -47,16 +47,22 @@ export async function getMyProfile(userId?: string): Promise<ParticipantProfile 
 export async function getMyProfileGateState(userId: string): Promise<{
   profileCompleted: boolean;
   fullName: string;
+  participantCode: string | null;
 } | null> {
   const { data, error } = await asExtendedParticipantsQuery(supabase)
     .from("participants")
-    .select("profile_completed, full_name")
+    .select("profile_completed, full_name, participant_code")
     .eq("user_id", userId)
-    .single<{ profile_completed: boolean; full_name: string }>();
+    .single<{
+      profile_completed: boolean;
+      full_name: string;
+      participant_code: string | null;
+    }>();
 
   if (error || !data) return null;
   return {
     profileCompleted: Boolean(data.profile_completed),
     fullName: data.full_name ?? "",
+    participantCode: data.participant_code ?? null,
   };
 }

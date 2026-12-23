@@ -111,6 +111,7 @@ function extractGoogleDisplayName(session: Session): string | null {
 interface WelcomeOverlayState {
   destination: string;
   firstName: string;
+  participantCode: string | null;
 }
 
 function AuthPage() {
@@ -244,7 +245,11 @@ function AuthPage() {
           gate.fullName,
           extractGoogleDisplayName(session),
         );
-        setWelcomeState({ destination, firstName });
+        setWelcomeState({
+          destination,
+          firstName,
+          participantCode: gate.participantCode,
+        });
         setCheckingSession(false);
         return;
       }
@@ -338,6 +343,10 @@ function AuthPage() {
   if (welcomeState) {
     const editionLabel = settings ? formatEditionLabel(settings) : DEFAULT_SITE_NAME;
     const collegeLabel = settings?.collegeName?.trim() || "Kashi Institute of Technology, Varanasi";
+    const asciiEventTitle = editionLabel.replace(/कृति/g, "KRITI").toUpperCase();
+    const collegeShortUpper = (
+      settings?.collegeName?.split(",")[0]?.trim() || "Kashi Institute of Technology"
+    ).toUpperCase();
     const datesLabel = formatSiteDateRange(settings?.eventStart, settings?.eventEnd);
     const venueLabel = settings?.venue?.trim() || settings?.address?.trim() || "";
     const detailLines = ["Your festival pass is ready.", datesLabel ?? "", venueLabel].filter(
@@ -355,8 +364,12 @@ function AuthPage() {
             ctaLabel={
               welcomeState.destination.startsWith("/events/")
                 ? "Continue to Event"
-                : "Enter Dashboard"
+                : `ENTER ${asciiEventTitle}`
             }
+            participantName={welcomeState.firstName}
+            participantCode={welcomeState.participantCode}
+            eventName={asciiEventTitle}
+            collegeName={collegeShortUpper}
             logoUrl={settings?.logoUrl}
             motionMode={mode}
             onEnter={() => void goToDestination(welcomeState.destination)}

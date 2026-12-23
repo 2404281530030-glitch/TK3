@@ -1,0 +1,315 @@
+.perspective-1600 {
+  perspective: 1600px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.font-invitation-script {
+  font-family: "Snell Roundhand", "Brush Script MT", "Segoe Script", "Apple Chancery", cursive;
+}
+
+.font-invitation-serif {
+  font-family: Georgia, Cambria, "Times New Roman", Times, serif;
+}
+
+/* Matte dark-navy envelope shadows & depth */
+.envelope-body-shadow {
+  filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.78));
+}
+
+.envelope-flap-shadow {
+  filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.55));
+}
+
+/* Frosted crystal glass card matching invitation showcase */
+.crystal-card-glass {
+  background: linear-gradient(
+    165deg,
+    rgba(22, 36, 62, 0.36) 0%,
+    rgba(13, 24, 44, 0.28) 52%,
+    rgba(14, 28, 52, 0.38) 100%
+  );
+  backdrop-filter: blur(4px) saturate(1.12);
+  -webkit-backdrop-filter: blur(4px) saturate(1.12);
+  box-shadow:
+    0 0 28px rgba(245, 196, 81, 0.14),
+    0 18px 48px rgba(0, 0, 0, 0.55),
+    inset 0 0 18px rgba(255, 255, 255, 0.08);
+}
+
+.golden-script-glow {
+  text-shadow:
+    0 0 12px rgba(245, 196, 81, 0.5),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+/* Icy-silver face with crisp cyan-left / pink-right neon edge shadow */
+.techkriti-title-neon {
+  color: #edf7ff;
+  text-shadow:
+    -1.6px 0 0 rgba(0, 224, 255, 0.85),
+    1.6px 0 0 rgba(244, 63, 148, 0.88),
+    0 0 12px rgba(0, 224, 255, 0.45),
+    0 0 20px rgba(244, 63, 148, 0.35);
+}
+
+/* Enter Techkriti 3.0 gradient pill */
+.enter-neon-pill {
+  background: linear-gradient(90deg, #16d6ff 0%, #3ec3ee 36%, #be5ec8 70%, #f04a98 100%);
+  box-shadow:
+    -10px 0 28px rgba(22, 214, 255, 0.62),
+    10px 0 28px rgba(240, 74, 152, 0.62),
+    0 0 18px rgba(255, 255, 255, 0.26);
+}
+
+.enter-neon-pill:hover {
+  box-shadow:
+    -12px 0 36px rgba(22, 214, 255, 0.8),
+    12px 0 36px rgba(240, 74, 152, 0.8),
+    0 0 24px rgba(255, 255, 255, 0.38);
+}
+
+/* Open Your Invitation glass button */
+.open-cta-pill {
+  background: rgba(10, 18, 34, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1.5px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5);
+  transition: all 0.28s ease;
+}
+
+.open-cta-pill:hover,
+.open-cta-pill-active {
+  background: linear-gradient(
+    90deg,
+    rgba(14, 165, 233, 0.72) 0%,
+    rgba(34, 211, 238, 0.88) 50%,
+    rgba(14, 165, 233, 0.72) 100%
+  );
+  border-color: #7ef9ff;
+  box-shadow:
+    0 0 24px rgba(34, 211, 238, 0.85),
+    0 0 46px rgba(34, 211, 238, 0.45),
+    inset 0 0 12px rgba(255, 255, 255, 0.35);
+}
+
+/* Soft-edged side DJ light reflections emerging from behind left & right building wings */
+.dj-soft-beam {
+  transform-origin: bottom center;
+  will-change: transform, opacity;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    rgba(0, 0, 0, 0.55) 26%,
+    black 50%,
+    rgba(0, 0, 0, 0.55) 74%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    rgba(0, 0, 0, 0.55) 26%,
+    black 50%,
+    rgba(0, 0, 0, 0.55) 74%,
+    transparent 100%
+  );
+}
+
+@keyframes djSoftLeftOuter {
+  0%,
+  100% {
+    transform: rotate(-48deg) scaleY(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: rotate(-38deg) scaleY(1.05);
+    opacity: 0.58;
+  }
+}
+
+@keyframes djSoftLeftInner {
+  0%,
+  100% {
+    transform: rotate(-34deg) scaleY(1);
+    opacity: 0.48;
+  }
+  50% {
+    transform: rotate(-24deg) scaleY(1.06);
+    opacity: 0.66;
+  }
+}
+
+@keyframes djSoftRightInner {
+  0%,
+  100% {
+    transform: rotate(32deg) scaleY(1);
+    opacity: 0.5;
+  }
+  50% {
+    transform: rotate(22deg) scaleY(1.06);
+    opacity: 0.68;
+  }
+}
+
+@keyframes djSoftRightOuter {
+  0%,
+  100% {
+    transform: rotate(46deg) scaleY(1);
+    opacity: 0.4;
+  }
+  50% {
+    transform: rotate(36deg) scaleY(1.05);
+    opacity: 0.56;
+  }
+}
+
+@keyframes sideGlowPulse {
+  0%,
+  100% {
+    opacity: 0.24;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+.dj-beam-left-outer {
+  animation: djSoftLeftOuter 6.8s ease-in-out infinite;
+}
+.dj-beam-left-inner {
+  animation: djSoftLeftInner 5.6s ease-in-out infinite;
+}
+.dj-beam-right-inner {
+  animation: djSoftRightInner 5.9s ease-in-out infinite;
+}
+.dj-beam-right-outer {
+  animation: djSoftRightOuter 7.2s ease-in-out infinite;
+}
+.side-reflect-glow {
+  animation: sideGlowPulse 5.2s ease-in-out infinite;
+}
+
+@keyframes gentleHover {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.animate-envelope-float {
+  animation: gentleHover 4.5s ease-in-out infinite;
+}
+
+@keyframes starTwinkle {
+  0%,
+  100% {
+    opacity: 0.22;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.18);
+  }
+}
+
+.star-twinkle {
+  animation: starTwinkle 4.2s ease-in-out infinite;
+}
+
+@keyframes sealSheen {
+  0% {
+    transform: translateX(-140%) rotate(25deg);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.55;
+  }
+  60%,
+  100% {
+    transform: translateX(180%) rotate(25deg);
+    opacity: 0;
+  }
+}
+
+.seal-gleam {
+  animation: sealSheen 4.5s ease-in-out infinite;
+}
+
+@keyframes campusSlowDrift {
+  0%,
+  100% {
+    transform: scale(1) translate3d(0%, 0%, 0);
+  }
+  50% {
+    transform: scale(1.018) translate3d(0%, -0.35%, 0);
+  }
+}
+
+.campus-bg-drift {
+  animation: campusSlowDrift 24s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes skyMistDrift {
+  0%,
+  100% {
+    transform: translateX(-4%) scaleY(1);
+    opacity: 0.22;
+  }
+  50% {
+    transform: translateX(4%) scaleY(1.08);
+    opacity: 0.38;
+  }
+}
+
+.sky-mist-drift {
+  animation: skyMistDrift 15s ease-in-out infinite;
+}
+
+@keyframes bgFireflyFloat {
+  0% {
+    transform: translate3d(0, 16px, 0) scale(0.75);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.45;
+  }
+  75% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translate3d(10px, -68px, 0) scale(1.05);
+    opacity: 0;
+  }
+}
+
+.bg-firefly {
+  animation: bgFireflyFloat 7.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dj-beam-left-outer,
+  .dj-beam-left-inner,
+  .dj-beam-right-inner,
+  .dj-beam-right-outer,
+  .side-reflect-glow,
+  .animate-envelope-float,
+  .star-twinkle,
+  .seal-gleam,
+  .campus-bg-drift,
+  .sky-mist-drift,
+  .bg-firefly {
+    animation: none !important;
+  }
+}

@@ -486,6 +486,59 @@ describe("isolation, zero select(*), and production build bundle guards", () => 
       expect(mainCode).not.toContain("Official festival pass");
     }
   });
+
+  test("3D post-login invitation integrates ParticleCanvas, soundEffects, 3D campus cutout stage, and CSP/accessibility guards", () => {
+    expect(fs.existsSync(path.join(ROOT, "public/img/invitation-campus-night.webp"))).toBe(true);
+    const campusBytes = fs.statSync(
+      path.join(ROOT, "public/img/invitation-campus-night.webp"),
+    ).size;
+    expect(campusBytes).toBeLessThanOrEqual(400 * 1024);
+
+    const envelopeSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/welcome/EnvelopeReveal.tsx"),
+      "utf8",
+    );
+    const canvasSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/welcome/ParticleCanvas.tsx"),
+      "utf8",
+    );
+    const sfxSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/welcome/soundEffects.ts"),
+      "utf8",
+    );
+    const cssSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/welcome/invitation-experience.css"),
+      "utf8",
+    );
+    const profileSrc = fs.readFileSync(path.join(ROOT, "src/lib/profile.ts"), "utf8");
+    const authSrc = fs.readFileSync(path.join(ROOT, "src/routes/auth.tsx"), "utf8");
+
+    expect(envelopeSrc).toContain("createPortal");
+    expect(envelopeSrc).toContain("ParticleCanvas");
+    expect(envelopeSrc).toContain("playOpeningSequenceAudio");
+    expect(envelopeSrc).toContain("playEnterDashboardAudio");
+    expect(envelopeSrc).toContain("OPEN YOUR INVITATION");
+    expect(envelopeSrc).toContain("WaxSealSvg");
+    expect(envelopeSrc).toContain("CardFiligreeFrameSvg");
+    expect(envelopeSrc).toContain("dj-soft-beam");
+    expect(envelopeSrc).toContain("/img/invitation-campus-night.webp");
+    expect(envelopeSrc).toContain("prefersReducedMotion");
+    expect(envelopeSrc).toContain('event.key === "Escape"');
+    expect(envelopeSrc).not.toContain("fonts.googleapis");
+    expect(envelopeSrc).not.toContain("Aarav Sharma");
+    expect(envelopeSrc).not.toContain("dangerouslySetInnerHTML");
+
+    expect(canvasSrc).toContain("requestAnimationFrame");
+    expect(canvasSrc).toContain("ambientBokeh");
+    expect(sfxSrc).toContain("AudioContext");
+    expect(cssSrc).toContain("crystal-card-glass");
+    expect(cssSrc).toContain("dj-beam-left-outer");
+    expect(cssSrc).not.toContain("fonts.googleapis");
+
+    expect(profileSrc).toContain("participant_code");
+    expect(profileSrc).toContain("participantCode");
+    expect(authSrc).toContain("participantCode");
+  });
 });
 
 describe("dev-only dashboard preview presets", () => {
