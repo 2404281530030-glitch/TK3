@@ -539,6 +539,35 @@ describe("isolation, zero select(*), and production build bundle guards", () => 
     expect(profileSrc).toContain("participantCode");
     expect(authSrc).toContain("participantCode");
   });
+
+  test("student dashboard renders theme-matched compact campus backdrop in dark and light modes without motion imports", () => {
+    for (const rel of [
+      "public/img/dashboard-campus-dark.webp",
+      "public/img/dashboard-campus-light.webp",
+    ]) {
+      expect(fs.existsSync(path.join(ROOT, rel))).toBe(true);
+      expect(fs.statSync(path.join(ROOT, rel)).size).toBeLessThanOrEqual(400 * 1024);
+    }
+
+    const backdropSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/DashboardCampusBackdrop.tsx"),
+      "utf8",
+    );
+    const dashboardSrc = fs.readFileSync(
+      path.join(ROOT, "src/routes/_authenticated/dashboard.tsx"),
+      "utf8",
+    );
+
+    expect(backdropSrc).toContain("useSiteTheme");
+    expect(backdropSrc).toContain("/img/dashboard-campus-dark.webp");
+    expect(backdropSrc).toContain("/img/dashboard-campus-light.webp");
+    expect(backdropSrc).toContain("bottom-0 right-0");
+    expect(backdropSrc).toContain("max-w-[780px]");
+    expect(backdropSrc).not.toMatch(/lib\/motion|components\/motion|components\/welcome/);
+    expect(backdropSrc).not.toContain("dangerouslySetInnerHTML");
+
+    expect(dashboardSrc).toContain("DashboardCampusBackdrop");
+  });
 });
 
 describe("dev-only dashboard preview presets", () => {

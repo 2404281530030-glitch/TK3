@@ -21,6 +21,7 @@ import {
   DashboardCardSkeleton,
   DashboardEmptyState,
 } from "@/components/dashboard/CardStateShell";
+import { DashboardCampusBackdrop } from "@/components/dashboard/DashboardCampusBackdrop";
 import { DashboardHeaderCard } from "@/components/dashboard/DashboardHeaderCard";
 import { EntryPassCard } from "@/components/dashboard/EntryPassCard";
 import { FestivalPassCard } from "@/components/dashboard/FestivalPassCard";
@@ -112,6 +113,17 @@ async function fetchRegsAndTeams(userId: string): Promise<RegsAndTeamsData> {
 }
 
 function Dashboard() {
+  return (
+    <div className="relative min-h-screen">
+      <DashboardCampusBackdrop />
+      <div className="relative z-10">
+        <DashboardInner />
+      </div>
+    </div>
+  );
+}
+
+function DashboardInner() {
   const { user } = Route.useRouteContext();
   const navigate = useNavigate();
   const qc = useQueryClient();
