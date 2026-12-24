@@ -338,6 +338,20 @@ describe("admin session isolation & static security", () => {
     }
   });
 
+  test("AdminLogin renders campus glassmorphism backdrop, password visibility toggle, and core sign-in controls", () => {
+    const loginSrc = fs.readFileSync(path.join(ROOT, "src/components/AdminLogin.tsx"), "utf8");
+    expect(loginSrc).toContain("/img/admin-campus-aerial.webp");
+    expect(loginSrc).toContain("/img/admin-campus-aerial-960.webp");
+    expect(fs.existsSync(path.join(ROOT, "public/img/admin-campus-aerial.webp"))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, "public/img/admin-campus-aerial-960.webp"))).toBe(true);
+    expect(loginSrc).toContain("backdrop-blur-xl");
+    expect(loginSrc).toContain("Organiser sign in");
+    expect(loginSrc).toContain("Sign in to console");
+    expect(loginSrc).toContain("Show password");
+    expect(loginSrc).toContain("Hide password");
+    expect(loginSrc).toContain("TurnstileWidget");
+  });
+
   test("backup crypto round-trips AES-256-GCM payloads and rejects tampering or bad passphrases", async () => {
     const payload = JSON.stringify({
       schema: "techkriti-3.0",
