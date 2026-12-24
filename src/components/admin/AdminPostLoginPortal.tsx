@@ -258,47 +258,51 @@ export function AdminPostLoginPortal({
         const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         const width = window.innerWidth;
         const height = window.innerHeight;
-        canvas.width = Math.max(1, Math.floor(width * dpr));
-        canvas.height = Math.max(1, Math.floor(height * dpr));
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (width > 0 && height > 0) {
+          canvas.width = Math.max(1, Math.floor(width * dpr));
+          canvas.height = Math.max(1, Math.floor(height * dpr));
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-        const ox = origin?.x ?? width / 2;
-        const oy = origin?.y ?? height * 0.62;
-        const motes: EnergyMote[] = Array.from({ length: 34 }, (_, idx) => ({
-          angle: (idx * Math.PI * 2) / 34 + (idx % 3) * 0.14,
-          radius: 18 + (idx % 6) * 26,
-          speed: 0.75 + (idx % 5) * 0.32,
-          size: 2.2 + (idx % 4) * 1.4,
-          alpha: 0.45 + (idx % 4) * 0.14,
-          drift: (idx % 2 === 0 ? 1 : -1) * 0.008,
-        }));
+          const ox =
+            typeof origin?.x === "number" && Number.isFinite(origin.x) ? origin.x : width / 2;
+          const oy =
+            typeof origin?.y === "number" && Number.isFinite(origin.y) ? origin.y : height * 0.62;
+          const motes: EnergyMote[] = Array.from({ length: 34 }, (_, idx) => ({
+            angle: (idx * Math.PI * 2) / 34 + (idx % 3) * 0.14,
+            radius: 18 + (idx % 6) * 26,
+            speed: 0.75 + (idx % 5) * 0.32,
+            size: 2.2 + (idx % 4) * 1.4,
+            alpha: 0.45 + (idx % 4) * 0.14,
+            drift: (idx % 2 === 0 ? 1 : -1) * 0.008,
+          }));
 
-        const startAt = performance.now();
-        const draw = (now: number) => {
-          const elapsed = now - startAt;
-          ctx.fillStyle = "rgba(4, 10, 22, 0.28)";
-          ctx.fillRect(0, 0, width, height);
+          const startAt = performance.now();
+          const draw = (now: number) => {
+            const elapsed = now - startAt;
+            ctx.fillStyle = "rgba(4, 10, 22, 0.28)";
+            ctx.fillRect(0, 0, width, height);
 
-          for (const mote of motes) {
-            mote.angle += mote.drift;
-            mote.radius += mote.speed * (1 + elapsed * 0.0014);
-            const mx = ox + Math.cos(mote.angle) * mote.radius;
-            const my = oy + Math.sin(mote.angle) * mote.radius * 0.72;
-            const glow = ctx.createRadialGradient(mx, my, 0, mx, my, mote.size * 3.4);
-            glow.addColorStop(0, `rgba(165, 243, 252, ${mote.alpha})`);
-            glow.addColorStop(0.55, `rgba(34, 211, 238, ${mote.alpha * 0.35})`);
-            glow.addColorStop(1, "rgba(6, 182, 212, 0)");
-            ctx.fillStyle = glow;
-            ctx.beginPath();
-            ctx.arc(mx, my, mote.size * 3.4, 0, Math.PI * 2);
-            ctx.fill();
-          }
+            for (const mote of motes) {
+              mote.angle += mote.drift;
+              mote.radius += mote.speed * (1 + elapsed * 0.0014);
+              const mx = ox + Math.cos(mote.angle) * mote.radius;
+              const my = oy + Math.sin(mote.angle) * mote.radius * 0.72;
+              const glow = ctx.createRadialGradient(mx, my, 0, mx, my, mote.size * 3.4);
+              glow.addColorStop(0, `rgba(165, 243, 252, ${mote.alpha})`);
+              glow.addColorStop(0.55, `rgba(34, 211, 238, ${mote.alpha * 0.35})`);
+              glow.addColorStop(1, "rgba(6, 182, 212, 0)");
+              ctx.fillStyle = glow;
+              ctx.beginPath();
+              ctx.arc(mx, my, mote.size * 3.4, 0, Math.PI * 2);
+              ctx.fill();
+            }
 
-          if (!doneRef.current) {
-            rafId = window.requestAnimationFrame(draw);
-          }
-        };
-        rafId = window.requestAnimationFrame(draw);
+            if (!doneRef.current) {
+              rafId = window.requestAnimationFrame(draw);
+            }
+          };
+          rafId = window.requestAnimationFrame(draw);
+        }
       }
     }
 

@@ -2,10 +2,20 @@ import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { getGlobalStartContext } from "@tanstack/react-start";
 import { enforceStudentSessionLifecycle } from "./lib/browser-session";
+import { tryReloadForStaleChunk } from "./lib/chunk-recovery";
 import { routeTree } from "./routeTree.gen";
+
+let preloadHandlerInstalled = false;
 
 if (typeof window !== "undefined") {
   enforceStudentSessionLifecycle();
+  if (!preloadHandlerInstalled) {
+    preloadHandlerInstalled = true;
+    window.addEventListener("vite:preloadError", (event) => {
+      event.preventDefault();
+      tryReloadForStaleChunk();
+    });
+  }
 }
 
 function getServerCspNonce(): string | undefined {
