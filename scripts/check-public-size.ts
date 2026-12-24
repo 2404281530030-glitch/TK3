@@ -33,7 +33,7 @@ export function checkPublicSizes(options: { strictVideo?: boolean } = {}): Publi
     const rel = path.relative(PUBLIC_DIR, full).replace(/\\/g, "/");
     const bytes = fs.statSync(full).size;
     const isHeroVideo = rel === "hero-video.mp4" || rel === "hero-video.webm";
-    const isEntranceVideo = rel === "campus-entrance.mp4";
+    const isEntranceVideo = rel === "campus-entrance.mp4" || rel === "admin-post-login.mp4";
     const limitBytes = isEntranceVideo
       ? MAX_ENTRANCE_VIDEO_BYTES
       : isHeroVideo

@@ -362,8 +362,13 @@ describe("admin session isolation & static security", () => {
     expect(loginSrc).toContain("TurnstileWidget");
     expect(loginSrc).toContain("admin-shockwave-ring");
     expect(loginSrc).toContain("admin-login-card-dissolve");
+    expect(loginSrc).toContain("PORTAL_AUDIO_STORAGE_KEY");
     expect(portalSrc).toContain("admin-wireframe-frame");
     expect(portalSrc).toContain("prefers-reduced-motion: reduce");
+    expect(portalSrc).toContain("/admin-post-login.mp4");
+    expect(portalSrc).toContain("/admin-post-login-audio.m4a");
+    expect(fs.existsSync(path.join(ROOT, "public/admin-post-login.mp4"))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, "public/admin-post-login-audio.m4a"))).toBe(true);
     expect(adminRouteSrc).toContain("AdminPostLoginPortal");
     expect(shellSrc).toContain("admin-console-reveal");
   });

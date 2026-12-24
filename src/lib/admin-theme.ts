@@ -1,11 +1,30 @@
 export type AdminTheme = "light" | "dark";
 
 export const ADMIN_THEME_STORAGE_KEY = "techkriti-admin-theme";
+export const PORTAL_AUDIO_STORAGE_KEY = "tk3-admin-portal-audio";
 export const DEFAULT_ADMIN_THEME: AdminTheme = "light";
 
 interface StorageLike {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
+}
+
+export function readPortalAudioPreference(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    return window.sessionStorage.getItem(PORTAL_AUDIO_STORAGE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function writePortalAudioPreference(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(PORTAL_AUDIO_STORAGE_KEY, enabled ? "on" : "off");
+  } catch {
+    // Ignore storage restriction errors in strict privacy contexts.
+  }
 }
 
 export function normalizeAdminTheme(value: unknown): AdminTheme {

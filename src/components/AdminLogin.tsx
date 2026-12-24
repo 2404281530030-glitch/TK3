@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link } from "@tanstack/react-router";
-import { Eye, EyeOff, Moon, ShieldCheck, Sun } from "lucide-react";
+import { Eye, EyeOff, Moon, ShieldCheck, Sun, Volume2, VolumeX } from "lucide-react";
 import { signInOrganiserWithPassword, verifyOrganiserMfaFactor } from "@/lib/admin-auth-client";
 import { adminClient } from "@/lib/admin-client";
-import type { AdminTheme } from "@/lib/admin-theme";
+import {
+  PORTAL_AUDIO_STORAGE_KEY,
+  writePortalAudioPreference,
+  type AdminTheme,
+} from "@/lib/admin-theme";
 import type { PortalOrigin } from "@/components/admin/AdminPostLoginPortal";
 import { TurnstileWidget } from "@/components/TurnstileWidget";
 import { Button } from "@/components/ui/button";
@@ -46,6 +50,14 @@ export function AdminLogin({
   const [mfaChallenge, setMfaChallenge] = useState<{ factorId: string } | null>(null);
   const [mfaCode, setMfaCode] = useState("");
   const [launchBurst, setLaunchBurst] = useState<PortalOrigin | null>(null);
+  const [portalAudioOn, setPortalAudioOn] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return window.sessionStorage.getItem(PORTAL_AUDIO_STORAGE_KEY) !== "off";
+    } catch {
+      return true;
+    }
+  });
   const submitBtnRef = useRef<HTMLButtonElement | null>(null);
   const mfaBtnRef = useRef<HTMLButtonElement | null>(null);
   const launchTimerRef = useRef<number | null>(null);
@@ -456,6 +468,39 @@ export function AdminLogin({
           </Link>
         </form>
       )}
+
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          const next = !portalAudioOn;
+          setPortalAudioOn(next);
+          writePortalAudioPreference(next);
+        }}
+        aria-label={
+          portalAudioOn ? "Mute console transition sound" : "Enable console transition sound"
+        }
+        className={
+          isDark
+            ? "absolute bottom-5 right-5 z-20 h-9 gap-1.5 rounded-full border-sky-300/25 bg-slate-950/70 px-3 text-xs font-medium text-slate-100 shadow-sm backdrop-blur-md hover:bg-slate-900/90"
+            : "absolute bottom-5 right-5 z-20 h-9 gap-1.5 rounded-full border-white/60 bg-white/75 px-3 text-xs font-medium text-slate-900 shadow-sm backdrop-blur-md hover:bg-white/95"
+        }
+      >
+        {portalAudioOn ? (
+          <>
+            <Volume2
+              className={isDark ? "h-3.5 w-3.5 text-cyan-300" : "h-3.5 w-3.5 text-sky-600"}
+            />
+            <span>Audio On</span>
+          </>
+        ) : (
+          <>
+            <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+            <span>Audio Off</span>
+          </>
+        )}
+      </Button>
 
       {launchBurst && (
         <div className="pointer-events-none fixed inset-0 z-30 overflow-hidden" aria-hidden="true">
