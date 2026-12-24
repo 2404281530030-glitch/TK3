@@ -207,19 +207,19 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
     <section
       id="hero-section"
       ref={sectionRef}
-      className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden pb-16 pt-20"
+      className="relative flex min-h-[100dvh] items-start justify-center overflow-hidden pb-12 pt-20 sm:items-center sm:pb-16 sm:pt-20"
     >
       {!enableVideo && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center dark:mix-blend-screen">
-          <div className="aspect-video w-[min(96vw,1440px)] [mask-image:radial-gradient(ellipse_74%_68%_at_50%_50%,black_28%,transparent_92%)]">
+        <div className="pointer-events-none absolute inset-x-0 top-10 flex h-[54svh] min-h-[300px] max-h-[520px] items-center justify-center sm:top-6 sm:h-[62svh] sm:max-h-[620px] lg:top-0 lg:h-[72svh] lg:min-h-[460px] lg:max-h-[680px] dark:mix-blend-screen">
+          <div className="aspect-video w-[96vw] max-w-[1400px] sm:w-[94vw] lg:w-[min(92vw,1380px)] [mask-image:radial-gradient(ellipse_90%_82%_at_50%_50%,black_45%,transparent_97%)]">
             <ResponsiveImage
               mediaKey="hero-poster"
               alt=""
               decorative
               priority
-              sizes="(max-width: 1440px) 96vw, 1440px"
+              sizes="(max-width: 1400px) 96vw, 1380px"
               pictureClassName="block h-full w-full"
-              className="h-full w-full object-contain opacity-20 dark:opacity-45 dark:brightness-[1.04] dark:contrast-[1.15]"
+              className="h-full w-full object-contain opacity-30 sm:opacity-35 dark:opacity-55 dark:brightness-[1.08] dark:contrast-[1.15]"
             />
           </div>
         </div>
@@ -241,12 +241,12 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
               ? { duration: 0 }
               : { duration: isFullHeroMotion ? 1.05 : 0.55, ease: [0.16, 1, 0.3, 1] }
           }
-          className="pointer-events-none absolute inset-0 flex items-center justify-center dark:mix-blend-screen"
+          className="pointer-events-none absolute inset-x-0 top-10 flex h-[54svh] min-h-[300px] max-h-[520px] items-center justify-center sm:top-6 sm:h-[62svh] sm:max-h-[620px] lg:top-0 lg:h-[72svh] lg:min-h-[460px] lg:max-h-[680px] dark:mix-blend-screen"
         >
-          <div className="relative aspect-video w-[min(96vw,1440px)] [mask-image:radial-gradient(ellipse_74%_68%_at_50%_50%,black_28%,transparent_92%)]">
+          <div className="relative aspect-video w-[96vw] max-w-[1400px] sm:w-[94vw] lg:w-[min(92vw,1380px)] [mask-image:radial-gradient(ellipse_90%_82%_at_50%_50%,black_45%,transparent_97%)]">
             <video
               ref={videoRef}
-              className="h-full w-full object-contain opacity-25 dark:opacity-45 dark:brightness-[1.04] dark:contrast-[1.15]"
+              className="h-full w-full object-contain opacity-35 sm:opacity-40 dark:opacity-55 dark:brightness-[1.08] dark:contrast-[1.15]"
               poster="/img/hero-poster-1280.webp"
               autoPlay
               muted
@@ -270,7 +270,7 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
 
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/65 via-background/45 to-background"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/50 via-background/25 to-background"
       />
       <div
         aria-hidden="true"
@@ -278,13 +278,13 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
       />
 
       <div
-        className="relative z-10 mx-auto max-w-5xl px-5 pt-6 text-center"
+        className="relative z-10 mx-auto w-full max-w-5xl px-4 pt-2 text-center sm:px-5 sm:pt-4"
         style={
           isFullHeroMotion ? { perspective: `${MOTION_CONFIG.reveal.perspective}px` } : undefined
         }
       >
         {eyebrowParts.length > 0 && (
-          <p className="section-eyebrow">
+          <p className="section-eyebrow text-[10px] sm:text-xs">
             <LetterGridText
               text={eyebrowParts.join(" · ")}
               replayKey={replayCount}
@@ -312,7 +312,7 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
                 : { duration: 0.45, ease: MOTION_CONFIG.reveal.ease }
           }
           {...(isFullHeroMotion ? { style: { transformOrigin: "center center" } } : {})}
-          className="mx-auto mt-5 h-36 w-36 sm:h-48 sm:w-48"
+          className="mx-auto mt-2.5 h-24 w-24 sm:mt-4 sm:h-36 sm:w-36 md:h-44 md:w-44"
         >
           <picture>
             {!settings?.logoUrl && (
@@ -352,12 +352,12 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
             ...(isFullHeroMotion ? { transformOrigin: "top center" } : undefined),
             willChange: isOpening && animateHero ? "transform, opacity" : "auto",
           }}
-          className="font-display mt-5 text-5xl font-extrabold leading-[1.12] tracking-tight sm:text-7xl md:text-8xl"
+          className="font-display mt-2.5 text-4xl font-extrabold leading-[1.08] tracking-tight sm:mt-4 sm:text-6xl md:text-7xl lg:text-8xl"
         >
           <span className="glitch block text-foreground" data-text={heroDisplayTitle}>
             {heroDisplayTitle}
           </span>
-          <span className="text-gradient mt-2 block text-3xl font-extrabold sm:text-5xl">
+          <span className="text-gradient mt-1.5 block text-2xl font-extrabold sm:mt-2 sm:text-4xl md:text-5xl">
             {settings ? `${settings.eventEdition}.0` : "3.0"}
           </span>
         </motion.h1>
@@ -377,30 +377,30 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
           }
         >
           {settings?.tagline && (
-            <p className="mt-4 text-xs font-semibold uppercase tracking-[0.26em] text-primary sm:text-sm">
+            <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-primary sm:mt-4 sm:text-sm sm:tracking-[0.26em]">
               {settings.tagline}
             </p>
           )}
 
-          <p className="mx-auto mt-4 max-w-2xl text-base text-foreground/85 sm:text-lg">
+          <p className="mx-auto mt-2.5 max-w-2xl text-sm leading-relaxed text-foreground/85 sm:mt-4 sm:text-lg">
             {events.length > 0
               ? `${events.length} curated events, competitions, exhibitions and showcases. One pass, up to ${maxEvents} events.`
               : "Competitions, tech exhibition and startup showcases across engineering disciplines."}
           </p>
 
-          <div className="mt-7 flex flex-wrap justify-center gap-3">
-            <Button asChild variant="hero" size="lg" className="min-h-12 px-7">
+          <div className="mt-4 flex flex-wrap justify-center gap-2.5 sm:mt-6 sm:gap-3">
+            <Button asChild variant="hero" size="lg" className="min-h-11 px-5 sm:min-h-12 sm:px-7">
               <Link to="/register">Register now</Link>
             </Button>
-            <Button asChild variant="neon" size="lg" className="min-h-12 px-7">
+            <Button asChild variant="neon" size="lg" className="min-h-11 px-5 sm:min-h-12 sm:px-7">
               <Link to="/events">Explore events</Link>
             </Button>
           </div>
         </motion.div>
 
         {settings?.eventStart && (
-          <div className="mt-9 w-full">
-            <p className="mb-3 text-xs font-medium uppercase tracking-[0.28em] text-muted-foreground">
+          <div className="mt-6 w-full sm:mt-8">
+            <p className="mb-2.5 text-[11px] font-medium uppercase tracking-[0.24em] text-muted-foreground sm:mb-3 sm:text-xs sm:tracking-[0.28em]">
               Fest begins in
             </p>
             <CountdownTimer
@@ -415,7 +415,7 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
         {flagshipFirst.length > 0 && (
           <div
             aria-label="Flagship programs"
-            className="mx-auto mt-10 grid max-w-5xl grid-cols-1 gap-3.5 text-left sm:grid-cols-2 lg:grid-cols-4"
+            className="mx-auto mt-7 grid max-w-5xl grid-cols-1 gap-3 text-left sm:mt-10 sm:grid-cols-2 sm:gap-3.5 lg:grid-cols-4"
           >
             {flagshipFirst.map((event, idx) => {
               const style = PROGRAM_ACCENTS[idx % PROGRAM_ACCENTS.length] ?? PROGRAM_ACCENTS[0];

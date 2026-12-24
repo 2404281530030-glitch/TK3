@@ -45,7 +45,7 @@ export default function ParticleBackground() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    if (!hydrated || mode !== "full") return;
+    if (!hydrated || mode === "none") return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -57,17 +57,20 @@ export default function ParticleBackground() {
     let rafId = 0;
     let isTabVisible = document.visibilityState === "visible";
 
-    const dpr = Math.min(window.devicePixelRatio || 1, MOTION_CONFIG.particles.maxDpr);
+    const isLite = mode === "lite";
+    const dpr = isLite ? 1 : Math.min(window.devicePixelRatio || 1, MOTION_CONFIG.particles.maxDpr);
     const pointer = { x: -9999, y: -9999 };
     let particles: Particle[] = [];
-    const beams: LaserBeam[] = BEAM_PALETTE.map((entry, idx) => ({
-      angle: -0.45 + idx * 0.28,
-      speed: (idx % 2 === 0 ? 1 : -1) * (0.0012 + idx * 0.00035),
-      width: 140 + idx * 35,
-      color: entry.color,
-      alpha: entry.alpha,
-      originXFactor: 0.18 + idx * 0.22,
-    }));
+    const beams: LaserBeam[] = (isLite ? BEAM_PALETTE.slice(0, 2) : BEAM_PALETTE).map(
+      (entry, idx) => ({
+        angle: -0.45 + idx * 0.28,
+        speed: (idx % 2 === 0 ? 1 : -1) * (0.0012 + idx * 0.00035),
+        width: 140 + idx * 35,
+        color: entry.color,
+        alpha: entry.alpha,
+        originXFactor: 0.18 + idx * 0.22,
+      }),
+    );
 
     const initScene = () => {
       width = window.innerWidth;
@@ -79,8 +82,12 @@ export default function ParticleBackground() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const isMobile = width < MOTION_CONFIG.particles.mobileBreakpointPx;
-      const cap = isMobile ? MOTION_CONFIG.particles.mobileMax : MOTION_CONFIG.particles.desktopMax;
-      const count = Math.min(cap, Math.max(14, Math.round((width * height) / 22000)));
+      const cap = isLite
+        ? 14
+        : isMobile
+          ? MOTION_CONFIG.particles.mobileMax
+          : MOTION_CONFIG.particles.desktopMax;
+      const count = Math.min(cap, Math.max(10, Math.round((width * height) / 22000)));
 
       const colors = [
         "rgba(0, 163, 255, 0.72)",
@@ -293,18 +300,15 @@ export default function ParticleBackground() {
     };
   }, [hydrated, mode, pathname]);
 
-  // Static gradient fallback for SSR, "none", and "lite" modes
-  if (!hydrated || mode !== "full") {
+  // Static gradient fallback for SSR and explicit prefers-reduced-motion ("none")
+  if (!hydrated || mode === "none") {
     const baseBg = isLight ? "#f6f9ff" : "#050914";
     return (
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 -z-10 transition-colors duration-300"
         style={{
-          background:
-            mode === "lite" && hydrated
-              ? `radial-gradient(circle at 20% 15%, rgba(0, 163, 255, ${isLight ? "0.1" : "0.14"}), transparent 45%), radial-gradient(circle at 82% 22%, rgba(225, 29, 72, ${isLight ? "0.06" : "0.1"}), transparent 40%), ${baseBg}`
-              : `radial-gradient(circle at 50% 0%, rgba(0, 163, 255, ${isLight ? "0.09" : "0.08"}), transparent 50%), ${baseBg}`,
+          background: `radial-gradient(circle at 50% 0%, rgba(0, 163, 255, ${isLight ? "0.09" : "0.08"}), transparent 50%), ${baseBg}`,
         }}
       />
     );
