@@ -150,20 +150,50 @@ async function recordFailureLockout(
 async function verifyServerStaffEligibility(
   supabaseAdmin: Awaited<ReturnType<typeof getSupabaseAdminSafe>>,
   userId: string,
-): Promise<{ allowed: true } | { allowed: false; message: string }> {
+  appMeta: Record<string, unknown> = {},
+): Promise<
+  | {
+      allowed: true;
+      roles: string[];
+      permissions: string[];
+      coordinatorStatus: string | null;
+      hasVerifiedMfa: boolean;
+      mustChangePassword: boolean;
+    }
+  | { allowed: false; message: string }
+> {
   const rpc = asExtendedRpc(supabaseAdmin);
   const stateRes = await rpc.rpc<{
     roles?: unknown[];
+    permissions?: unknown[];
     coordinatorStatus?: string | null;
+    hasVerifiedMfa?: boolean;
+    mustChangePassword?: boolean;
+    sessionRevokedAfter?: number;
+    activeSessionIds?: unknown[];
   }>("get_staff_auth_context", { _user_id: userId });
 
   let roles: string[] = [];
+  let permissions: string[] = [];
   let coordinatorStatus: string | null = null;
+  let hasVerifiedMfa = false;
+  let mustChangePassword = appMeta["must_change_password"] === true;
+  let sessionRevokedAfter = 0;
+  let activeSessionIds: string[] | undefined;
 
   if (!stateRes.error && stateRes.data && Array.isArray(stateRes.data.roles)) {
     roles = stateRes.data.roles.map(String).filter((r) => r !== "user");
+    permissions = Array.isArray(stateRes.data.permissions)
+      ? stateRes.data.permissions.map(String)
+      : [];
     coordinatorStatus =
       typeof stateRes.data.coordinatorStatus === "string" ? stateRes.data.coordinatorStatus : null;
+    hasVerifiedMfa = stateRes.data.hasVerifiedMfa === true;
+    mustChangePassword = stateRes.data.mustChangePassword === true || mustChangePassword;
+    sessionRevokedAfter = Number(stateRes.data.sessionRevokedAfter ?? 0) || 0;
+    if (Array.isArray(stateRes.data.activeSessionIds)) {
+      activeSessionIds = stateRes.data.activeSessionIds.map(String);
+    }
   } else {
     const [roleRes, coordRes] = await Promise.all([
       supabaseAdmin.from("user_roles").select("role").eq("user_id", userId),
@@ -216,7 +246,27 @@ async function verifyServerStaffEligibility(
     }
   }
 
-  return { allowed: true };
+  if (permissions.length > 0) {
+    const { warmStaffAuthCache } = await import("@/lib/admin-auth-middleware");
+    await warmStaffAuthCache(userId, {
+      roles,
+      permissions,
+      hasVerifiedMfa,
+      mustChangePassword,
+      sessionRevokedAfter,
+      ...(activeSessionIds ? { activeSessionIds } : {}),
+      hasSessionList: Array.isArray(activeSessionIds),
+    });
+  }
+
+  return {
+    allowed: true,
+    roles,
+    permissions,
+    coordinatorStatus,
+    hasVerifiedMfa,
+    mustChangePassword,
+  };
 }
 
 /**
@@ -307,10 +357,17 @@ export const signInStaffWithPassword = createServerFn({ method: "POST" })
       supabaseAdmin = await getSupabaseAdminSafe();
       const rpc = asExtendedRpc(supabaseAdmin);
 
-      const lockRetry = await checkExistingFailureLockout(supabaseAdmin, [
-        { key: `staff_fail_dev:${devHash}`, max: 5, windowSeconds: 600 },
-        { key: `staff_fail_acct:${acctHash}`, max: 12, windowSeconds: 900 },
-        { key: `staff_fail_ip:${ipHash}`, max: 80, windowSeconds: 900 },
+      const [lockRetry, burstRes] = await Promise.all([
+        checkExistingFailureLockout(supabaseAdmin, [
+          { key: `staff_fail_dev:${devHash}`, max: 5, windowSeconds: 600 },
+          { key: `staff_fail_acct:${acctHash}`, max: 12, windowSeconds: 900 },
+          { key: `staff_fail_ip:${ipHash}`, max: 80, windowSeconds: 900 },
+        ]),
+        rpc.rpc<number>("check_rate_limit", {
+          _key: `staff_try:${devHash}`,
+          _max: 25,
+          _window_seconds: 600,
+        }),
       ]);
       if (lockRetry !== null) {
         return {
@@ -319,11 +376,6 @@ export const signInStaffWithPassword = createServerFn({ method: "POST" })
         };
       }
 
-      const burstRes = await rpc.rpc<number>("check_rate_limit", {
-        _key: `staff_try:${devHash}`,
-        _max: 25,
-        _window_seconds: 600,
-      });
       const burstRetry = getRateLimitRetryAfter(burstRes);
       if (burstRetry !== null) {
         return {
@@ -382,18 +434,24 @@ export const signInStaffWithPassword = createServerFn({ method: "POST" })
       return { ok: false as const, message: mapStaffAuthErrorMessage(authErrMeta) };
     }
 
-    const staffCheck = await verifyServerStaffEligibility(supabaseAdmin, signInRes.data.user.id);
+    const userAppMeta = (signInRes.data.user.app_metadata ?? {}) as Record<string, unknown>;
+    const staffCheck = await verifyServerStaffEligibility(
+      supabaseAdmin,
+      signInRes.data.user.id,
+      userAppMeta,
+    );
     if (!staffCheck.allowed) {
       return { ok: false as const, message: staffCheck.message };
     }
-
-    const { invalidateStaffAuthCache } = await import("@/lib/admin-auth-middleware");
-    await invalidateStaffAuthCache(signInRes.data.user.id);
 
     return {
       ok: true as const,
       accessToken: signInRes.data.session.access_token,
       refreshToken: signInRes.data.session.refresh_token,
+      roles: staffCheck.roles,
+      coordinatorStatus: staffCheck.coordinatorStatus,
+      hasVerifiedMfa: staffCheck.hasVerifiedMfa,
+      mustChangePassword: staffCheck.mustChangePassword,
     };
   });
 

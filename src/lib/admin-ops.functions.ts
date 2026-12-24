@@ -2335,7 +2335,11 @@ export const updateParticipantProfileAdmin = createServerFn({ method: "POST" })
 
 export const listParticipantLedgerSummariesAdmin = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
-  .handler(async ({ context }) => {
+  .inputValidator((raw: unknown) => {
+    const parsed = z.object({ forceRefresh: z.boolean().optional() }).safeParse(raw ?? {});
+    return parsed.success ? parsed.data : {};
+  })
+  .handler(async ({ data, context }) => {
     const canView =
       isAdminOrSuperAdminRole(context.roles) ||
       context.permissions.includes("students.view") ||
@@ -2349,8 +2353,43 @@ export const listParticipantLedgerSummariesAdmin = createServerFn({ method: "POS
       );
     }
 
-    const res = await asDyn(context.supabaseAdmin).rpc("admin_list_participant_ledger_summaries");
-    if (res.error) {
+    const { buildCacheKey, cached } = await import("@/lib/cache.server");
+    const result = await cached<{ ok: true; summaries: ParticipantLedgerSummaryRow[] } | null>(
+      buildCacheKey("admin", "participant_ledger_summaries"),
+      15,
+      async () => {
+        const res = await asDyn(context.supabaseAdmin).rpc(
+          "admin_list_participant_ledger_summaries",
+        );
+        if (res.error) return null;
+
+        const rawList = Array.isArray(res.data) ? (res.data as unknown[]) : [];
+        const summaries: ParticipantLedgerSummaryRow[] = rawList.map((raw) => {
+          const r = (raw ?? {}) as Record<string, unknown>;
+          const statusRaw = String(r["effective_payment_status"] ?? "pending");
+          return {
+            user_id: String(r["user_id"] ?? ""),
+            effective_payment_status:
+              statusRaw === "paid" || statusRaw === "refunded" ? statusRaw : "pending",
+            effective_amount_paid: Number(r["effective_amount_paid"] ?? 0) || 0,
+            live_order_id: r["live_order_id"] ? String(r["live_order_id"]) : null,
+            live_payment_id: r["live_payment_id"] ? String(r["live_payment_id"]) : null,
+            live_paid_at: r["live_paid_at"] ? String(r["live_paid_at"]) : null,
+            test_captured_paise: Number(r["test_captured_paise"] ?? 0) || 0,
+            quarantined_count: Number(r["quarantined_count"] ?? 0) || 0,
+            is_staff_or_coordinator: Boolean(r["is_staff_or_coordinator"]),
+          };
+        });
+        return { ok: true as const, summaries };
+      },
+      {
+        bypass: Boolean(data?.forceRefresh),
+        staleWhileRevalidateSeconds: 30,
+        useEdgeCacheApi: false,
+      },
+    );
+
+    if (!result) {
       return {
         ok: false as const,
         migrationRequired: true,
@@ -2358,25 +2397,7 @@ export const listParticipantLedgerSummariesAdmin = createServerFn({ method: "POS
       };
     }
 
-    const rawList = Array.isArray(res.data) ? (res.data as unknown[]) : [];
-    const summaries: ParticipantLedgerSummaryRow[] = rawList.map((raw) => {
-      const r = (raw ?? {}) as Record<string, unknown>;
-      const statusRaw = String(r["effective_payment_status"] ?? "pending");
-      return {
-        user_id: String(r["user_id"] ?? ""),
-        effective_payment_status:
-          statusRaw === "paid" || statusRaw === "refunded" ? statusRaw : "pending",
-        effective_amount_paid: Number(r["effective_amount_paid"] ?? 0) || 0,
-        live_order_id: r["live_order_id"] ? String(r["live_order_id"]) : null,
-        live_payment_id: r["live_payment_id"] ? String(r["live_payment_id"]) : null,
-        live_paid_at: r["live_paid_at"] ? String(r["live_paid_at"]) : null,
-        test_captured_paise: Number(r["test_captured_paise"] ?? 0) || 0,
-        quarantined_count: Number(r["quarantined_count"] ?? 0) || 0,
-        is_staff_or_coordinator: Boolean(r["is_staff_or_coordinator"]),
-      };
-    });
-
-    return { ok: true as const, migrationRequired: false, summaries };
+    return { ok: true as const, migrationRequired: false, summaries: result.summaries };
   });
 
 export const quarantinePaymentAdmin = createServerFn({ method: "POST" })

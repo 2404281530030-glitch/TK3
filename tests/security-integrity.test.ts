@@ -189,4 +189,43 @@ describe("Payment Integrity, Auth Guard & Coordinator Login Security", () => {
     expect(mig0034).toContain("CREATE OR REPLACE FUNCTION public.confirm_qr_entry");
     expect(mig0034).toContain("CREATE OR REPLACE FUNCTION public.mfa_aal_satisfied");
   });
+
+  test("0038 migration, Turnstile single-box UX, auth cache warming, and fail-safe ledger derivation", () => {
+    const mig0038 = fs.readFileSync(
+      path.join(ROOT, "drizzle/migrations/0038_fix_snapshot_ledger_and_perf.sql"),
+      "utf8",
+    );
+    const turnstileSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/TurnstileWidget.tsx"),
+      "utf8",
+    );
+    const staffLoginSrc = fs.readFileSync(
+      path.join(ROOT, "src/lib/staff-login.functions.ts"),
+      "utf8",
+    );
+    const adminRouteSrc = fs.readFileSync(path.join(ROOT, "src/routes/admin.tsx"), "utf8");
+    const paymentCardSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/dashboard/PaymentCard.tsx"),
+      "utf8",
+    );
+
+    // Recent registrations in snapshot must strictly require captured live ledger rows
+    const recentRegsBlock = mig0038.slice(mig0038.indexOf("v_recent_regs"));
+    expect(recentRegsBlock).toContain("'captured'");
+    expect(recentRegsBlock).toContain("gateway_payment_id");
+    expect(mig0038).toContain("idx_payments_user_env_status");
+
+    // Turnstile must hide widget before rendering fallback and inject preconnect
+    expect(turnstileSrc).toContain("showingFallback");
+    expect(turnstileSrc).toContain("injectTurnstilePreconnect");
+    expect(turnstileSrc).toContain("replaceChildren()");
+
+    // Staff login warms isolate cache instead of dropping it right before verifyAdminServerSession
+    expect(staffLoginSrc).toContain("warmStaffAuthCache");
+    expect(staffLoginSrc).not.toContain("invalidateStaffAuthCache");
+
+    // Admin route & PaymentCard fail safe to pending if unverified
+    expect(adminRouteSrc).toContain("ledger_derived: false");
+    expect(paymentCardSrc).toContain("Boolean(me.razorpay_payment_id)");
+  });
 });

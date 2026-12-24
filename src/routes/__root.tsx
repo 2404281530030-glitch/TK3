@@ -93,7 +93,11 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  loader: async ({ context }) => {
+  loader: async ({ context, location }) => {
+    const pathname = (location?.pathname ?? "").toLowerCase();
+    if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+      return null;
+    }
     try {
       return await context.queryClient.ensureQueryData(siteSettingsQueryOptions());
     } catch {
@@ -108,6 +112,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       (loaderData?.collegeName
         ? `Official festival portal for ${editionLabel} at ${loaderData.collegeName}.`
         : `Official technical festival portal for ${editionLabel}.`);
+    const rawSupabaseUrl = (import.meta.env["VITE_SUPABASE_URL"] as string | undefined)?.trim();
+    let supabaseOrigin: string | null = null;
+    if (rawSupabaseUrl) {
+      try {
+        supabaseOrigin = new URL(rawSupabaseUrl).origin;
+      } catch {
+        supabaseOrigin = null;
+      }
+    }
 
     return {
       meta: [
@@ -124,6 +137,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       ],
       links: [
         { rel: "stylesheet", href: appCss },
+        ...(supabaseOrigin
+          ? [{ rel: "preconnect", href: supabaseOrigin, crossOrigin: "anonymous" as const }]
+          : []),
+        {
+          rel: "preconnect",
+          href: "https://challenges.cloudflare.com",
+          crossOrigin: "anonymous",
+        },
         {
           rel: "preload",
           as: "font",

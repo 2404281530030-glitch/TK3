@@ -41,6 +41,7 @@ export const verifyAdminServerSession = createServerFn({ method: "POST" })
       adminUserId: context.adminUserId,
       roles: context.roles,
       permissions: context.permissions,
+      mustChangePassword: Boolean(context.mustChangePassword),
     };
   });
 

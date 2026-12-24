@@ -10,7 +10,7 @@ import type { Database } from "@/integrations/supabase/types";
 export const ADMIN_AUTH_HEADER = "X-Admin-Authorization";
 export const STAFF_AUTH_CACHE_TTL_MS = 30_000;
 
-interface StaffAuthContextPayload {
+export interface StaffAuthContextPayload {
   roles: string[];
   permissions: string[];
   hasVerifiedMfa: boolean;
@@ -18,6 +18,21 @@ interface StaffAuthContextPayload {
   sessionRevokedAfter?: number;
   activeSessionIds?: string[];
   hasSessionList?: boolean;
+}
+
+/** Pre-warms short-lived per-user isolate staff auth cache right after server login. */
+export async function warmStaffAuthCache(
+  userId: string,
+  payload: StaffAuthContextPayload,
+): Promise<void> {
+  if (!userId || !Array.isArray(payload.roles) || payload.roles.length === 0) return;
+  const { buildCacheKey, seedL1Cache } = await import("@/lib/cache.server");
+  const ttlSeconds = Math.floor(STAFF_AUTH_CACHE_TTL_MS / 1000);
+  seedL1Cache(buildCacheKey("staff_auth", "ctx", userId), payload, ttlSeconds, {
+    requireUserScope: true,
+    scopeUserId: userId,
+    useEdgeCacheApi: false,
+  });
 }
 
 /** Invalidates short-lived per-user isolate staff auth cache (never cached across users). */
@@ -485,6 +500,7 @@ function createAdminAuthMiddleware(options?: { allowPendingPasswordChange?: bool
         adminUserId,
         roles: authCtx.roles,
         permissions: authCtx.permissions,
+        mustChangePassword: pendingPasswordChange,
         supabaseAdmin,
       },
     });

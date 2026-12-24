@@ -62,86 +62,108 @@ export async function signInOrganiserWithPassword(params: {
     throw new Error("Could not establish organiser session. Please try again.");
   }
 
-  const { data: verified } = await adminClient.auth.getUser();
-  if (!verified.user) {
+  let verifiedUser = sessionRes.data.user ?? sessionRes.data.session?.user ?? null;
+  if (!verifiedUser) {
+    const { data: verified } = await adminClient.auth.getUser();
+    verifiedUser = verified.user ?? null;
+  }
+  if (!verifiedUser) {
     throw new Error("Incorrect email or password. Please try again.");
   }
 
-  const stateRes = await (
-    adminClient as unknown as {
-      rpc: (fn: string) => Promise<{
-        data: {
-          hasStaffRole?: boolean;
-          roles?: string[];
-          coordinatorStatus?: string | null;
-        } | null;
-        error: { message: string } | null;
-      }>;
-    }
-  ).rpc("my_staff_access_state");
-
-  if (!stateRes.error && stateRes.data) {
-    const s = stateRes.data;
-    const roles = Array.isArray(s.roles) ? s.roles : [];
-    const hasAdmin = roles.includes("admin") || roles.includes("super_admin");
-    const isCoordOnly = roles.length === 1 && roles[0] === "coordinator";
-
-    if (!s.hasStaffRole || roles.length === 0) {
+  const serverRoles = Array.isArray(loginRes.roles) ? loginRes.roles : null;
+  if (serverRoles && serverRoles.length > 0) {
+    const hasAdmin = serverRoles.includes("admin") || serverRoles.includes("super_admin");
+    const isCoordOnly = serverRoles.length === 1 && serverRoles[0] === "coordinator";
+    if (isCoordOnly && !hasAdmin && loginRes.coordinatorStatus !== "active") {
       await adminClient.auth.signOut();
       throw new Error(
-        "Access denied: this account does not have organiser or coordinator permissions.",
+        loginRes.coordinatorStatus === "disabled"
+          ? "Account disabled: your coordinator access has been deactivated by an administrator."
+          : "Coordinator account not yet active. Please contact a Super Admin to activate your access.",
       );
-    }
-
-    if (isCoordOnly && !hasAdmin) {
-      if (s.coordinatorStatus === "disabled") {
-        await adminClient.auth.signOut();
-        throw new Error(
-          "Account disabled: your coordinator access has been deactivated by an administrator.",
-        );
-      }
-      if (s.coordinatorStatus !== "active") {
-        await adminClient.auth.signOut();
-        throw new Error(
-          "Coordinator account not yet active. Please contact a Super Admin to activate your access.",
-        );
-      }
     }
   } else {
-    // Backwards-compatible check when pre-0031 DB lacks my_staff_access_state()
-    const role = await adminClient.rpc("has_role", {
-      _user_id: verified.user.id,
-      _role: "admin",
-    });
-    const staff = role.data
-      ? { data: true, error: null }
-      : await (
-          adminClient as unknown as {
-            rpc: (fn: string) => Promise<{ data: boolean | null; error: unknown }>;
-          }
-        ).rpc("is_staff");
+    const stateRes = await (
+      adminClient as unknown as {
+        rpc: (fn: string) => Promise<{
+          data: {
+            hasStaffRole?: boolean;
+            roles?: string[];
+            coordinatorStatus?: string | null;
+          } | null;
+          error: { message: string } | null;
+        }>;
+      }
+    ).rpc("my_staff_access_state");
 
-    if (!role.data && !staff.data) {
-      await adminClient.auth.signOut();
-      throw new Error(
-        "Access denied: this email does not have organiser or coordinator permissions.",
-      );
+    if (!stateRes.error && stateRes.data) {
+      const s = stateRes.data;
+      const roles = Array.isArray(s.roles) ? s.roles : [];
+      const hasAdmin = roles.includes("admin") || roles.includes("super_admin");
+      const isCoordOnly = roles.length === 1 && roles[0] === "coordinator";
+
+      if (!s.hasStaffRole || roles.length === 0) {
+        await adminClient.auth.signOut();
+        throw new Error(
+          "Access denied: this account does not have organiser or coordinator permissions.",
+        );
+      }
+
+      if (isCoordOnly && !hasAdmin) {
+        if (s.coordinatorStatus === "disabled") {
+          await adminClient.auth.signOut();
+          throw new Error(
+            "Account disabled: your coordinator access has been deactivated by an administrator.",
+          );
+        }
+        if (s.coordinatorStatus !== "active") {
+          await adminClient.auth.signOut();
+          throw new Error(
+            "Coordinator account not yet active. Please contact a Super Admin to activate your access.",
+          );
+        }
+      }
+    } else {
+      // Backwards-compatible check when pre-0031 DB lacks my_staff_access_state()
+      const role = await adminClient.rpc("has_role", {
+        _user_id: verifiedUser.id,
+        _role: "admin",
+      });
+      const staff = role.data
+        ? { data: true, error: null }
+        : await (
+            adminClient as unknown as {
+              rpc: (fn: string) => Promise<{ data: boolean | null; error: unknown }>;
+            }
+          ).rpc("is_staff");
+
+      if (!role.data && !staff.data) {
+        await adminClient.auth.signOut();
+        throw new Error(
+          "Access denied: this email does not have organiser or coordinator permissions.",
+        );
+      }
     }
   }
 
-  const aal = await adminClient.auth.mfa.getAuthenticatorAssuranceLevel();
-  if (aal.data?.nextLevel === "aal2" && aal.data?.currentLevel !== "aal2") {
-    const factorsRes = await adminClient.auth.mfa.listFactors();
-    const verifiedTotp = factorsRes.data?.totp?.find((f) => f.status === "verified");
-    if (verifiedTotp) {
-      return { status: "mfa_required", factorId: verifiedTotp.id };
+  if (loginRes.hasVerifiedMfa !== false) {
+    const aal = await adminClient.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (aal.data?.nextLevel === "aal2" && aal.data?.currentLevel !== "aal2") {
+      const factorsRes = await adminClient.auth.mfa.listFactors();
+      const verifiedTotp = factorsRes.data?.totp?.find((f) => f.status === "verified");
+      if (verifiedTotp) {
+        return { status: "mfa_required", factorId: verifiedTotp.id };
+      }
     }
   }
 
-  const appMeta = (verified.user.app_metadata ?? {}) as Record<string, unknown>;
+  const appMeta = (verifiedUser.app_metadata ?? {}) as Record<string, unknown>;
   return {
     status: "signed_in",
-    mustChangePassword: appMeta["must_change_password"] === true,
+    mustChangePassword: Boolean(
+      loginRes.mustChangePassword || appMeta["must_change_password"] === true,
+    ),
   };
 }
 

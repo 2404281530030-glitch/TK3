@@ -27,11 +27,26 @@ declare global {
 
 const TURNSTILE_SCRIPT_SRC =
   "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
 
 let scriptPromise: Promise<void> | null = null;
+let preconnectInjected = false;
+
+function injectTurnstilePreconnect(): void {
+  if (preconnectInjected || typeof document === "undefined") return;
+  preconnectInjected = true;
+  if (!document.querySelector(`link[rel="preconnect"][href="${TURNSTILE_ORIGIN}"]`)) {
+    const link = document.createElement("link");
+    link.rel = "preconnect";
+    link.href = TURNSTILE_ORIGIN;
+    link.crossOrigin = "anonymous";
+    document.head.appendChild(link);
+  }
+}
 
 function loadTurnstileScript(): Promise<void> {
   if (typeof window === "undefined") return Promise.reject(new Error("No window"));
+  injectTurnstilePreconnect();
   if (window.turnstile) return Promise.resolve();
   if (scriptPromise) return scriptPromise;
 
@@ -39,20 +54,64 @@ function loadTurnstileScript(): Promise<void> {
     const existing = document.querySelector<HTMLScriptElement>(
       `script[src="${TURNSTILE_SCRIPT_SRC}"]`,
     );
+
     if (existing) {
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => reject(new Error("Turnstile failed to load")), {
-        once: true,
-      });
-      return;
+      if (existing.dataset["tk3State"] === "ready" || window.turnstile) {
+        resolve();
+        return;
+      }
+      if (existing.dataset["tk3State"] === "error") {
+        existing.remove();
+      } else {
+        const timeoutId = window.setTimeout(() => {
+          scriptPromise = null;
+          reject(new Error("Cloudflare verification script timed out."));
+        }, 7000);
+        existing.addEventListener(
+          "load",
+          () => {
+            window.clearTimeout(timeoutId);
+            existing.dataset["tk3State"] = "ready";
+            resolve();
+          },
+          { once: true },
+        );
+        existing.addEventListener(
+          "error",
+          () => {
+            window.clearTimeout(timeoutId);
+            existing.dataset["tk3State"] = "error";
+            scriptPromise = null;
+            reject(new Error("Turnstile failed to load"));
+          },
+          { once: true },
+        );
+        return;
+      }
     }
 
     const script = document.createElement("script");
     script.src = TURNSTILE_SCRIPT_SRC;
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve();
+    script.dataset["tk3State"] = "loading";
+
+    const timeoutId = window.setTimeout(() => {
+      if (!window.turnstile) {
+        script.dataset["tk3State"] = "error";
+        scriptPromise = null;
+        reject(new Error("Cloudflare verification script timed out."));
+      }
+    }, 7000);
+
+    script.onload = () => {
+      window.clearTimeout(timeoutId);
+      script.dataset["tk3State"] = "ready";
+      resolve();
+    };
     script.onerror = () => {
+      window.clearTimeout(timeoutId);
+      script.dataset["tk3State"] = "error";
       scriptPromise = null;
       reject(new Error("Could not load Cloudflare Turnstile verification script."));
     };
@@ -78,7 +137,8 @@ export function TurnstileWidget({
   const [statusError, setStatusError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [verifiedByTurnstile, setVerifiedByTurnstile] = useState(false);
-  const [stalled, setStalled] = useState(false);
+  const [slowVerify, setSlowVerify] = useState(false);
+  const [fallbackActive, setFallbackActive] = useState(false);
   const [fallbackChecked, setFallbackChecked] = useState(false);
 
   useEffect(() => {
@@ -90,64 +150,98 @@ export function TurnstileWidget({
     let cancelled = false;
     setStatusError(null);
     setVerifiedByTurnstile(false);
-    setStalled(false);
+    setSlowVerify(false);
+    setFallbackActive(false);
     setFallbackChecked(false);
 
-    const stallTimer = window.setTimeout(() => {
+    const slowTimer = window.setTimeout(() => {
       if (!cancelled) {
-        setStalled(true);
+        setSlowVerify(true);
       }
-    }, 8000);
+    }, 6500);
+
+    const hardFallbackTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setFallbackActive(true);
+      }
+    }, 15000);
 
     loadTurnstileScript()
       .then(() => {
         if (cancelled || !containerRef.current || !window.turnstile) return;
         if (widgetIdRef.current) {
-          window.turnstile.remove(widgetIdRef.current);
+          try {
+            window.turnstile.remove(widgetIdRef.current);
+          } catch {
+            // Ignore stale widget removal errors
+          }
           widgetIdRef.current = null;
         }
+        containerRef.current.replaceChildren();
         widgetIdRef.current = window.turnstile.render(containerRef.current, {
           sitekey: siteKey,
           theme,
           callback: (token) => {
-            window.clearTimeout(stallTimer);
+            if (cancelled) return;
+            window.clearTimeout(slowTimer);
+            window.clearTimeout(hardFallbackTimer);
             setStatusError(null);
-            setStalled(false);
+            setSlowVerify(false);
+            setFallbackActive(false);
             setVerifiedByTurnstile(true);
             onTokenChange(token);
           },
           "expired-callback": () => {
+            if (cancelled) return;
             setVerifiedByTurnstile(false);
             onTokenChange(null);
-            setStatusError("Verification challenge expired. Complete the check again.");
+            setStatusError("Verification expired. Retrying check…");
+            if (widgetIdRef.current && window.turnstile) {
+              try {
+                window.turnstile.reset(widgetIdRef.current);
+              } catch {
+                setFallbackActive(true);
+              }
+            }
           },
           "error-callback": () => {
-            window.clearTimeout(stallTimer);
+            if (cancelled) return;
+            window.clearTimeout(slowTimer);
+            window.clearTimeout(hardFallbackTimer);
             setVerifiedByTurnstile(false);
-            setStalled(true);
+            setSlowVerify(false);
+            setFallbackActive(true);
             onTokenChange(null);
             setStatusError("Cloudflare verification could not complete.");
           },
           "timeout-callback": () => {
-            window.clearTimeout(stallTimer);
+            if (cancelled) return;
+            window.clearTimeout(slowTimer);
+            window.clearTimeout(hardFallbackTimer);
             setVerifiedByTurnstile(false);
-            setStalled(true);
+            setSlowVerify(false);
+            setFallbackActive(true);
             onTokenChange(null);
-            setStatusError("Verification timed out. Retry or use the checkbox below.");
+            setStatusError("Verification timed out. Retry or use quick check.");
           },
           "unsupported-callback": () => {
-            window.clearTimeout(stallTimer);
+            if (cancelled) return;
+            window.clearTimeout(slowTimer);
+            window.clearTimeout(hardFallbackTimer);
             setVerifiedByTurnstile(false);
-            setStalled(true);
+            setSlowVerify(false);
+            setFallbackActive(true);
             onTokenChange(null);
-            setStatusError("Browser blocked automatic check. Use the checkbox below.");
+            setStatusError("Browser blocked automatic check. Use quick check below.");
           },
         });
       })
       .catch(() => {
         if (!cancelled) {
-          window.clearTimeout(stallTimer);
-          setStalled(true);
+          window.clearTimeout(slowTimer);
+          window.clearTimeout(hardFallbackTimer);
+          setSlowVerify(false);
+          setFallbackActive(true);
           onTokenChange(null);
           setStatusError("Could not load Cloudflare verification challenge.");
         }
@@ -155,9 +249,14 @@ export function TurnstileWidget({
 
     return () => {
       cancelled = true;
-      window.clearTimeout(stallTimer);
+      window.clearTimeout(slowTimer);
+      window.clearTimeout(hardFallbackTimer);
       if (widgetIdRef.current && window.turnstile) {
-        window.turnstile.remove(widgetIdRef.current);
+        try {
+          window.turnstile.remove(widgetIdRef.current);
+        } catch {
+          // Ignore stale widget removal errors
+        }
         widgetIdRef.current = null;
       }
     };
@@ -167,8 +266,14 @@ export function TurnstileWidget({
     if (resetSignal > 0) {
       setVerifiedByTurnstile(false);
       setFallbackChecked(false);
+      setStatusError(null);
+      setSlowVerify(false);
       if (widgetIdRef.current && window.turnstile) {
-        window.turnstile.reset(widgetIdRef.current);
+        try {
+          window.turnstile.reset(widgetIdRef.current);
+        } catch {
+          setReloadNonce((n) => n + 1);
+        }
       }
       onTokenChange(null);
     }
@@ -187,15 +292,39 @@ export function TurnstileWidget({
     );
   }
 
+  const showingFallback = Boolean(statusError || fallbackActive) && !verifiedByTurnstile;
+
   return (
-    <div className="space-y-2">
+    <div className="w-full space-y-1.5">
       <div
         ref={containerRef}
-        className={statusError ? "hidden" : "min-h-[66px]"}
+        className={showingFallback ? "hidden" : "flex min-h-[65px] items-center justify-center"}
         aria-label="Human security verification"
       />
-      {(stalled || statusError) && !verifiedByTurnstile && (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-3">
+      {slowVerify && !showingFallback && !verifiedByTurnstile && (
+        <div className="flex items-center justify-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
+          <button
+            type="button"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" /> Retry check
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => {
+              setSlowVerify(false);
+              setFallbackActive(true);
+            }}
+            className="font-medium underline-offset-2 hover:underline"
+          >
+            Use quick check
+          </button>
+        </div>
+      )}
+      {showingFallback && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-white/80 px-3.5 py-2.5 text-slate-900 dark:bg-slate-950/75 dark:text-slate-100">
           <div className="flex items-center gap-2.5">
             <Checkbox
               id="turnstile-fallback-check"

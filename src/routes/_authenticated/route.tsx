@@ -16,6 +16,14 @@ export const Route = createFileRoute("/_authenticated")({
       return { user: getDevPreviewUser() };
     }
     enforceStudentSessionLifecycle();
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData.session?.access_token) {
+      const safeTarget = sanitizeReturnPath(location.pathname, "/dashboard");
+      throw redirect({
+        to: "/auth",
+        search: { returnTo: safeTarget },
+      });
+    }
     const { data, error } = await supabase.auth.getUser();
     if (error || !data.user) {
       const safeTarget = sanitizeReturnPath(location.pathname, "/dashboard");

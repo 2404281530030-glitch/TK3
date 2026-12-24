@@ -314,6 +314,22 @@ export async function cached<T>(
   return loadAndPopulate(key, ttlSeconds, loader, nowFn, opts);
 }
 
+export function seedL1Cache<T>(
+  rawKey: string,
+  value: T,
+  ttlSeconds: number,
+  opts?: CachedOptions<T>,
+): void {
+  if (!isCacheEnabled(opts?.enabledOverride) || ttlSeconds <= 0) return;
+  try {
+    const nowFn = opts?.nowMs ?? Date.now;
+    const key = validateNormalizedKey(rawKey, opts);
+    writeL1(key, value, ttlSeconds, nowFn(), { ...opts, useEdgeCacheApi: false });
+  } catch {
+    metrics.errors += 1;
+  }
+}
+
 export async function invalidate(
   keyOrPrefix: string,
   opts?: { edgeCacheBackend?: EdgeCacheLike | null },

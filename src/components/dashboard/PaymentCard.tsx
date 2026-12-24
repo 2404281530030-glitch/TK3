@@ -124,8 +124,10 @@ export function PaymentCard({
     }
   }, [selectedTrackEventSlug, standaloneList]);
 
-  const paid = me.payment_status === "paid";
-  const hasBasePass = passCapabilities ? passCapabilities.hasBasePass : paid;
+  const paid = passCapabilities
+    ? passCapabilities.hasBasePass
+    : me.payment_status === "paid" && Boolean(me.razorpay_payment_id);
+  const hasBasePass = paid;
   const paidStandaloneIds = useMemo(
     () => new Set(passCapabilities?.paidEventIds ?? []),
     [passCapabilities],

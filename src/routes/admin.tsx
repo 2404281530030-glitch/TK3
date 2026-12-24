@@ -306,40 +306,27 @@ function AdminGate() {
 
   const verify = useCallback(async () => {
     setAuthError("");
-    const { data } = await supabase.auth.getUser();
-    if (!data.user) {
-      setStatus("out");
-      return;
-    }
-
-    const aal = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    if (aal.data?.nextLevel === "aal2" && aal.data?.currentLevel !== "aal2") {
-      await supabase.auth.signOut();
-      setRoles([]);
-      setPermissions([]);
-      setStatus("out");
-      return;
-    }
-
-    const role = await supabase.rpc("has_role", { _user_id: data.user.id, _role: "admin" });
-    const staff = role.data
-      ? { data: true }
-      : await (
-          supabase as unknown as {
-            rpc: (fn: string) => Promise<{ data: boolean | null }>;
-          }
-        ).rpc("is_staff");
-
-    if (!role.data && !staff.data) {
-      await supabase.auth.signOut();
-      setRoles([]);
-      setPermissions([]);
+    const { data: sessionData } = await supabase.auth.getSession();
+    const activeSession = sessionData.session;
+    if (!activeSession?.access_token || !activeSession.user) {
       setStatus("out");
       return;
     }
 
     try {
-      const serverSession = await verifyAdminServerSession();
+      const [aal, serverSession] = await Promise.all([
+        supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+        verifyAdminServerSession(),
+      ]);
+
+      if (aal.data?.nextLevel === "aal2" && aal.data?.currentLevel !== "aal2") {
+        await supabase.auth.signOut();
+        setRoles([]);
+        setPermissions([]);
+        setStatus("out");
+        return;
+      }
+
       if (!serverSession?.ok) {
         setRoles([]);
         setPermissions([]);
@@ -347,31 +334,40 @@ function AdminGate() {
         setStatus("error");
         return;
       }
+
       setRoles(serverSession.roles ?? []);
       setPermissions(serverSession.permissions ?? []);
+      const appMeta = (activeSession.user.app_metadata ?? {}) as Record<string, unknown>;
+      const mustChange =
+        Boolean(serverSession.mustChangePassword) || appMeta["must_change_password"] === true;
+      setMustChangePassword(mustChange);
+      setEmail(activeSession.user.email ?? "");
+      if (!mustChange && shouldPlayPortalRef.current) {
+        shouldPlayPortalRef.current = false;
+        setPortalOrigin(pendingPortalOriginRef.current);
+        setShowPostLoginPortal(true);
+        setConsoleEnterAnimated(true);
+      }
+      setStatus("ok");
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "";
+      if (
+        errMsg.toLowerCase().includes("not have organiser permissions") ||
+        errMsg.toLowerCase().includes("disabled") ||
+        errMsg.toLowerCase().includes("expired") ||
+        errMsg.toLowerCase().includes("authentication required")
+      ) {
+        await supabase.auth.signOut();
+        setRoles([]);
+        setPermissions([]);
+        setStatus("out");
+        return;
+      }
       setRoles([]);
       setPermissions([]);
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : "Organiser server verification failed. Please sign in again.",
-      );
+      setAuthError(errMsg || "Organiser server verification failed. Please sign in again.");
       setStatus("error");
-      return;
     }
-
-    const appMeta = (data.user.app_metadata ?? {}) as Record<string, unknown>;
-    const mustChange = appMeta["must_change_password"] === true;
-    setMustChangePassword(mustChange);
-    setEmail(data.user.email ?? "");
-    if (!mustChange && shouldPlayPortalRef.current) {
-      shouldPlayPortalRef.current = false;
-      setPortalOrigin(pendingPortalOriginRef.current);
-      setShowPostLoginPortal(true);
-      setConsoleEnterAnimated(true);
-    }
-    setStatus("ok");
   }, []);
 
   useEffect(() => {
@@ -556,6 +552,16 @@ function AdminConsole({
         return;
       }
 
+      const snapPromise = analyticsFn({ data: { forceRefresh } })
+        .then((res) => {
+          if (res.ok) {
+            setAnalyticsSnapshot(res.snapshot);
+            setBusy(false);
+          }
+          return res;
+        })
+        .catch(() => ({ ok: false as const }));
+
       const [p, r, t, ev, snapRes, ledgerSummaryRes, supUnassigned] = await Promise.all([
         supabase
           .from("participants")
@@ -569,8 +575,8 @@ function AdminConsole({
           )
           .order("sort_order", { ascending: true })
           .order("slug", { ascending: true }),
-        analyticsFn({ data: { forceRefresh } }).catch(() => ({ ok: false as const })),
-        ledgerSummaryFn().catch(() => ({
+        snapPromise,
+        ledgerSummaryFn({ data: { forceRefresh } }).catch(() => ({
           ok: false as const,
           summaries: [] as Array<{
             user_id: string;
@@ -596,29 +602,37 @@ function AdminConsole({
         toast.error("Could not refresh all data. Please try again.");
       }
       const rawPeople = (p.data ?? []) as unknown as AdminParticipantRecord[];
-      if (ledgerSummaryRes.ok && ledgerSummaryRes.summaries.length > 0) {
+      if (ledgerSummaryRes.ok) {
         const byUser = new Map(ledgerSummaryRes.summaries.map((s) => [s.user_id, s]));
         setPeople(
           rawPeople
             .filter((row) => !byUser.get(row.user_id)?.is_staff_or_coordinator)
             .map((row) => {
               const summary = byUser.get(row.user_id);
-              if (!summary) return row;
               return {
                 ...row,
-                payment_status: summary.effective_payment_status,
-                amount_paid: summary.effective_amount_paid,
-                razorpay_order_id: summary.live_order_id,
-                razorpay_payment_id: summary.live_payment_id,
-                paid_at: summary.live_paid_at,
-                test_captured_paise: summary.test_captured_paise,
-                quarantined_count: summary.quarantined_count,
+                payment_status: summary?.effective_payment_status ?? "pending",
+                amount_paid: summary?.effective_amount_paid ?? 0,
+                razorpay_order_id: summary?.live_order_id ?? null,
+                razorpay_payment_id: summary?.live_payment_id ?? null,
+                paid_at: summary?.live_paid_at ?? null,
+                test_captured_paise: summary?.test_captured_paise ?? 0,
+                quarantined_count: summary?.quarantined_count ?? 0,
                 ledger_derived: true,
               };
             }),
         );
       } else {
-        setPeople(rawPeople);
+        setPeople(
+          rawPeople.map((row) => ({
+            ...row,
+            payment_status: "pending",
+            amount_paid: 0,
+            razorpay_payment_id: null,
+            paid_at: null,
+            ledger_derived: false,
+          })),
+        );
       }
       setRegs((r.data ?? []) as unknown as AdminRegistrationRecord[]);
       setTeams((t.data ?? []) as unknown as AdminTeamRecord[]);
