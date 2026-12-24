@@ -658,7 +658,14 @@ GRANT EXECUTE ON FUNCTION public.confirm_entry(uuid, uuid[], boolean, text, text
 -- ---------------------------------------------------------------------------
 -- 4. Advisor Fixes: rls_auto_enable ACL, mutable search_path, stray table grants
 -- ---------------------------------------------------------------------------
-REVOKE ALL ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
+-- Some managed Postgres installations do not expose this platform helper.
+-- Revoke it only when present; all explicit application RLS policies remain enforced.
+DO $
+BEGIN
+  IF to_regprocedure('public.rls_auto_enable()') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated';
+  END IF;
+END $;
 
 ALTER FUNCTION public.public_assets_storage_path_prefix() SET search_path TO 'public', 'pg_temp';
 ALTER FUNCTION public.has_unsafe_text_chars(text, boolean) SET search_path TO 'public', 'pg_temp';

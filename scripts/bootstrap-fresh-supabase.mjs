@@ -106,7 +106,7 @@ try {
   }
 } catch(e) {
   // Do not print SQL text, connection strings, bound values or raw provider errors.
-  console.error("TK3 stopped at",stage,"(code:",e.code || e.name,")");
+  console.error("TK3 stopped at",stage,"(code:",e.code || e.name, "position:", e.position || "n/a", ")");
   process.exitCode=1;
 } finally {
   await db.end({timeout:2});
