@@ -137,30 +137,23 @@ export function AdminLogin({
   return (
     <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#071426] px-5 py-12 text-foreground transition-colors duration-200">
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
-        <picture>
-          <source
-            type="image/webp"
-            srcSet="/img/admin-campus-aerial-960.webp 960w, /img/admin-campus-aerial.webp 1680w"
-            sizes="100vw"
-          />
-          <img
-            src="/img/admin-campus-aerial.webp"
-            alt=""
-            width={1680}
-            height={727}
-            decoding="async"
-            fetchPriority="high"
-            className="h-full w-full object-cover object-[50%_46%] campus-kenburns"
-          />
-        </picture>
+        <img
+          src="/img/admin-campus-aerial.webp"
+          alt=""
+          width={1920}
+          height={1080}
+          decoding="async"
+          fetchPriority="high"
+          className="h-full w-full object-cover object-center"
+        />
         <div
           className={
             isDark
-              ? "absolute inset-0 bg-gradient-to-b from-[#040915]/78 via-[#071426]/62 to-[#040915]/84 transition-colors duration-300"
-              : "absolute inset-0 bg-gradient-to-b from-slate-900/12 via-transparent to-slate-950/32 transition-colors duration-300"
+              ? "absolute inset-0 bg-gradient-to-b from-[#040915]/76 via-[#071426]/58 to-[#040915]/82 transition-colors duration-300"
+              : "absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-slate-950/15 transition-colors duration-300"
           }
         />
-        <div className={isDark ? "campus-aurora opacity-80" : "campus-aurora opacity-65"} />
+        {isDark && <div className="campus-aurora opacity-75" />}
         <span
           className="auth-mote-float left-[18%] top-[28%] h-1.5 w-1.5 bg-amber-300/75"
           style={{ animationDelay: "0s" }}
