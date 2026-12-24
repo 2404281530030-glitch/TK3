@@ -22,7 +22,7 @@ import { loadRazorpay } from "@/lib/load-razorpay";
 import { DEFAULT_LOGO_PATH, DEFAULT_SITE_NAME, formatKolkataDateTime } from "@/lib/date-utils";
 import { buildFeeReceiptData, downloadFeeReceiptPng } from "@/lib/receipt";
 import type { PublicEvent } from "@/lib/types/events";
-import { isValidCollegeName } from "@/lib/validation/profile";
+import { isValidCollegeName, normalizeMobile } from "@/lib/validation/profile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -141,7 +141,10 @@ export function PaymentCard({
         : null,
     [checkoutTrack, standaloneList],
   );
-  const profileDone = Boolean(me.profile_completed) && isValidCollegeName(me.college ?? "");
+  const profileDone =
+    Boolean(me.profile_completed) &&
+    isValidCollegeName(me.college ?? "") &&
+    Boolean(normalizeMobile(me.phone ?? ""));
   const previewMode = Boolean(import.meta.env.DEV && isDevPreview);
   const activeOrderId = orderSummary?.orderId ?? me.razorpay_order_id ?? null;
 
@@ -244,6 +247,11 @@ export function PaymentCard({
 
   const pay = async (explicitStandalone?: PublicEvent | null) => {
     if (busy) return;
+    if (!profileDone) {
+      setActionError("Please complete your profile before proceeding to payment.");
+      toast.warning("Please complete your profile before proceeding to payment.");
+      return;
+    }
     const targetEv = explicitStandalone === undefined ? selectedStandalone : explicitStandalone;
     if (targetEv && targetEv.feeAmount <= 0) {
       toast.error(`${targetEv.title} fee is not configured yet. Contact the organisers.`);
@@ -738,8 +746,17 @@ export function PaymentCard({
             ) : (
               <button
                 type="button"
-                disabled={busy || !profileDone || !registrationsOpen}
-                onClick={() => setShowCouponInput(true)}
+                disabled={busy || !registrationsOpen}
+                onClick={() => {
+                  if (!profileDone) {
+                    setActionError("Please complete your profile before proceeding to payment.");
+                    toast.warning(
+                      "Please complete your profile before applying a coupon or paying.",
+                    );
+                    return;
+                  }
+                  setShowCouponInput(true);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background/50 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
               >
                 <Tag className="h-3.5 w-3.5" aria-hidden="true" />
@@ -753,7 +770,6 @@ export function PaymentCard({
               variant="hero"
               size="lg"
               disabled={
-                !profileDone ||
                 busy ||
                 !registrationsOpen ||
                 Boolean(selectedStandalone && selectedStandalone.feeAmount <= 0)
@@ -810,7 +826,7 @@ export function PaymentCard({
 
           {!profileDone && (
             <p className="mb-0 text-xs font-medium text-amber">
-              {uiMessages.profile.completeFirstGate}{" "}
+              {uiMessages.profile.completeBeforePayment}{" "}
               <Link to="/profile" className="text-primary underline underline-offset-2">
                 Go to profile →
               </Link>

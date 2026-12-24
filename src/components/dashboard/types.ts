@@ -19,6 +19,8 @@ export type Team = {
   name: string;
   event_slug: string;
   leader_id: string;
+  is_finalized?: boolean;
+  finalized_at?: string | null;
 };
 
 export type Invite = {

@@ -8,7 +8,7 @@ import {
   REQUIRED_RAZORPAY_ENV,
 } from "@/lib/server-env";
 import { asExtendedParticipantsQuery, asExtendedRpc } from "@/lib/supabase-extended";
-import { isValidCollegeName } from "@/lib/validation/profile";
+import { isValidCollegeName, normalizeMobile } from "@/lib/validation/profile";
 import {
   buildRazorpayReceipt,
   createFeeOrderInputSchema,
@@ -184,8 +184,13 @@ export const createFeeOrder = createServerFn({ method: "POST" })
     } else if (me.payment_status === "paid" && data.eventIds.length === 0) {
       throw new Error("Fee already paid");
     }
-    if (!me.profile_completed || !isValidCollegeName(me.college)) {
-      throw new Error("Complete your profile and enter your college name first");
+    if (
+      !me.profile_completed ||
+      !me.full_name?.trim() ||
+      !isValidCollegeName(me.college) ||
+      !normalizeMobile(me.phone ?? "")
+    ) {
+      throw new Error("Please complete your profile before proceeding to payment.");
     }
 
     const { data: settings } = await supabaseAdmin
@@ -339,6 +344,9 @@ export const createFeeOrder = createServerFn({ method: "POST" })
 
       if (coRes.error && !missingV2Rpc) {
         const msg = coRes.error.message;
+        if (/complete your profile/i.test(msg)) {
+          throw new Error("Please complete your profile before proceeding to payment.");
+        }
         if (msg.includes("rate_limited:")) {
           const secs = getRateLimitRetryAfter({ error: { message: msg } }) ?? 60;
           throw new Error(`Too many coupon attempts. Try again in ${secs}s.`);

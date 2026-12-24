@@ -54,6 +54,7 @@ export const uiMessages = {
     emailLabel: "Verified Google email",
     emailHelper: "Locked to your Google account and cannot be edited.",
     completeFirstGate: "Complete your profile first",
+    completeBeforePayment: "Please complete your profile",
     completeFirstButton: "Complete profile",
     bannerTitle: "Finish your participant profile",
     bannerBody:

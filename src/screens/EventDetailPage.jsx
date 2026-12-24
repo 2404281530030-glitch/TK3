@@ -240,7 +240,7 @@ function EventDetailPage({ loadError = false }) {
                 className="min-h-12 border-amber/50 text-amber hover:text-amber"
               >
                 <Link to="/profile" search={{ returnTo: `/events/${event.slug}` }}>
-                  {uiMessages.profile.completeFirstGate}
+                  {uiMessages.profile.completeBeforePayment}
                 </Link>
               </Button>
             ) : (

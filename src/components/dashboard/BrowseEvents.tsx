@@ -20,7 +20,9 @@ export function BrowseEvents({
   baseLimitReached = false,
   paidEventIds = [],
   payingSlug = null,
+  profileUnlocked = true,
   onPayStandalone,
+  onHackathonJoined,
   onChange,
 }: {
   events: readonly PublicEvent[];
@@ -33,7 +35,9 @@ export function BrowseEvents({
   baseLimitReached?: boolean;
   paidEventIds?: string[];
   payingSlug?: string | null;
+  profileUnlocked?: boolean;
   onPayStandalone?: ((ev: PublicEvent) => Promise<void> | void) | undefined;
+  onHackathonJoined?: (() => void) | undefined;
   onChange: () => void;
 }) {
   const [teamNames, setTeamNames] = useState<Record<string, string>>({});
@@ -46,6 +50,10 @@ export function BrowseEvents({
 
   const join = async (slug: string, team: boolean) => {
     if (!registrationsOpen) return;
+    if (!profileUnlocked) {
+      toast.warning("Please complete your profile before joining events or making payments.");
+      return;
+    }
     setJoiningSlug(slug);
     try {
       const { error: joinError } = team
@@ -53,7 +61,14 @@ export function BrowseEvents({
         : await supabase.rpc("join_event", { _event: slug });
       if (joinError) toast.error(joinError.message);
       else {
-        toast.success("Added to your events");
+        toast.success(
+          slug === "hackathon"
+            ? "Added Hackathon! Open Hackathon Team Builder below to set up your team."
+            : "Added to your events",
+        );
+        if (slug === "hackathon") {
+          onHackathonJoined?.();
+        }
         onChange();
       }
     } finally {
@@ -128,7 +143,10 @@ export function BrowseEvents({
                     {e.title}
                   </p>
                   <p className="mb-0 mt-1 text-xs text-muted-foreground">
-                    {dateMeta.dayLabel} · {e.isTeam ? `Team up to ${e.maxTeam}` : "Solo"}
+                    {dateMeta.dayLabel} ·{" "}
+                    {e.isTeam
+                      ? `Team up to ${e.slug === "hackathon" ? Math.min(e.maxTeam, 4) : e.maxTeam}`
+                      : "Solo"}
                     {seatMeta.label ? ` · ${seatMeta.label}` : ""}
                     {isStandalone
                       ? e.feeAmount > 0
@@ -156,7 +174,15 @@ export function BrowseEvents({
                       size="sm"
                       variant="hero"
                       disabled={busy || !onPayStandalone}
-                      onClick={() => void onPayStandalone?.(e)}
+                      onClick={() => {
+                        if (!profileUnlocked) {
+                          toast.warning(
+                            "Please complete your profile before proceeding to payment.",
+                          );
+                          return;
+                        }
+                        void onPayStandalone?.(e);
+                      }}
                       className="mt-4 min-h-11 w-full rounded-xl"
                     >
                       {busy

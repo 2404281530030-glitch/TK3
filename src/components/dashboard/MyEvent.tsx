@@ -1,9 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import {
   ArrowUpRight,
   Calendar,
   Clock,
+  Lock,
   Mail,
   MapPin,
   Phone,
@@ -15,6 +17,7 @@ import {
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { formatEventDate } from "@/lib/date-utils";
+import { inviteTeamMember } from "@/lib/hackathon-teams.functions";
 import { safeMailtoHref, safeTelHref } from "@/lib/media";
 import type { PublicEvent } from "@/lib/types/events";
 import {
@@ -53,9 +56,12 @@ export function MyEvent({
   const [code, setCode] = useState("");
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
+  const inviteMemberFn = useServerFn(inviteTeamMember);
 
   const isLeader = team?.leader_id === myId;
-  const maxTeam = ev?.maxTeam ?? 6;
+  const isFinalized = Boolean(team?.is_finalized);
+  const maxTeam =
+    reg.event_slug === "hackathon" ? Math.min(ev?.maxTeam ?? 4, 4) : (ev?.maxTeam ?? 6);
   const dateMeta = ev ? formatEventDate(ev.startsAt, ev.endsAt) : null;
 
   const createTeam = async () => {
@@ -80,14 +86,15 @@ export function MyEvent({
     if (!team) return;
     setBusyAction(true);
     try {
-      const { error } = await supabase.rpc("invite_member", {
-        _team: team.id,
-        _code: code,
-        _max: maxTeam,
+      const res = await inviteMemberFn({
+        data: {
+          teamId: team.id,
+          identifier: code,
+        },
       });
-      if (error) toast.error(error.message);
+      if (!res.ok) toast.error(res.message);
       else {
-        toast.success("Request sent");
+        toast.success(`Invite sent to ${res.inviteeName} (${res.inviteeCode})`);
         setCode("");
         onChange();
       }
@@ -124,7 +131,7 @@ export function MyEvent({
                 {ev?.title ?? reg.event_slug}
               </h3>
             </div>
-            {canLeave && (
+            {canLeave && !isFinalized && (
               <Button
                 type="button"
                 size="icon"
@@ -195,6 +202,12 @@ export function MyEvent({
                     <Users className="h-4 w-4 text-primary" aria-hidden="true" />
                     <span className="break-words">{team.name}</span>
                     {isLeader && <Badge variant="outline">Leader</Badge>}
+                    {isFinalized && (
+                      <Badge className="gap-1 bg-emerald-600 text-white">
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        <span>Finalized</span>
+                      </Badge>
+                    )}
                   </div>
                   <ul className="mt-2.5 space-y-1.5 text-xs sm:text-sm">
                     {roster.map((m) => (
@@ -218,14 +231,14 @@ export function MyEvent({
                       </li>
                     ))}
                   </ul>
-                  {isLeader && roster.length < maxTeam && (
+                  {isLeader && !isFinalized && roster.length < maxTeam && (
                     <div className="mt-3 flex gap-2">
                       <Input
-                        placeholder="Member ID e.g. TK3-7K9P2M4"
-                        aria-label="Teammate participant ID"
+                        placeholder="Member ID (TK3-...) or email"
+                        aria-label="Teammate participant ID or email"
                         value={code}
                         onChange={(e) => setCode(e.target.value)}
-                        maxLength={20}
+                        maxLength={254}
                         className="min-h-11"
                       />
                       <Button

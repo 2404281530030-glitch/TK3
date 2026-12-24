@@ -25,6 +25,7 @@ import { DashboardCampusBackdrop } from "@/components/dashboard/DashboardCampusB
 import { DashboardHeaderCard } from "@/components/dashboard/DashboardHeaderCard";
 import { EntryPassCard } from "@/components/dashboard/EntryPassCard";
 import { FestivalPassCard } from "@/components/dashboard/FestivalPassCard";
+import { HackathonTeamCard } from "@/components/dashboard/HackathonTeamCard";
 import { MyEvent } from "@/components/dashboard/MyEvent";
 import { NextStepBanner } from "@/components/dashboard/NextStepBanner";
 import { PaymentCard } from "@/components/dashboard/PaymentCard";
@@ -88,7 +89,10 @@ async function fetchRegsAndTeams(userId: string): Promise<RegsAndTeamsData> {
   }
 
   const [teamsResult, ...rosterResults] = await Promise.all([
-    supabase.from("teams").select("id, name, event_slug, leader_id").in("id", teamIds),
+    supabase
+      .from("teams")
+      .select("id, name, event_slug, leader_id, is_finalized, finalized_at" as never)
+      .in("id", teamIds),
     ...teamIds.map(async (id) => {
       const { data } = await supabase.rpc("team_roster", { _team: id });
       return [id, (data ?? []) as Roster[]] as const;
@@ -100,8 +104,8 @@ async function fetchRegsAndTeams(userId: string): Promise<RegsAndTeamsData> {
   }
 
   const teams: Record<string, Team> = {};
-  for (const t of teamsResult.data ?? []) {
-    teams[t.id] = t as Team;
+  for (const t of (teamsResult.data ?? []) as unknown as Team[]) {
+    teams[t.id] = t;
   }
 
   const rosters: Record<string, Roster[]> = {};
@@ -131,6 +135,7 @@ function DashboardInner() {
   const devPreview = import.meta.env.DEV && isDashboardDevPreview();
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [selectedStandaloneSlug, setSelectedStandaloneSlug] = useState<string | null>(null);
+  const [hackathonAutoFocus, setHackathonAutoFocus] = useState(0);
   const [devPreset, setDevPreset] = useState<DashboardDevPreviewPreset>(() =>
     import.meta.env.DEV ? getDevPreviewPreset() : "paid",
   );
@@ -230,7 +235,16 @@ function DashboardInner() {
     void invitesQuery.refetch();
     void eventsQuery.refetch();
     void passCapsQuery.refetch();
-  }, [devPreview, profileQuery, regsTeamsQuery, invitesQuery, eventsQuery, passCapsQuery]);
+    void qc.invalidateQueries({ queryKey: ["student-hackathon-team-state"] });
+  }, [devPreview, profileQuery, regsTeamsQuery, invitesQuery, eventsQuery, passCapsQuery, qc]);
+
+  const focusHackathonBuilder = useCallback(() => {
+    setHackathonAutoFocus((n) => n + 1);
+    document.getElementById("hackathon-team-card")?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  }, []);
 
   const selectDevPreset = useCallback((preset: DashboardDevPreviewPreset) => {
     if (!import.meta.env.DEV || typeof window === "undefined") return;
@@ -411,8 +425,8 @@ function DashboardInner() {
           </h2>
           <p className="mb-0 mt-2 max-w-2xl text-sm text-muted-foreground">
             {completion.missingFields.length > 0
-              ? `Required before payment or event sign-ups: ${completion.missingFields.join(", ")}.`
-              : "Save your verified college, mobile number, course, and city details before paying the festival pass fee or joining events."}
+              ? `Please complete your profile before payment or event sign-ups (${completion.missingFields.join(", ")}).`
+              : "Please complete your profile before paying the festival pass fee or joining events."}
           </p>
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <Button asChild variant="hero" size="lg" className="min-h-11 rounded-xl px-6">
@@ -462,15 +476,28 @@ function DashboardInner() {
                 receiptOpen={receiptOpen}
                 onReceiptOpenChange={setReceiptOpen}
                 onRetrySettings={() => void settingsQuery.refetch()}
-                onPaymentConfirmed={refreshStudentData}
+                onPaymentConfirmed={() => {
+                  refreshStudentData();
+                  if (selectedStandaloneSlug === "hackathon") {
+                    focusHackathonBuilder();
+                  }
+                }}
                 passCapabilities={passCapabilities}
                 standaloneEvents={standaloneEvents}
                 selectedTrackEventSlug={selectedStandaloneSlug}
                 basePassEventCount={basePassEventCount}
               />
 
+              <HackathonTeamCard
+                profileUnlocked={profileUnlocked}
+                isDevPreview={import.meta.env.DEV && devPreview}
+                autoFocusTrigger={hackathonAutoFocus}
+                hackathonInvites={invites.filter((i) => i.event_slug === "hackathon")}
+                onChanged={refreshStudentData}
+              />
+
               <TeamInvitesSection
-                invites={invites}
+                invites={invites.filter((i) => i.event_slug !== "hackathon")}
                 loading={devPreview ? false : invitesQuery.isLoading}
                 error={devPreview ? false : invitesQuery.isError}
                 retrying={devPreview ? false : invitesQuery.isFetching}
@@ -550,12 +577,14 @@ function DashboardInner() {
                       hasBasePass={hasBasePass}
                       baseLimitReached={basePassRegs.length >= maxEvents}
                       paidEventIds={passCapabilities?.paidEventIds ?? []}
+                      profileUnlocked={profileUnlocked}
                       onPayStandalone={(ev) => {
                         setSelectedStandaloneSlug(ev.slug);
                         document
                           .getElementById("payment-card")
                           ?.scrollIntoView({ behavior: "smooth", block: "start" });
                       }}
+                      onHackathonJoined={focusHackathonBuilder}
                       onChange={refreshStudentData}
                     />
                   )}

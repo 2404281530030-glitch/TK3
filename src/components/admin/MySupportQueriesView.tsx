@@ -22,6 +22,7 @@ import {
   coordinatorResolveSupportQuery,
 } from "@/lib/support.functions";
 import { usePageVisibility } from "@/hooks/usePageVisibility";
+import { HackathonTeamsPanel } from "@/components/admin/HackathonTeamsPanel";
 import {
   SupportPriorityBadge,
   SupportStatusBadge,
@@ -62,6 +63,7 @@ export function MySupportQueriesView() {
   const replyFn = useServerFn(coordinatorReplySupportQuery);
   const resolveFn = useServerFn(coordinatorResolveSupportQuery);
 
+  const [workspaceTab, setWorkspaceTab] = useState<"queries" | "hackathon">("queries");
   const [bucket, setBucket] = useState<"active" | "resolved">("active");
   const [page, setPage] = useState(1);
   const pageSize = 20;
@@ -167,164 +169,184 @@ export function MySupportQueriesView() {
 
   return (
     <div className="space-y-5">
-      <Card>
-        <CardHeader className="pb-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <CardTitle className="flex items-center gap-2 text-lg">
-                <Headphones className="h-5 w-5 text-primary" aria-hidden="true" />
-                <span>Support Coordinator Desk</span>
-              </CardTitle>
-              <CardDescription>
-                Queries assigned directly to you. Reply promptly and mark tickets as Resolved once
-                addressed.
-              </CardDescription>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void refreshAll()}
-              disabled={listQuery.isFetching}
-            >
-              <RefreshCw
-                className={`h-4 w-4 ${listQuery.isFetching ? "animate-spin" : ""}`}
-                aria-hidden="true"
-              />
-              <span>Refresh</span>
-            </Button>
-          </div>
+      <Tabs
+        value={workspaceTab}
+        onValueChange={(v) => setWorkspaceTab(v === "hackathon" ? "hackathon" : "queries")}
+      >
+        <TabsList>
+          <TabsTrigger value="queries" className="gap-2">
+            <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Assigned Support Queries</span>
+            <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
+              {activeCount}
+            </Badge>
+          </TabsTrigger>
+          <TabsTrigger value="hackathon">Hackathon Teams &amp; Members</TabsTrigger>
+        </TabsList>
+      </Tabs>
 
-          <div className="pt-2">
-            <Tabs
-              value={bucket}
-              onValueChange={(v) => {
-                setBucket(v === "resolved" ? "resolved" : "active");
-                setPage(1);
-              }}
-            >
-              <TabsList>
-                <TabsTrigger value="active" className="gap-2">
-                  <span>Active Assigned</span>
-                  <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
-                    {activeCount}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="resolved" className="gap-2">
-                  <CheckCircle2
-                    className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
-                    aria-hidden="true"
-                  />
-                  <span>Resolved</span>
-                  <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
-                    {resolvedCount}
-                  </Badge>
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </div>
-        </CardHeader>
+      {workspaceTab === "hackathon" ? (
+        <HackathonTeamsPanel mode="editable" />
+      ) : (
+        <Card>
+          <CardHeader className="pb-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-lg">
+                  <Headphones className="h-5 w-5 text-primary" aria-hidden="true" />
+                  <span>Support Coordinator Desk</span>
+                </CardTitle>
+                <CardDescription>
+                  Queries assigned directly to you. Reply promptly and mark tickets as Resolved once
+                  addressed.
+                </CardDescription>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void refreshAll()}
+                disabled={listQuery.isFetching}
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${listQuery.isFetching ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+                <span>Refresh</span>
+              </Button>
+            </div>
 
-        <CardContent>
-          {listQuery.data && !listQuery.data.ok ? (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-foreground">
-              {listQuery.data.code === "SERVER_NOT_CONFIGURED"
-                ? "Support desk setup is still in progress. Please contact an administrator."
-                : listQuery.data.message}
+            <div className="pt-2">
+              <Tabs
+                value={bucket}
+                onValueChange={(v) => {
+                  setBucket(v === "resolved" ? "resolved" : "active");
+                  setPage(1);
+                }}
+              >
+                <TabsList>
+                  <TabsTrigger value="active" className="gap-2">
+                    <span>Active Assigned</span>
+                    <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
+                      {activeCount}
+                    </Badge>
+                  </TabsTrigger>
+                  <TabsTrigger value="resolved" className="gap-2">
+                    <CheckCircle2
+                      className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
+                      aria-hidden="true"
+                    />
+                    <span>Resolved</span>
+                    <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
+                      {resolvedCount}
+                    </Badge>
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
-          ) : listQuery.isLoading ? (
-            <div className="space-y-3">
-              <Skeleton className="h-16 w-full rounded-xl" />
-              <Skeleton className="h-16 w-full rounded-xl" />
-            </div>
-          ) : rows.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border p-8 text-center">
-              <p className="mb-1 text-sm font-semibold">
-                {bucket === "active"
-                  ? "No active support queries assigned to you"
-                  : "No resolved queries yet"}
-              </p>
-              <p className="mb-0 text-xs text-muted-foreground">
-                {bucket === "active"
-                  ? "New tickets assigned to you by an Admin will appear here automatically."
-                  : "Queries you resolve will move here for your reference."}
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {rows.map((row) => (
-                <button
-                  key={row.id}
-                  type="button"
-                  onClick={() => setSelectedQueryId(row.id)}
-                  className="flex w-full flex-col gap-2 rounded-xl border border-border bg-background/70 p-4 text-left transition-colors hover:border-primary/45 hover:bg-card motion-reduce:transition-none sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-primary">
-                        {row.ticketNumber}
+          </CardHeader>
+
+          <CardContent>
+            {listQuery.data && !listQuery.data.ok ? (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-foreground">
+                {listQuery.data.code === "SERVER_NOT_CONFIGURED"
+                  ? "Support desk setup is still in progress. Please contact an administrator."
+                  : listQuery.data.message}
+              </div>
+            ) : listQuery.isLoading ? (
+              <div className="space-y-3">
+                <Skeleton className="h-16 w-full rounded-xl" />
+                <Skeleton className="h-16 w-full rounded-xl" />
+              </div>
+            ) : rows.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border p-8 text-center">
+                <p className="mb-1 text-sm font-semibold">
+                  {bucket === "active"
+                    ? "No active support queries assigned to you"
+                    : "No resolved queries yet"}
+                </p>
+                <p className="mb-0 text-xs text-muted-foreground">
+                  {bucket === "active"
+                    ? "New tickets assigned to you by an Admin will appear here automatically."
+                    : "Queries you resolve will move here for your reference."}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {rows.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => setSelectedQueryId(row.id)}
+                    className="flex w-full flex-col gap-2 rounded-xl border border-border bg-background/70 p-4 text-left transition-colors hover:border-primary/45 hover:bg-card motion-reduce:transition-none sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-primary">
+                          {row.ticketNumber}
+                        </span>
+                        <SupportStatusBadge status={row.status} />
+                        <SupportPriorityBadge priority={row.priority} />
+                        <Badge variant="outline" className="text-xs">
+                          {SUPPORT_CATEGORY_LABELS[row.category]}
+                        </Badge>
+                      </div>
+                      <p className="mb-0 truncate text-sm font-semibold text-foreground">
+                        {row.subject}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground">{row.studentName}</span>
+                        {row.participantCode && (
+                          <span className="font-mono">{row.participantCode}</span>
+                        )}
+                        {row.college && <span>{row.college}</span>}
+                        {row.eventTitle && <span>· {row.eventTitle}</span>}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-start gap-1 sm:items-end">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Open ticket</span>
                       </span>
-                      <SupportStatusBadge status={row.status} />
-                      <SupportPriorityBadge priority={row.priority} />
-                      <Badge variant="outline" className="text-xs">
-                        {SUPPORT_CATEGORY_LABELS[row.category]}
-                      </Badge>
+                      <span className="text-[11px] text-muted-foreground">
+                        {formatKolkataDateTime(row.updatedAt)}
+                      </span>
                     </div>
-                    <p className="mb-0 truncate text-sm font-semibold text-foreground">
-                      {row.subject}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground">{row.studentName}</span>
-                      {row.participantCode && (
-                        <span className="font-mono">{row.participantCode}</span>
-                      )}
-                      {row.college && <span>{row.college}</span>}
-                      {row.eventTitle && <span>· {row.eventTitle}</span>}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 flex-col items-start gap-1 sm:items-end">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
-                      <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Open ticket</span>
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {formatKolkataDateTime(row.updatedAt)}
-                    </span>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                ))}
 
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
-                  <span>
-                    Page {page} of {totalPages}
-                  </span>
-                  <div className="flex gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={page <= 1}
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    >
-                      Previous
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={page >= totalPages}
-                      onClick={() => setPage((p) => p + 1)}
-                    >
-                      Next
-                    </Button>
+                {totalPages > 1 && (
+                  <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
+                    <span>
+                      Page {page} of {totalPages}
+                    </span>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={page <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      >
+                        Previous
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={page >= totalPages}
+                        onClick={() => setPage((p) => p + 1)}
+                      >
+                        Next
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Ticket Detail & Contact Workspace Dialog */}
       <Dialog

@@ -30,9 +30,15 @@ export const ADMIN_REGISTRATION_COLUMNS = [
   "created_at",
 ].join(", ");
 
-export const ADMIN_TEAM_COLUMNS = ["id", "name", "event_slug", "leader_id", "created_at"].join(
-  ", ",
-);
+export const ADMIN_TEAM_COLUMNS = [
+  "id",
+  "name",
+  "event_slug",
+  "leader_id",
+  "is_finalized",
+  "finalized_at",
+  "created_at",
+].join(", ");
 
 export interface AdminParticipantRecord {
   user_id: string;
@@ -72,6 +78,8 @@ export interface AdminTeamRecord {
   name: string;
   event_slug: string;
   leader_id: string;
+  is_finalized?: boolean;
+  finalized_at?: string | null;
   created_at: string;
 }
 

@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { Users } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { respondTeamInvite } from "@/lib/hackathon-teams.functions";
 import type { PublicEvent } from "@/lib/types/events";
 import { Button } from "@/components/ui/button";
 import { DashboardCardError, DashboardCardSkeleton } from "./CardStateShell";
@@ -25,16 +26,14 @@ export function TeamInvitesSection({
   onChanged: () => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const respondFn = useServerFn(respondTeamInvite);
 
   const respond = async (inviteId: string, accept: boolean) => {
     setBusyId(inviteId);
     try {
-      const { error: rpcError } = await supabase.rpc("respond_invite", {
-        _invite: inviteId,
-        _accept: accept,
-      });
-      if (rpcError) {
-        toast.error(rpcError.message);
+      const res = await respondFn({ data: { inviteId, accept } });
+      if (!res.ok) {
+        toast.error(res.message);
       } else {
         toast.success(accept ? "Joined team" : "Invitation declined");
         onChanged();
