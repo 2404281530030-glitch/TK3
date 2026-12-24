@@ -73,10 +73,61 @@ export interface Hero3Props {
 export function Hero3({ settings, events = [] }: Hero3Props) {
   const { mode, hydrated } = useMotionMode();
   const sectionRef = useRef<HTMLElement>(null);
+  const titleWordRef = useRef<HTMLSpanElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [enableVideo, setEnableVideo] = useState(false);
   const [replayCount, setReplayCount] = useState(0);
   const [isOpening, setIsOpening] = useState(false);
+  const [videoCenterY, setVideoCenterY] = useState<number | null>(null);
+
+  useEffect(() => {
+    const updateWordCenter = () => {
+      const section = sectionRef.current;
+      const word = titleWordRef.current;
+      if (!section || !word) return;
+
+      let y = word.offsetHeight / 2;
+      let cur: HTMLElement | null = word;
+      let reachedSection = false;
+      while (cur) {
+        if (cur === section) {
+          reachedSection = true;
+          break;
+        }
+        y += cur.offsetTop;
+        cur = cur.offsetParent as HTMLElement | null;
+      }
+
+      if (!reachedSection) {
+        const secRect = section.getBoundingClientRect();
+        const wordRect = word.getBoundingClientRect();
+        y = wordRect.top - secRect.top + wordRect.height / 2;
+      }
+
+      if (Number.isFinite(y) && y > 0) {
+        setVideoCenterY(Math.round(y));
+      }
+    };
+
+    updateWordCenter();
+    const rafId = window.requestAnimationFrame(updateWordCenter);
+    const ro =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => updateWordCenter()) : null;
+    if (ro && sectionRef.current) ro.observe(sectionRef.current);
+    if (ro && titleWordRef.current) ro.observe(titleWordRef.current);
+    window.addEventListener("resize", updateWordCenter, { passive: true });
+    const fontsReady = (document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts
+      ?.ready;
+    if (fontsReady) {
+      void fontsReady.then(updateWordCenter);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener("resize", updateWordCenter);
+    };
+  }, [replayCount]);
 
   useEffect(() => {
     const onReplay = () => {
@@ -210,62 +261,70 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
       className="relative flex min-h-[100dvh] items-start justify-center overflow-hidden pb-12 pt-20 sm:items-center sm:pb-16 sm:pt-20"
     >
       {!enableVideo && (
-        <div className="pointer-events-none absolute inset-x-0 top-10 flex h-[54svh] min-h-[300px] max-h-[520px] items-center justify-center sm:top-6 sm:h-[62svh] sm:max-h-[620px] lg:top-0 lg:h-[72svh] lg:min-h-[460px] lg:max-h-[680px] dark:mix-blend-screen">
-          <div className="aspect-video w-[96vw] max-w-[1400px] sm:w-[94vw] lg:w-[min(92vw,1380px)] [mask-image:radial-gradient(ellipse_90%_82%_at_50%_50%,black_45%,transparent_97%)]">
+        <div
+          style={videoCenterY !== null ? { top: `${videoCenterY}px` } : undefined}
+          className="pointer-events-none absolute left-1/2 top-[265px] flex -translate-x-1/2 -translate-y-1/2 items-center justify-center sm:top-[340px] md:top-[360px] lg:top-[365px] dark:mix-blend-screen"
+        >
+          <div className="aspect-video w-[98vw] max-w-[1320px] sm:w-[92vw] lg:w-[min(88vw,1260px)] [mask-image:radial-gradient(ellipse_50%_50%_at_50%_50%,black_18%,rgba(0,0,0,0.65)_48%,transparent_84%)] [-webkit-mask-image:radial-gradient(ellipse_50%_50%_at_50%_50%,black_18%,rgba(0,0,0,0.65)_48%,transparent_84%)]">
             <ResponsiveImage
               mediaKey="hero-poster"
               alt=""
               decorative
               priority
-              sizes="(max-width: 1400px) 96vw, 1380px"
+              sizes="(max-width: 1320px) 98vw, 1260px"
               pictureClassName="block h-full w-full"
-              className="h-full w-full object-contain opacity-30 sm:opacity-35 dark:opacity-55 dark:brightness-[1.08] dark:contrast-[1.15]"
+              className="h-full w-full object-contain opacity-30 sm:opacity-35 dark:opacity-55 dark:brightness-[0.92] dark:contrast-[1.35]"
             />
           </div>
         </div>
       )}
 
       {enableVideo && (
-        <motion.div
-          key={animateHero ? `hero-video-aperture-${mode}-${replayCount}` : "hero-video-static"}
-          initial={
-            !animateHero
-              ? false
-              : isFullHeroMotion
-                ? { clipPath: "inset(8% 4% 8% 4% round 20px)", scale: 1.02, opacity: 0.75 }
-                : { opacity: 0.85 }
-          }
-          animate={{ clipPath: "inset(0% 0% 0% 0% round 0px)", scale: 1, opacity: 1 }}
-          transition={
-            !animateHero
-              ? { duration: 0 }
-              : { duration: isFullHeroMotion ? 1.05 : 0.55, ease: [0.16, 1, 0.3, 1] }
-          }
-          className="pointer-events-none absolute inset-x-0 top-10 flex h-[54svh] min-h-[300px] max-h-[520px] items-center justify-center sm:top-6 sm:h-[62svh] sm:max-h-[620px] lg:top-0 lg:h-[72svh] lg:min-h-[460px] lg:max-h-[680px] dark:mix-blend-screen"
+        <div
+          style={videoCenterY !== null ? { top: `${videoCenterY}px` } : undefined}
+          className="pointer-events-none absolute left-1/2 top-[265px] -translate-x-1/2 -translate-y-1/2 sm:top-[340px] md:top-[360px] lg:top-[365px] dark:mix-blend-screen"
         >
-          <div className="relative aspect-video w-[96vw] max-w-[1400px] sm:w-[94vw] lg:w-[min(92vw,1380px)] [mask-image:radial-gradient(ellipse_90%_82%_at_50%_50%,black_45%,transparent_97%)]">
-            <video
-              ref={videoRef}
-              className="h-full w-full object-contain opacity-35 sm:opacity-40 dark:opacity-55 dark:brightness-[1.08] dark:contrast-[1.15]"
-              poster="/img/hero-poster-1280.webp"
-              autoPlay
-              muted
-              loop
-              playsInline
-              preload="auto"
-              aria-hidden="true"
-            >
-              <source src="/hero-video.webm" type="video/webm" />
-              <source src="/hero-video.mp4" type="video/mp4" />
-            </video>
-            {animateHero && (
-              <div
+          <motion.div
+            key={animateHero ? `hero-video-aperture-${mode}-${replayCount}` : "hero-video-static"}
+            initial={
+              !animateHero
+                ? false
+                : isFullHeroMotion
+                  ? { clipPath: "inset(8% 4% 8% 4% round 20px)", scale: 1.02, opacity: 0.75 }
+                  : { opacity: 0.85 }
+            }
+            animate={{ clipPath: "inset(0% 0% 0% 0% round 0px)", scale: 1, opacity: 1 }}
+            transition={
+              !animateHero
+                ? { duration: 0 }
+                : { duration: isFullHeroMotion ? 1.05 : 0.55, ease: [0.16, 1, 0.3, 1] }
+            }
+            className="flex items-center justify-center"
+          >
+            <div className="relative aspect-video w-[98vw] max-w-[1320px] sm:w-[92vw] lg:w-[min(88vw,1260px)] [mask-image:radial-gradient(ellipse_50%_50%_at_50%_50%,black_18%,rgba(0,0,0,0.65)_48%,transparent_84%)] [-webkit-mask-image:radial-gradient(ellipse_50%_50%_at_50%_50%,black_18%,rgba(0,0,0,0.65)_48%,transparent_84%)]">
+              <video
+                ref={videoRef}
+                className="h-full w-full object-contain opacity-35 sm:opacity-40 dark:opacity-55 dark:brightness-[0.92] dark:contrast-[1.35]"
+                poster="/img/hero-poster-1280.webp"
+                autoPlay
+                muted
+                loop
+                playsInline
+                preload="auto"
                 aria-hidden="true"
-                className="cinematic-sweep pointer-events-none absolute inset-0"
-              />
-            )}
-          </div>
-        </motion.div>
+              >
+                <source src="/hero-video.webm" type="video/webm" />
+                <source src="/hero-video.mp4" type="video/mp4" />
+              </video>
+              {animateHero && (
+                <div
+                  aria-hidden="true"
+                  className="cinematic-sweep pointer-events-none absolute inset-0"
+                />
+              )}
+            </div>
+          </motion.div>
+        </div>
       )}
 
       <div
@@ -354,7 +413,11 @@ export function Hero3({ settings, events = [] }: Hero3Props) {
           }}
           className="font-display mt-2.5 text-4xl font-extrabold leading-[1.08] tracking-tight sm:mt-4 sm:text-6xl md:text-7xl lg:text-8xl"
         >
-          <span className="glitch block text-foreground" data-text={heroDisplayTitle}>
+          <span
+            ref={titleWordRef}
+            className="glitch block text-foreground"
+            data-text={heroDisplayTitle}
+          >
             {heroDisplayTitle}
           </span>
           <span className="text-gradient mt-1.5 block text-2xl font-extrabold sm:mt-2 sm:text-4xl md:text-5xl">
