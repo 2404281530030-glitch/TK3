@@ -1,6 +1,6 @@
 import { Outlet, createFileRoute, useMatchRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   Award,
@@ -49,6 +49,7 @@ import {
   type AdminTheme,
 } from "@/lib/admin-theme";
 import { AdminLogin } from "@/components/AdminLogin";
+import { AdminPostLoginPortal, type PortalOrigin } from "@/components/admin/AdminPostLoginPortal";
 import { AdminShell, type AdminNavItem } from "@/components/admin/AdminShell";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -285,6 +286,11 @@ function AdminGate() {
   const [permissions, setPermissions] = useState<string[]>([]);
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [theme, setTheme] = useState<AdminTheme>(() => readStoredAdminTheme());
+  const [showPostLoginPortal, setShowPostLoginPortal] = useState(false);
+  const [portalOrigin, setPortalOrigin] = useState<PortalOrigin | null>(null);
+  const [consoleEnterAnimated, setConsoleEnterAnimated] = useState(false);
+  const shouldPlayPortalRef = useRef(false);
+  const pendingPortalOriginRef = useRef<PortalOrigin | null>(null);
 
   useEffect(() => {
     return applyAdminDocumentTheme(theme);
@@ -356,8 +362,15 @@ function AdminGate() {
     }
 
     const appMeta = (data.user.app_metadata ?? {}) as Record<string, unknown>;
-    setMustChangePassword(appMeta["must_change_password"] === true);
+    const mustChange = appMeta["must_change_password"] === true;
+    setMustChangePassword(mustChange);
     setEmail(data.user.email ?? "");
+    if (!mustChange && shouldPlayPortalRef.current) {
+      shouldPlayPortalRef.current = false;
+      setPortalOrigin(pendingPortalOriginRef.current);
+      setShowPostLoginPortal(true);
+      setConsoleEnterAnimated(true);
+    }
     setStatus("ok");
   }, []);
 
@@ -370,6 +383,9 @@ function AdminGate() {
         setRoles([]);
         setPermissions([]);
         setAuthError("");
+        shouldPlayPortalRef.current = false;
+        setShowPostLoginPortal(false);
+        setConsoleEnterAnimated(false);
       }
     });
     return () => data.subscription.unsubscribe();
@@ -385,7 +401,15 @@ function AdminGate() {
 
   if (status === "out") {
     return (
-      <AdminLogin onSignedIn={() => void verify()} theme={theme} onToggleTheme={toggleTheme} />
+      <AdminLogin
+        onSignedIn={(origin) => {
+          shouldPlayPortalRef.current = true;
+          pendingPortalOriginRef.current = origin ?? null;
+          void verify();
+        }}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
     );
   }
 
@@ -428,9 +452,20 @@ function AdminGate() {
     return (
       <ForcePasswordChangeCard
         email={email}
-        onCompleted={() => setMustChangePassword(false)}
+        onCompleted={() => {
+          setMustChangePassword(false);
+          if (shouldPlayPortalRef.current) {
+            shouldPlayPortalRef.current = false;
+            setPortalOrigin(pendingPortalOriginRef.current);
+            setShowPostLoginPortal(true);
+            setConsoleEnterAnimated(true);
+          }
+        }}
         onSignOut={async () => {
           await supabase.auth.signOut();
+          shouldPlayPortalRef.current = false;
+          setShowPostLoginPortal(false);
+          setConsoleEnterAnimated(false);
           setMustChangePassword(false);
           setStatus("out");
         }}
@@ -439,17 +474,29 @@ function AdminGate() {
   }
 
   return (
-    <AdminConsole
-      email={email}
-      roles={roles}
-      permissions={permissions}
-      theme={theme}
-      onToggleTheme={toggleTheme}
-      onSignOut={async () => {
-        await supabase.auth.signOut();
-        setStatus("out");
-      }}
-    />
+    <>
+      <AdminConsole
+        email={email}
+        roles={roles}
+        permissions={permissions}
+        theme={theme}
+        enterAnimated={consoleEnterAnimated}
+        onToggleTheme={toggleTheme}
+        onSignOut={async () => {
+          await supabase.auth.signOut();
+          shouldPlayPortalRef.current = false;
+          setShowPostLoginPortal(false);
+          setConsoleEnterAnimated(false);
+          setStatus("out");
+        }}
+      />
+      <AdminPostLoginPortal
+        open={showPostLoginPortal}
+        theme={theme}
+        origin={portalOrigin}
+        onComplete={() => setShowPostLoginPortal(false)}
+      />
+    </>
   );
 }
 
@@ -458,6 +505,7 @@ function AdminConsole({
   roles,
   permissions,
   theme,
+  enterAnimated = false,
   onToggleTheme,
   onSignOut,
 }: {
@@ -465,6 +513,7 @@ function AdminConsole({
   roles: readonly string[];
   permissions: readonly string[];
   theme: AdminTheme;
+  enterAnimated?: boolean;
   onToggleTheme: () => void;
   onSignOut: () => Promise<void>;
 }) {
@@ -836,6 +885,7 @@ function AdminConsole({
       theme={theme}
       onToggleTheme={onToggleTheme}
       busy={busy}
+      enterAnimated={enterAnimated}
       onRefresh={() => void load(true)}
       onSignOut={onSignOut}
     >

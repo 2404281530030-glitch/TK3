@@ -42,6 +42,7 @@ export function AdminShell({
   busy,
   onRefresh,
   onSignOut,
+  enterAnimated = false,
   children,
 }: {
   navItems: readonly AdminNavItem[];
@@ -53,6 +54,7 @@ export function AdminShell({
   busy: boolean;
   onRefresh: () => void;
   onSignOut: () => Promise<void> | void;
+  enterAnimated?: boolean;
   children: ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -207,6 +209,7 @@ export function AdminShell({
         sidebarOpen
           ? "md:grid md:grid-cols-[260px_minmax(0,1fr)]"
           : "md:grid md:grid-cols-[minmax(0,1fr)]",
+        enterAnimated && "admin-console-reveal",
       )}
     >
       {/* Desktop Sticky Sidebar (collapsible via 3-line menu toggle) */}

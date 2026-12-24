@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link } from "@tanstack/react-router";
 import { Eye, EyeOff, Moon, ShieldCheck, Sun } from "lucide-react";
 import { signInOrganiserWithPassword, verifyOrganiserMfaFactor } from "@/lib/admin-auth-client";
 import { adminClient } from "@/lib/admin-client";
 import type { AdminTheme } from "@/lib/admin-theme";
+import type { PortalOrigin } from "@/components/admin/AdminPostLoginPortal";
 import { TurnstileWidget } from "@/components/TurnstileWidget";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,12 +14,23 @@ const TURNSTILE_SITE_KEY = (
   import.meta.env["VITE_TURNSTILE_SITE_KEY"] as string | undefined
 )?.trim();
 
+const SHOCKWAVE_SPARKS = Array.from({ length: 12 }, (_, idx) => {
+  const rad = ((idx * 30 - 15) * Math.PI) / 180;
+  const dist = 120 + (idx % 3) * 48;
+  return {
+    id: idx,
+    dx: `${Math.round(Math.cos(rad) * dist)}px`,
+    dy: `${Math.round(Math.sin(rad) * dist)}px`,
+    delay: `${(idx % 4) * 28}ms`,
+  };
+});
+
 export function AdminLogin({
   onSignedIn,
   theme = "light",
   onToggleTheme,
 }: {
-  onSignedIn: () => void;
+  onSignedIn: (origin?: PortalOrigin) => void;
   theme?: AdminTheme;
   onToggleTheme?: () => void;
 }) {
@@ -33,9 +45,21 @@ export function AdminLogin({
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [mfaChallenge, setMfaChallenge] = useState<{ factorId: string } | null>(null);
   const [mfaCode, setMfaCode] = useState("");
+  const [launchBurst, setLaunchBurst] = useState<PortalOrigin | null>(null);
+  const submitBtnRef = useRef<HTMLButtonElement | null>(null);
+  const mfaBtnRef = useRef<HTMLButtonElement | null>(null);
+  const launchTimerRef = useRef<number | null>(null);
 
   const handleTokenChange = useCallback((token: string | null) => {
     setTurnstileToken(token);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (launchTimerRef.current !== null) {
+        window.clearTimeout(launchTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -46,9 +70,35 @@ export function AdminLogin({
     return () => window.clearInterval(id);
   }, [cooldownSeconds]);
 
+  const triggerPortalLaunch = useCallback(
+    (btnEl: HTMLButtonElement | null) => {
+      const rect = btnEl?.getBoundingClientRect();
+      const origin: PortalOrigin = rect
+        ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+        : {
+            x: typeof window !== "undefined" ? window.innerWidth / 2 : 640,
+            y: typeof window !== "undefined" ? window.innerHeight * 0.64 : 420,
+          };
+
+      if (
+        typeof window === "undefined" ||
+        window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+      ) {
+        onSignedIn(origin);
+        return;
+      }
+
+      setLaunchBurst(origin);
+      launchTimerRef.current = window.setTimeout(() => {
+        onSignedIn(origin);
+      }, 520);
+    },
+    [onSignedIn],
+  );
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (cooldownSeconds > 0 || busy) return;
+    if (cooldownSeconds > 0 || busy || launchBurst) return;
 
     if (TURNSTILE_SITE_KEY && !turnstileToken) {
       setError("Complete the security verification check before signing in.");
@@ -72,7 +122,7 @@ export function AdminLogin({
 
       setPassword("");
       setFailedAttempts(0);
-      onSignedIn();
+      triggerPortalLaunch(submitBtnRef.current);
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Incorrect email or password. Please try again.";
@@ -96,7 +146,7 @@ export function AdminLogin({
 
   const submitMfa = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!mfaChallenge || busy) return;
+    if (!mfaChallenge || busy || launchBurst) return;
     setBusy(true);
     setError("");
     try {
@@ -104,10 +154,9 @@ export function AdminLogin({
         factorId: mfaChallenge.factorId,
         code: mfaCode,
       });
-      setMfaChallenge(null);
       setMfaCode("");
       setFailedAttempts(0);
-      onSignedIn();
+      triggerPortalLaunch(mfaBtnRef.current);
     } catch (err) {
       setError(err instanceof Error ? err.message : "2FA verification failed.");
     } finally {
@@ -199,7 +248,10 @@ export function AdminLogin({
         </Button>
       )}
       {mfaChallenge ? (
-        <form onSubmit={submitMfa} className={glassCardClass}>
+        <form
+          onSubmit={submitMfa}
+          className={`${glassCardClass}${launchBurst ? " admin-login-card-dissolve pointer-events-none" : ""}`}
+        >
           <div className="text-center">
             <p className={eyebrowClass}>Two-Factor Check</p>
             <h1 className={headingClass}>Enter 6-digit code</h1>
@@ -238,11 +290,16 @@ export function AdminLogin({
             </p>
           )}
           <Button
+            ref={mfaBtnRef}
             type="submit"
             className={primarySubmitClass}
-            disabled={busy || mfaCode.trim().length < 6}
+            disabled={busy || Boolean(launchBurst) || mfaCode.trim().length < 6}
           >
-            {busy ? "Verifying code…" : "Verify & enter console"}
+            {busy
+              ? "Verifying code…"
+              : launchBurst
+                ? "Entering console…"
+                : "Verify & enter console"}
           </Button>
           <Button
             type="button"
@@ -263,7 +320,10 @@ export function AdminLogin({
           </Button>
         </form>
       ) : (
-        <form onSubmit={submit} className={glassCardClass}>
+        <form
+          onSubmit={submit}
+          className={`${glassCardClass}${launchBurst ? " admin-login-card-dissolve pointer-events-none" : ""}`}
+        >
           <img
             src="/img/techkriti-logo-256.webp"
             alt="Techkriti 3.0"
@@ -366,17 +426,23 @@ export function AdminLogin({
             </p>
           )}
           <Button
+            ref={submitBtnRef}
             type="submit"
             className={primarySubmitClass}
             disabled={
-              busy || cooldownSeconds > 0 || (Boolean(TURNSTILE_SITE_KEY) && !turnstileToken)
+              busy ||
+              Boolean(launchBurst) ||
+              cooldownSeconds > 0 ||
+              (Boolean(TURNSTILE_SITE_KEY) && !turnstileToken)
             }
           >
             {busy
               ? "Verifying access…"
-              : cooldownSeconds > 0
-                ? `Try again in ${cooldownSeconds}s`
-                : "Sign in to console"}
+              : launchBurst
+                ? "Entering console…"
+                : cooldownSeconds > 0
+                  ? `Try again in ${cooldownSeconds}s`
+                  : "Sign in to console"}
           </Button>
           <Link
             to="/"
@@ -389,6 +455,46 @@ export function AdminLogin({
             ← Back to website
           </Link>
         </form>
+      )}
+
+      {launchBurst && (
+        <div className="pointer-events-none fixed inset-0 z-30 overflow-hidden" aria-hidden="true">
+          <div className="admin-cosmos-sweep absolute inset-0 bg-[#040A16] opacity-0" />
+          <div
+            className="admin-shockwave-flare absolute h-64 w-64 rounded-full"
+            style={{
+              left: `${launchBurst.x}px`,
+              top: `${launchBurst.y}px`,
+              background:
+                "conic-gradient(from 0deg, rgba(165,243,252,0.85), rgba(56,189,248,0.12) 22deg, rgba(103,232,249,0.9) 45deg, rgba(56,189,248,0.08) 70deg, rgba(165,243,252,0.85) 90deg, rgba(56,189,248,0.12) 118deg, rgba(103,232,249,0.9) 145deg, rgba(56,189,248,0.08) 180deg, rgba(165,243,252,0.85) 210deg, rgba(56,189,248,0.12) 245deg, rgba(103,232,249,0.9) 280deg, rgba(56,189,248,0.1) 320deg, rgba(165,243,252,0.85))",
+              maskImage: "radial-gradient(circle, rgba(0,0,0,1) 14%, rgba(0,0,0,0) 70%)",
+              WebkitMaskImage: "radial-gradient(circle, rgba(0,0,0,1) 14%, rgba(0,0,0,0) 70%)",
+              filter: "drop-shadow(0 0 24px rgba(56, 189, 248, 0.9))",
+            }}
+          />
+          <div
+            className="admin-shockwave-ring absolute h-48 w-48 rounded-full border-2 border-cyan-300/90 shadow-[0_0_50px_14px_rgba(34,211,238,0.6),inset_0_0_28px_rgba(165,243,252,0.55)]"
+            style={{
+              left: `${launchBurst.x}px`,
+              top: `${launchBurst.y}px`,
+            }}
+          />
+          {SHOCKWAVE_SPARKS.map((spark) => (
+            <span
+              key={spark.id}
+              className="admin-spark-dot absolute h-2.5 w-2.5 rounded-full bg-cyan-200 shadow-[0_0_14px_4px_rgba(34,211,238,0.95)]"
+              style={
+                {
+                  left: `${launchBurst.x}px`,
+                  top: `${launchBurst.y}px`,
+                  animationDelay: spark.delay,
+                  "--spark-x": spark.dx,
+                  "--spark-y": spark.dy,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </div>
       )}
     </main>
   );

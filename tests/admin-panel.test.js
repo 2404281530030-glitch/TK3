@@ -340,6 +340,15 @@ describe("admin session isolation & static security", () => {
 
   test("AdminLogin renders campus glassmorphism backdrop, password visibility toggle, and core sign-in controls", () => {
     const loginSrc = fs.readFileSync(path.join(ROOT, "src/components/AdminLogin.tsx"), "utf8");
+    const portalSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/admin/AdminPostLoginPortal.tsx"),
+      "utf8",
+    );
+    const adminRouteSrc = fs.readFileSync(path.join(ROOT, "src/routes/admin.tsx"), "utf8");
+    const shellSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/admin/AdminShell.tsx"),
+      "utf8",
+    );
     expect(loginSrc).toContain("/img/admin-campus-aerial.webp");
     expect(fs.existsSync(path.join(ROOT, "public/img/admin-campus-aerial.webp"))).toBe(true);
     expect(loginSrc).toContain("width={1920}");
@@ -351,6 +360,12 @@ describe("admin session isolation & static security", () => {
     expect(loginSrc).toContain("Show password");
     expect(loginSrc).toContain("Hide password");
     expect(loginSrc).toContain("TurnstileWidget");
+    expect(loginSrc).toContain("admin-shockwave-ring");
+    expect(loginSrc).toContain("admin-login-card-dissolve");
+    expect(portalSrc).toContain("admin-wireframe-frame");
+    expect(portalSrc).toContain("prefers-reduced-motion: reduce");
+    expect(adminRouteSrc).toContain("AdminPostLoginPortal");
+    expect(shellSrc).toContain("admin-console-reveal");
   });
 
   test("backup crypto round-trips AES-256-GCM payloads and rejects tampering or bad passphrases", async () => {

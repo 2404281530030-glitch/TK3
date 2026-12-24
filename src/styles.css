@@ -657,6 +657,184 @@ html.site-theme-light:not(.admin-theme-dark):not(.admin-theme-light) .glow-sky {
   animation: auth-mote 8s ease-in-out infinite;
 }
 
+@keyframes admin-shockwave-expand {
+  0% {
+    transform: translate(-50%, -50%) scale(0.18);
+    opacity: 0.96;
+  }
+  55% {
+    transform: translate(-50%, -50%) scale(2.15);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(3.9);
+    opacity: 0;
+  }
+}
+
+@keyframes admin-shockwave-flare-burst {
+  0% {
+    transform: translate(-50%, -50%) scale(0.22) rotate(0deg);
+    opacity: 1;
+  }
+  45% {
+    transform: translate(-50%, -50%) scale(1.45) rotate(12deg);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.75) rotate(26deg);
+    opacity: 0;
+  }
+}
+
+@keyframes admin-spark-shoot {
+  0% {
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(0.4);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) translate3d(var(--spark-x, 0px), var(--spark-y, -120px), 0)
+      scale(1.25);
+    opacity: 0;
+  }
+}
+
+@keyframes admin-card-dissolve {
+  0% {
+    transform: scale(1);
+    filter: blur(0px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.045);
+    filter: blur(10px);
+    opacity: 0;
+  }
+}
+
+@keyframes admin-cosmos-veil {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes admin-wireframe-trace {
+  0% {
+    transform: scale(1.065);
+    opacity: 0;
+  }
+  32% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  75% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(0.992);
+    opacity: 0;
+  }
+}
+
+@keyframes admin-panel-reveal-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes admin-sidebar-slide-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(-16px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes admin-header-slide-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.admin-shockwave-ring {
+  animation: admin-shockwave-expand 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.admin-shockwave-flare {
+  animation: admin-shockwave-flare-burst 580ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.admin-spark-dot {
+  animation: admin-spark-shoot 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.admin-login-card-dissolve {
+  animation: admin-card-dissolve 460ms 100ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: transform, filter, opacity;
+}
+
+.admin-cosmos-sweep {
+  animation: admin-cosmos-veil 480ms 80ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.admin-wireframe-frame {
+  animation: admin-wireframe-trace 1320ms 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.admin-console-reveal aside {
+  animation: admin-sidebar-slide-in 480ms 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.admin-console-reveal header {
+  animation: admin-header-slide-in 460ms 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.admin-console-reveal main > *,
+.admin-console-reveal main section,
+.admin-console-reveal main [data-slot="card"] {
+  animation: admin-panel-reveal-up 500ms 760ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.admin-console-reveal main > * > *:nth-child(2) {
+  animation-delay: 830ms;
+}
+
+.admin-console-reveal main > * > *:nth-child(3) {
+  animation-delay: 900ms;
+}
+
+.admin-console-reveal main > * > *:nth-child(4) {
+  animation-delay: 970ms;
+}
+
+.admin-console-reveal main > * > *:nth-child(n + 5) {
+  animation-delay: 1040ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .campus-kenburns,
   .campus-aurora,
@@ -664,7 +842,20 @@ html.site-theme-light:not(.admin-theme-dark):not(.admin-theme-light) .glow-sky {
   .auth-spin-slow,
   .auth-spin-reverse,
   .auth-emblem-float,
-  .auth-mote-float {
+  .auth-mote-float,
+  .admin-shockwave-ring,
+  .admin-shockwave-flare,
+  .admin-spark-dot,
+  .admin-login-card-dissolve,
+  .admin-cosmos-sweep,
+  .admin-wireframe-frame,
+  .admin-console-reveal aside,
+  .admin-console-reveal header,
+  .admin-console-reveal main > *,
+  .admin-console-reveal main section,
+  .admin-console-reveal main [data-slot="card"] {
     animation: none !important;
+    filter: none !important;
+    transform: none !important;
   }
 }
