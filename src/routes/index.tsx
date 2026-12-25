@@ -6,6 +6,7 @@ import {
   faqsQueryOptions,
   publishedEventsQueryOptions,
   siteSettingsQueryOptions,
+  teamMembersQueryOptions,
   useSiteSettings,
 } from "@/hooks/usePublicCatalog";
 import { DEFAULT_SITE_NAME } from "@/lib/date-utils";
@@ -20,6 +21,7 @@ export const Route = createFileRoute("/")({
       context.queryClient.ensureQueryData(siteSettingsQueryOptions()).catch(() => null),
       context.queryClient.ensureQueryData(publishedEventsQueryOptions()).catch(() => []),
       context.queryClient.ensureQueryData(faqsQueryOptions()).catch(() => []),
+      context.queryClient.ensureQueryData(teamMembersQueryOptions()).catch(() => []),
     ]);
     return { settings };
   },

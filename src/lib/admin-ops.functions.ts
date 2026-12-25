@@ -201,10 +201,10 @@ export const listTeamAndSponsorsAdmin = createServerFn({ method: "POST" })
       db
         .from("team_members")
         .select(
-          "id, name, designation, department, bio, photo_url, social, sort_order, is_active, version, updated_at",
+          "id, name, designation, department, category, bio, photo_url, email, phone, social, sort_order, is_active, version, updated_at",
         )
         .order("sort_order", { ascending: true })
-        .limit(200),
+        .limit(300),
       db
         .from("sponsors")
         .select(
@@ -217,6 +217,7 @@ export const listTeamAndSponsorsAdmin = createServerFn({ method: "POST" })
     return {
       ok: true as const,
       migrationRequired: shouldShowMigrationBanner(context.roles, schemaReady),
+      canManageTeam: isSuperAdminRole(context.roles),
       teamMembers: teamRes.data ?? [],
       sponsors: sponsorRes.data ?? [],
     };
@@ -226,11 +227,12 @@ export const upsertTeamMemberAdmin = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
   .inputValidator((raw: unknown) => teamMemberSchema.safeParse(raw))
   .handler(async ({ data, context }) => {
-    if (
-      !context.permissions.includes("team.manage") &&
-      !context.permissions.includes("settings.manage")
-    ) {
-      throw new AppError("UNAUTHENTICATED", "Insufficient permissions.", 403);
+    if (!isSuperAdminRole(context.roles)) {
+      throw new AppError(
+        "UNAUTHENTICATED",
+        "Only Super Admin can add, edit, or change photos for leadership and coordinators.",
+        403,
+      );
     }
     if (!data.success) {
       return {
@@ -239,13 +241,21 @@ export const upsertTeamMemberAdmin = createServerFn({ method: "POST" })
       };
     }
     const v = data.data;
+    const socialPayload: Record<string, string> = {};
+    if (v.linkedinUrl) socialPayload["linkedin"] = v.linkedinUrl;
+    if (v.instagramUrl) socialPayload["instagram"] = v.instagramUrl;
+    if (v.websiteUrl) socialPayload["website"] = v.websiteUrl;
+
     const payload = {
       name: v.name,
       designation: v.designation,
       department: v.department,
+      category: v.category,
       bio: v.bio,
       photo_url: v.photoUrl ?? null,
-      social: v.linkedinUrl ? { linkedin: v.linkedinUrl } : {},
+      email: v.email ?? null,
+      phone: v.phone ?? null,
+      social: socialPayload,
       sort_order: v.sortOrder,
       is_active: v.isActive,
     };
@@ -266,11 +276,12 @@ export const deleteTeamMemberAdmin = createServerFn({ method: "POST" })
   .middleware([attachAdminAuth, requireAdminAuth])
   .inputValidator((raw: unknown) => z.object({ id: z.string().uuid() }).safeParse(raw))
   .handler(async ({ data, context }) => {
-    if (
-      !context.permissions.includes("team.manage") &&
-      !context.permissions.includes("settings.manage")
-    ) {
-      throw new AppError("UNAUTHENTICATED", "Insufficient permissions.", 403);
+    if (!isSuperAdminRole(context.roles)) {
+      throw new AppError(
+        "UNAUTHENTICATED",
+        "Only Super Admin can delete leadership and coordinator entries.",
+        403,
+      );
     }
     if (!data.success) return { ok: false as const, message: "Invalid ID." };
     const { error } = await asDyn(context.supabaseAdmin)

@@ -310,3 +310,191 @@ export function evaluatePasswordStrength(password: string): {
   if (checks === 3) return { score: 3, label: "Good", meetsPolicy: true };
   return { score: 4, label: "Strong", meetsPolicy: true };
 }
+
+export interface GranularPermissionItem {
+  key: string;
+  label: string;
+  description: string;
+}
+
+export interface GranularPermissionGroup {
+  group: string;
+  items: readonly GranularPermissionItem[];
+}
+
+export const GRANULAR_PERMISSION_GROUPS: readonly GranularPermissionGroup[] = [
+  {
+    group: "Analytics & Overview",
+    items: [
+      {
+        key: "dashboard.view",
+        label: "Analytics & KPIs",
+        description: "Access main Analytics overview, charts, and Gate & ID stats",
+      },
+    ],
+  },
+  {
+    group: "Events & Teams",
+    items: [
+      {
+        key: "events.view",
+        label: "View Events & Teams",
+        description: "View Event Portal, events list, and participant teams",
+      },
+      {
+        key: "events.manage",
+        label: "Edit & Publish Events",
+        description: "Create, edit, publish, archive events, and change deadlines",
+      },
+    ],
+  },
+  {
+    group: "Participants & Exports",
+    items: [
+      {
+        key: "students.view",
+        label: "View Participants",
+        description: "Search and view participant profiles and registrations",
+      },
+      {
+        key: "students.edit",
+        label: "Edit Participants",
+        description: "Edit participant details, remove entries, and moderate accounts",
+      },
+      {
+        key: "students.export",
+        label: "Export Student CSVs",
+        description: "Download participant and roster CSV/PDF exports",
+      },
+    ],
+  },
+  {
+    group: "Payments & Coupons",
+    items: [
+      {
+        key: "payments.view",
+        label: "View Payments",
+        description: "View Razorpay orders, captures, and payment history",
+      },
+      {
+        key: "payments.manage",
+        label: "Verify & Reconcile Payments",
+        description: "Reconcile Razorpay captures and payment status",
+      },
+      {
+        key: "refunds.manage",
+        label: "Manage Refunds",
+        description: "Process and record participant fee refunds",
+      },
+      {
+        key: "coupons.manage",
+        label: "Manage Coupons",
+        description: "Create, edit, and disable discount coupons",
+      },
+    ],
+  },
+  {
+    group: "Gate QR, Attendance & Support",
+    items: [
+      {
+        key: "tokens.scan",
+        label: "Gate QR Scan & Physical IDs",
+        description: "Scan participant entry QR codes and issue physical IDs",
+      },
+      {
+        key: "tokens.manage",
+        label: "Activate / Revoke QR Passes",
+        description: "Activate, revoke, and regenerate participant entry QR passes",
+      },
+      {
+        key: "attendance.mark",
+        label: "Mark Attendance",
+        description: "Mark event and duty attendance",
+      },
+      {
+        key: "attendance.view",
+        label: "View All Attendance",
+        description: "View coordinator duty attendance logs and reports",
+      },
+      {
+        key: "attendance.edit",
+        label: "Correct Attendance",
+        description: "Edit or override attendance records with reason",
+      },
+      {
+        key: "queries.view",
+        label: "View Support Queries",
+        description: "View participant support tickets",
+      },
+      {
+        key: "queries.manage",
+        label: "Manage Support Desk",
+        description: "Reply, assign, and resolve support queries",
+      },
+    ],
+  },
+  {
+    group: "Certificates, Results & Notices",
+    items: [
+      {
+        key: "certificates.manage",
+        label: "Certificates",
+        description: "Issue and revoke serial certificates",
+      },
+      {
+        key: "results.manage",
+        label: "Event Results",
+        description: "Publish and update event winners/results",
+      },
+      {
+        key: "announcements.manage",
+        label: "Notifications & Broadcasts",
+        description: "Publish dashboard notices and email broadcasts",
+      },
+    ],
+  },
+  {
+    group: "Website CMS, Staff & Security",
+    items: [
+      {
+        key: "settings.manage",
+        label: "Website CMS & Settings",
+        description: "Edit banners, about, FAQs, sponsors, and site settings",
+      },
+      {
+        key: "team.manage",
+        label: "Manage Team & Staff",
+        description: "Manage staff roles, invites, and committee members",
+      },
+      {
+        key: "coordinators.manage",
+        label: "Manage Coordinators",
+        description: "Assign coordinator duties and event permissions",
+      },
+      {
+        key: "reports.export",
+        label: "Export Reports",
+        description: "Download CSV reports across modules",
+      },
+      {
+        key: "audit.view",
+        label: "View Audit Log",
+        description: "Inspect immutable CMS and admin audit logs",
+      },
+      {
+        key: "backups.view",
+        label: "View Backups",
+        description: "Inspect backup snapshots and integrity status",
+      },
+      {
+        key: "backups.manage",
+        label: "Manage Backups",
+        description: "Trigger backups and restore operations",
+      },
+    ],
+  },
+] as const;
+
+export const ALL_GRANULAR_PERMISSION_KEYS: readonly string[] = GRANULAR_PERMISSION_GROUPS.flatMap(
+  (g) => g.items.map((i) => i.key),
+);

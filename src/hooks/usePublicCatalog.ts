@@ -3,6 +3,7 @@ import {
   getEventBySlug,
   getEventDepartments,
   getFaqs,
+  getPublicTeamMembers,
   getPublishedEvents,
   getSiteSettings,
 } from "@/lib/events.functions";
@@ -67,6 +68,17 @@ export const faqsQueryOptions = () =>
     retryDelay: defaultRetryDelay,
   });
 
+export const teamMembersQueryOptions = () =>
+  queryOptions({
+    queryKey: ["public", "team-members"],
+    queryFn: () => getPublicTeamMembers(),
+    staleTime: CLIENT_STALE_MS,
+    gcTime: CLIENT_GC_MS,
+    refetchOnWindowFocus: false,
+    retry: defaultCatalogRetry,
+    retryDelay: defaultRetryDelay,
+  });
+
 export function useSiteSettings() {
   return useQuery(siteSettingsQueryOptions());
 }
@@ -85,4 +97,8 @@ export function useEventBySlug(slug: string) {
 
 export function useFaqs() {
   return useQuery(faqsQueryOptions());
+}
+
+export function useTeamMembers() {
+  return useQuery(teamMembersQueryOptions());
 }

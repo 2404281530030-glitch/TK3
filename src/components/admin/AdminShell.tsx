@@ -1,6 +1,17 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ExternalLink, LogOut, Menu, Moon, RefreshCw, ShieldCheck, Sun } from "lucide-react";
+import { motion } from "framer-motion";
+import {
+  Clock,
+  ExternalLink,
+  LogOut,
+  Menu,
+  Moon,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sun,
+} from "lucide-react";
 import type { AdminTheme } from "@/lib/admin-theme";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -42,7 +53,9 @@ export function AdminShell({
   busy,
   onRefresh,
   onSignOut,
+  roleLabel = "Organiser",
   enterAnimated = false,
+  onOpenCommandPalette,
   children,
 }: {
   navItems: readonly AdminNavItem[];
@@ -54,12 +67,38 @@ export function AdminShell({
   busy: boolean;
   onRefresh: () => void;
   onSignOut: () => Promise<void> | void;
+  roleLabel?: string;
   enterAnimated?: boolean;
+  onOpenCommandPalette?: () => void;
   children: ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [istTime, setIstTime] = useState(() =>
+    new Date().toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }),
+  );
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setIstTime(
+        new Date().toLocaleTimeString("en-IN", {
+          timeZone: "Asia/Kolkata",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }),
+      );
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const toggleNavigation = () => {
     if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) {
@@ -92,12 +131,19 @@ export function AdminShell({
                 }}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors",
+                  "relative flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors",
                   active
-                    ? "bg-primary text-primary-foreground shadow-sm"
+                    ? "text-primary-foreground"
                     : "text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                 )}
               >
+                {active && (
+                  <motion.span
+                    layoutId={closeOnSelect ? "tk-admin-nav-mobile" : "tk-admin-nav-desktop"}
+                    transition={{ type: "spring", stiffness: 320, damping: 28 }}
+                    className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-primary via-sky-500 to-primary shadow-md shadow-primary/25"
+                  />
+                )}
                 <span className="flex items-center gap-2.5 truncate">
                   <item.icon className="h-4 w-4 shrink-0" />
                   <span className="truncate">{item.label}</span>
@@ -137,12 +183,19 @@ export function AdminShell({
                 }}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors",
+                  "relative flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors",
                   active
-                    ? "bg-primary text-primary-foreground shadow-sm"
+                    ? "text-primary-foreground"
                     : "text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                 )}
               >
+                {active && (
+                  <motion.span
+                    layoutId={closeOnSelect ? "tk-admin-nav-mobile" : "tk-admin-nav-desktop"}
+                    transition={{ type: "spring", stiffness: 320, damping: 28 }}
+                    className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-primary via-sky-500 to-primary shadow-md shadow-primary/25"
+                  />
+                )}
                 <span className="flex items-center gap-2.5 truncate">
                   <item.icon className="h-4 w-4 shrink-0" />
                   <span className="truncate">{item.label}</span>
@@ -176,7 +229,7 @@ export function AdminShell({
             className="border-primary/35 bg-primary/10 text-[10px] text-primary"
           >
             <ShieldCheck className="mr-1 h-3 w-3" />
-            Admin Verified
+            {roleLabel}
           </Badge>
           <Link
             to="/"
@@ -297,6 +350,31 @@ export function AdminShell({
             </div>
 
             <div className="flex items-center gap-2">
+              <div
+                className="hidden items-center gap-1.5 rounded-xl border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] font-medium tabular-nums text-muted-foreground lg:inline-flex"
+                title="Indian Standard Time (Asia/Kolkata)"
+              >
+                <Clock className="h-3.5 w-3.5 text-primary" />
+                <span>{istTime} IST</span>
+              </div>
+
+              {onOpenCommandPalette && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onOpenCommandPalette}
+                  aria-label="Open quick jump and search (Ctrl+K)"
+                  className="h-9 gap-2 rounded-xl px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Quick Jump</span>
+                  <kbd className="hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground md:inline-block">
+                    ⌘K
+                  </kbd>
+                </Button>
+              )}
+
               <Button
                 type="button"
                 variant="outline"

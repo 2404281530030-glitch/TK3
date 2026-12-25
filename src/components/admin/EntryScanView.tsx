@@ -21,6 +21,7 @@ import {
   previewEntry,
   syncOfflineEntries,
 } from "@/lib/entry-qr.functions";
+import { issuePhysicalIdAdmin } from "@/lib/master-modules.functions";
 import {
   loadEncryptedOfflineQueue,
   loadEncryptedOfflineRoster,
@@ -93,6 +94,8 @@ export function EntryScanView() {
   const confirmFn = useServerFn(confirmEntry);
   const downloadRosterFn = useServerFn(downloadOfflineRoster);
   const syncQueueFn = useServerFn(syncOfflineEntries);
+  const issueIdFn = useServerFn(issuePhysicalIdAdmin);
+  const [issuingId, setIssuingId] = useState(false);
 
   const [online, setOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
   const [staffUserId, setStaffUserId] = useState<string | null>(null);
@@ -742,6 +745,32 @@ export function EntryScanView() {
                 </p>
               </div>
             </div>
+
+            {online && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={issuingId}
+                onClick={async () => {
+                  setIssuingId(true);
+                  try {
+                    const res = await issueIdFn({
+                      data: { participantCode: preview.participant.participantCode },
+                    });
+                    if (!res.ok) toast.error(res.message);
+                    else toast.success(res.message);
+                  } catch {
+                    toast.error("Could not mark physical ID issued.");
+                  } finally {
+                    setIssuingId(false);
+                  }
+                }}
+              >
+                <CheckCircle2 className="mr-1.5 h-4 w-4 text-success" />
+                {issuingId ? "Recording…" : "Physical ID Card Issued"}
+              </Button>
+            )}
 
             {preview.matchingEvents.length === 0 ? (
               <p className="mb-0 rounded-xl border border-amber/40 bg-amber/10 p-3 text-sm">

@@ -1,5 +1,6 @@
 import { Outlet, createFileRoute, useMatchRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
+import { AnimatePresence, motion } from "framer-motion";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -9,7 +10,9 @@ import {
   CreditCard,
   Database,
   FileSpreadsheet,
+  GraduationCap,
   Headphones,
+  IdCard,
   KeyRound,
   LayoutDashboard,
   LifeBuoy,
@@ -17,11 +20,13 @@ import {
   QrCode,
   Settings2,
   ShieldCheck,
+  Sliders,
   TicketPercent,
   UserCheck,
   Users,
   UsersRound,
   UserCog,
+  UserRound,
 } from "lucide-react";
 import { adminClient as supabase } from "@/lib/admin-client";
 import { privateNoStoreHeaders } from "@/lib/cache-headers";
@@ -107,6 +112,34 @@ const LazyBackupManager = lazy(() =>
 );
 const LazyAuditTrailPanel = lazy(() =>
   import("@/components/admin/AuditTrailPanel").then((m) => ({ default: m.AuditTrailPanel })),
+);
+const LazyAdminCommandPalette = lazy(() =>
+  import("@/components/admin/AdminCommandPalette").then((m) => ({
+    default: m.AdminCommandPalette,
+  })),
+);
+const LazyGateIdAnalyticsPanel = lazy(() =>
+  import("@/components/admin/GateIdAnalyticsPanel").then((m) => ({
+    default: m.GateIdAnalyticsPanel,
+  })),
+);
+const LazyAcademicScopeManager = lazy(() =>
+  import("@/components/admin/AcademicScopeManager").then((m) => ({
+    default: m.AcademicScopeManager,
+  })),
+);
+const LazyVotingAdminPanel = lazy(() =>
+  import("@/components/admin/VotingAdminPanel").then((m) => ({ default: m.VotingAdminPanel })),
+);
+const LazyUnifiedStaffDirectory = lazy(() =>
+  import("@/components/admin/UnifiedStaffDirectory").then((m) => ({
+    default: m.UnifiedStaffDirectory,
+  })),
+);
+const LazyCoordinatorProfileDashboard = lazy(() =>
+  import("@/components/admin/CoordinatorProfileDashboard").then((m) => ({
+    default: m.CoordinatorProfileDashboard,
+  })),
 );
 const LazyEventPortalView = lazy(() =>
   import("@/components/admin/EventPortalView").then((m) => ({ default: m.EventPortalView })),
@@ -284,6 +317,7 @@ function AdminGate() {
   const [email, setEmail] = useState("");
   const [roles, setRoles] = useState<string[]>([]);
   const [permissions, setPermissions] = useState<string[]>([]);
+  const [eventAccess, setEventAccess] = useState<Record<string, "read" | "write">>({});
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [theme, setTheme] = useState<AdminTheme>(() => readStoredAdminTheme());
   const [showPostLoginPortal, setShowPostLoginPortal] = useState(false);
@@ -337,6 +371,9 @@ function AdminGate() {
 
       setRoles(serverSession.roles ?? []);
       setPermissions(serverSession.permissions ?? []);
+      setEventAccess(
+        (serverSession as { eventAccess?: Record<string, "read" | "write"> }).eventAccess ?? {},
+      );
       const appMeta = (activeSession.user.app_metadata ?? {}) as Record<string, unknown>;
       const mustChange =
         Boolean(serverSession.mustChangePassword) || appMeta["must_change_password"] === true;
@@ -475,6 +512,7 @@ function AdminGate() {
         email={email}
         roles={roles}
         permissions={permissions}
+        eventAccess={eventAccess}
         theme={theme}
         enterAnimated={consoleEnterAnimated}
         onToggleTheme={toggleTheme}
@@ -500,6 +538,7 @@ function AdminConsole({
   email,
   roles,
   permissions,
+  eventAccess = {},
   theme,
   enterAnimated = false,
   onToggleTheme,
@@ -508,6 +547,7 @@ function AdminConsole({
   email: string;
   roles: readonly string[];
   permissions: readonly string[];
+  eventAccess?: Record<string, "read" | "write">;
   theme: AdminTheme;
   enterAnimated?: boolean;
   onToggleTheme: () => void;
@@ -530,12 +570,14 @@ function AdminConsole({
   const [busy, setBusy] = useState(true);
   const [auditRefreshToken, setAuditRefreshToken] = useState(0);
   const [supportUnassignedCount, setSupportUnassignedCount] = useState(0);
+  const [usersCollegeFilter, setUsersCollegeFilter] = useState("all");
+  const [usersEventFilter, setUsersEventFilter] = useState("all");
 
+  const isFullAdmin = roles.includes("super_admin") || roles.includes("admin");
   const isCoordinatorOnly =
-    roles.includes("coordinator") &&
-    !permissions.includes("dashboard.view") &&
-    !roles.includes("admin") &&
-    !roles.includes("super_admin");
+    roles.includes("coordinator") && !permissions.includes("dashboard.view") && !isFullAdmin;
+  const isEventScopedCoordinator = !isFullAdmin && roles.includes("coordinator");
+  const allowedEventIds = useMemo(() => new Set(Object.keys(eventAccess)), [eventAccess]);
 
   const load = useCallback(
     async (forceRefresh = false) => {
@@ -601,11 +643,32 @@ function AdminConsole({
       if (failure) {
         toast.error("Could not refresh all data. Please try again.");
       }
+      const rawEvents = (ev.data ?? []) as AdminEventMetaRecord[];
+      const scopedEvents = isEventScopedCoordinator
+        ? rawEvents.filter((e) => e.id && allowedEventIds.has(e.id))
+        : rawEvents;
+      const scopedSlugs = new Set(scopedEvents.map((e) => e.slug));
+
+      const rawRegs = (r.data ?? []) as unknown as AdminRegistrationRecord[];
+      const scopedRegs = isEventScopedCoordinator
+        ? rawRegs.filter((reg) => scopedSlugs.has(reg.event_slug))
+        : rawRegs;
+      const scopedUserIds = new Set(scopedRegs.map((reg) => reg.user_id));
+
+      const rawTeams = (t.data ?? []) as unknown as AdminTeamRecord[];
+      const scopedTeams = isEventScopedCoordinator
+        ? rawTeams.filter((tm) => scopedSlugs.has(tm.event_slug))
+        : rawTeams;
+
       const rawPeople = (p.data ?? []) as unknown as AdminParticipantRecord[];
+      const visiblePeople = isEventScopedCoordinator
+        ? rawPeople.filter((person) => scopedUserIds.has(person.user_id))
+        : rawPeople;
+
       if (ledgerSummaryRes.ok) {
         const byUser = new Map(ledgerSummaryRes.summaries.map((s) => [s.user_id, s]));
         setPeople(
-          rawPeople
+          visiblePeople
             .filter((row) => !byUser.get(row.user_id)?.is_staff_or_coordinator)
             .map((row) => {
               const summary = byUser.get(row.user_id);
@@ -624,7 +687,7 @@ function AdminConsole({
         );
       } else {
         setPeople(
-          rawPeople.map((row) => ({
+          visiblePeople.map((row) => ({
             ...row,
             payment_status: "pending",
             amount_paid: 0,
@@ -634,19 +697,21 @@ function AdminConsole({
           })),
         );
       }
-      setRegs((r.data ?? []) as unknown as AdminRegistrationRecord[]);
-      setTeams((t.data ?? []) as unknown as AdminTeamRecord[]);
-      setEventsMeta((ev.data ?? []) as AdminEventMetaRecord[]);
+      setRegs(scopedRegs);
+      setTeams(scopedTeams);
+      setEventsMeta(scopedEvents);
       if (!supUnassigned.error && typeof supUnassigned.count === "number") {
         setSupportUnassignedCount(supUnassigned.count);
       }
-      if (snapRes.ok) {
+      if (snapRes.ok && !isEventScopedCoordinator) {
         setAnalyticsSnapshot(snapRes.snapshot);
+      } else if (isEventScopedCoordinator) {
+        setAnalyticsSnapshot(null);
       }
       setAuditRefreshToken((n) => n + 1);
       setBusy(false);
     },
-    [analyticsFn, isCoordinatorOnly, ledgerSummaryFn],
+    [analyticsFn, isCoordinatorOnly, isEventScopedCoordinator, allowedEventIds, ledgerSummaryFn],
   );
 
   useEffect(() => {
@@ -666,6 +731,14 @@ function AdminConsole({
             (roles.includes("admin") || roles.includes("super_admin"))) ||
           permissions.includes(perm);
     const all: Array<AdminNavItem & { visible: boolean }> = [
+      {
+        value: "my_profile",
+        label: "My Profile & Role",
+        description: "View your assigned role, committee, events, edit profile & change password",
+        group: "workspace",
+        icon: UserRound,
+        visible: true,
+      },
       {
         value: "overview",
         label: "Overview",
@@ -789,6 +862,14 @@ function AdminConsole({
         visible: can("announcements.manage"),
       },
       {
+        value: "staff_directory",
+        label: "Staff & Coordinators",
+        description: "Unified directory of all non-participant staff, leadership & coordinators",
+        group: "cms",
+        icon: Users,
+        visible: roles.includes("super_admin") || roles.includes("admin"),
+      },
+      {
         value: "team_sponsors",
         label: "Team & Sponsors",
         description: "Organising committee members and fest sponsors CMS",
@@ -837,6 +918,30 @@ function AdminConsole({
         visible: can("backups.view"),
       },
       {
+        value: "gate_analytics",
+        label: "Gate & ID Cards",
+        description: "Live arrivals, Physical ID issuance desk, and gate/college scan analytics",
+        group: "workspace",
+        icon: IdCard,
+        visible: !isCoordinatorOnly && (can("dashboard.view") || can("students.view")),
+      },
+      {
+        value: "academic_scopes",
+        label: "Academic Panel",
+        description: "Manage read-only scoped academic user access (/academic)",
+        group: "cms",
+        icon: GraduationCap,
+        visible: roles.includes("super_admin"),
+      },
+      {
+        value: "voting_toggles",
+        label: "Voting & Toggles",
+        description: "Master feature toggles and coordinator team voting moderation (/vote)",
+        group: "cms",
+        icon: Sliders,
+        visible: roles.includes("super_admin"),
+      },
+      {
         value: "audit",
         label: "Audit Log",
         description: "Immutable log of database and CMS mutations",
@@ -856,12 +961,22 @@ function AdminConsole({
     roles,
   ]);
 
-  const effectiveTab =
+  const preferredTab =
     isCoordinatorOnly && tab === "overview"
       ? permissions.includes("queries.assigned")
         ? "support_desk"
-        : "portal"
+        : "my_profile"
       : tab;
+
+  const effectiveTab = navItems.some((item) => item.value === preferredTab)
+    ? preferredTab
+    : (navItems[0]?.value ?? "my_profile");
+
+  const roleLabel = roles.includes("super_admin")
+    ? "Super Admin"
+    : roles.includes("admin")
+      ? "Admin"
+      : "Coordinator";
 
   const activeTab = isPortalRoute
     ? "portal"
@@ -890,98 +1005,175 @@ function AdminConsole({
     }
   };
 
+  const [cmdOpen, setCmdOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
     <AdminShell
       navItems={navItems}
       activeTab={activeTab}
       onTabChange={handleTabChange}
       email={email}
+      roleLabel={roleLabel}
       theme={theme}
       onToggleTheme={onToggleTheme}
       busy={busy}
       enterAnimated={enterAnimated}
+      onOpenCommandPalette={() => setCmdOpen(true)}
       onRefresh={() => void load(true)}
       onSignOut={onSignOut}
     >
+      <Suspense fallback={null}>
+        <LazyAdminCommandPalette
+          open={cmdOpen}
+          onOpenChange={setCmdOpen}
+          navItems={navItems}
+          activeTab={activeTab}
+          onSelectTab={handleTabChange}
+          people={people}
+          onSelectParticipant={() => handleTabChange("users")}
+          onRefresh={() => void load(true)}
+          onToggleTheme={onToggleTheme}
+          theme={theme}
+        />
+      </Suspense>
       {isChildRoute ? (
         <Outlet />
       ) : (
-        <Suspense fallback={<AdminTabFallback />}>
-          {effectiveTab === "portal" && (
-            <LazyEventPortalView onOpenScanner={() => handleTabChange("scan")} />
-          )}
-          {effectiveTab === "scan" && <LazyEntryScanView />}
-          {effectiveTab === "duty_attendance" && <LazyDutyAttendanceView />}
-          {effectiveTab === "admin_duty_attendance" && !isCoordinatorOnly && (
-            <LazyAdminDutyAttendanceManager eventsMeta={eventsMeta} />
-          )}
-          {effectiveTab === "support_desk" && <LazyMySupportQueriesView />}
-          {effectiveTab === "support" && (
-            <LazySupportManager
-              canManage={canManageSupport}
-              onUnassignedCountChange={setSupportUnassignedCount}
-            />
-          )}
-          {effectiveTab === "overview" && !isCoordinatorOnly && (
-            <LazyAdminOverview
-              people={people}
-              regs={regs}
-              teams={teams}
-              eventsMeta={eventsMeta}
-              snapshot={analyticsSnapshot}
-              loading={busy}
-              onNavigate={setTab}
-            />
-          )}
-          {tab === "participants" && (
-            <LazyUsersManager
-              people={people}
-              regs={regs}
-              teams={teams}
-              eventsMeta={eventsMeta}
-              onChange={() => void load()}
-            />
-          )}
-          {tab === "payments" && (
-            <LazyPaymentsManager
-              people={people}
-              isSuperAdmin={roles.includes("super_admin")}
-              onChange={() => void load()}
-            />
-          )}
-          {tab === "events" && (
-            <LazyEventsManager regs={regs} teams={teams} onCatalogChange={() => void load()} />
-          )}
-          {tab === "teams" && (
-            <LazyTeamsManager people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
-          )}
-          {tab === "coupons" && <LazyCouponsManager />}
-          {tab === "certificates" && <LazyCertificatesManager events={eventsMeta} />}
-          {tab === "notifications" && <LazyNotificationsManager />}
-          {tab === "team_sponsors" && <LazyTeamSponsorsManager />}
-          {tab === "reports" && (
-            <LazyReportsManager people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
-          )}
-          {tab === "settings" && <LazySiteSettingsManager onChanged={() => void load()} />}
-          {tab === "rbac" && (
-            <LazyStaffRbacManager
-              myRoles={roles}
-              myPermissions={permissions}
-              myEmail={email}
-              onSignedOut={onSignOut}
-              events={eventsMeta}
-            />
-          )}
-          {tab === "security" && (
-            <LazyAdminSecurityPanel
-              isSuperAdmin={roles.includes("super_admin")}
-              email={email}
-              onSignedOut={onSignOut}
-            />
-          )}
-          {tab === "backups" && <LazyBackupManager />}
-          {tab === "audit" && <LazyAuditTrailPanel refreshToken={auditRefreshToken} />}
-        </Suspense>
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={effectiveTab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+          >
+            <Suspense fallback={<AdminTabFallback />}>
+              {effectiveTab === "portal" && (
+                <LazyEventPortalView onOpenScanner={() => handleTabChange("scan")} />
+              )}
+              {effectiveTab === "scan" && <LazyEntryScanView />}
+              {effectiveTab === "duty_attendance" && <LazyDutyAttendanceView />}
+              {effectiveTab === "my_profile" && <LazyCoordinatorProfileDashboard />}
+              {effectiveTab === "admin_duty_attendance" && !isCoordinatorOnly && (
+                <LazyAdminDutyAttendanceManager eventsMeta={eventsMeta} />
+              )}
+              {effectiveTab === "support_desk" && <LazyMySupportQueriesView />}
+              {effectiveTab === "support" && (
+                <LazySupportManager
+                  canManage={canManageSupport}
+                  onUnassignedCountChange={setSupportUnassignedCount}
+                />
+              )}
+              {effectiveTab === "overview" && !isCoordinatorOnly && (
+                <LazyAdminOverview
+                  people={people}
+                  regs={regs}
+                  teams={teams}
+                  eventsMeta={eventsMeta}
+                  snapshot={analyticsSnapshot}
+                  loading={busy}
+                  onNavigate={setTab}
+                  onOpenParticipants={({ college, eventSlug }) => {
+                    setUsersCollegeFilter(college ?? "all");
+                    setUsersEventFilter(eventSlug ?? "all");
+                    setTab("participants");
+                  }}
+                />
+              )}
+              {effectiveTab === "participants" && (
+                <LazyUsersManager
+                  people={people}
+                  regs={regs}
+                  teams={teams}
+                  eventsMeta={eventsMeta}
+                  initialCollegeFilter={usersCollegeFilter}
+                  initialEventFilter={usersEventFilter}
+                  onChange={() => void load(true)}
+                />
+              )}
+              {effectiveTab === "payments" && (
+                <LazyPaymentsManager
+                  people={people}
+                  isSuperAdmin={roles.includes("super_admin")}
+                  onChange={() => void load(true)}
+                />
+              )}
+              {effectiveTab === "events" && (
+                <LazyEventsManager
+                  regs={regs}
+                  teams={teams}
+                  onCatalogChange={() => void load(true)}
+                />
+              )}
+              {effectiveTab === "teams" && (
+                <LazyTeamsManager
+                  people={people}
+                  regs={regs}
+                  teams={teams}
+                  eventsMeta={eventsMeta}
+                />
+              )}
+              {effectiveTab === "coupons" && <LazyCouponsManager />}
+              {effectiveTab === "certificates" && <LazyCertificatesManager events={eventsMeta} />}
+              {effectiveTab === "notifications" && <LazyNotificationsManager />}
+              {effectiveTab === "staff_directory" && (
+                <LazyUnifiedStaffDirectory isSuperAdmin={roles.includes("super_admin")} />
+              )}
+              {effectiveTab === "team_sponsors" && (
+                <LazyTeamSponsorsManager isSuperAdmin={roles.includes("super_admin")} />
+              )}
+              {effectiveTab === "reports" && (
+                <LazyReportsManager
+                  people={people}
+                  regs={regs}
+                  teams={teams}
+                  eventsMeta={eventsMeta}
+                />
+              )}
+              {effectiveTab === "settings" && (
+                <LazySiteSettingsManager onChanged={() => void load(true)} />
+              )}
+              {effectiveTab === "rbac" && (
+                <LazyStaffRbacManager
+                  myRoles={roles}
+                  myPermissions={permissions}
+                  myEmail={email}
+                  onSignedOut={onSignOut}
+                  events={eventsMeta}
+                />
+              )}
+              {effectiveTab === "security" && (
+                <LazyAdminSecurityPanel
+                  isSuperAdmin={roles.includes("super_admin")}
+                  email={email}
+                  onSignedOut={onSignOut}
+                />
+              )}
+              {effectiveTab === "backups" && <LazyBackupManager />}
+              {effectiveTab === "gate_analytics" && !isCoordinatorOnly && (
+                <LazyGateIdAnalyticsPanel />
+              )}
+              {effectiveTab === "academic_scopes" && (
+                <LazyAcademicScopeManager isSuperAdmin={roles.includes("super_admin")} />
+              )}
+              {effectiveTab === "voting_toggles" && (
+                <LazyVotingAdminPanel isSuperAdmin={roles.includes("super_admin")} />
+              )}
+              {effectiveTab === "audit" && <LazyAuditTrailPanel refreshToken={auditRefreshToken} />}
+            </Suspense>
+          </motion.div>
+        </AnimatePresence>
       )}
     </AdminShell>
   );

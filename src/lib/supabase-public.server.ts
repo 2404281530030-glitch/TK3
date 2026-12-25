@@ -5,10 +5,12 @@ import {
   normalizePublicEvent,
   normalizePublicFaq,
   normalizePublicSettings,
+  normalizePublicTeamMember,
   type PublicDepartment,
   type PublicEvent,
   type PublicFaq,
   type PublicSiteSettings,
+  type PublicTeamMember,
 } from "@/lib/types/events";
 
 export const PUBLIC_EVENTS_TTL_SECONDS = 60;
@@ -243,6 +245,29 @@ export async function fetchFaqsCached(): Promise<PublicFaq[]> {
         throw new Error(`Could not load FAQs (${error.code ?? "db_error"})`);
       }
       return (data ?? []).map((row) => normalizePublicFaq(row));
+    },
+    { useEdgeCacheApi: true, staleWhileRevalidateSeconds: 120 },
+  );
+}
+
+export async function fetchPublicTeamMembersCached(): Promise<PublicTeamMember[]> {
+  return await cached(
+    buildCacheKey("catalog", "team_members"),
+    PUBLIC_EVENTS_TTL_SECONDS,
+    async () => {
+      const supabase = getPublicAnonSupabase();
+      const { data, error } = await supabase
+        .from("team_members")
+        .select("id, name, designation, department, bio, photo_url, social, category, sort_order")
+        .eq("is_active", true)
+        .order("sort_order", { ascending: true })
+        .order("created_at", { ascending: true })
+        .limit(300);
+
+      if (error) {
+        throw new Error(`Could not load team members (${error.code ?? "db_error"})`);
+      }
+      return (data ?? []).map((row) => normalizePublicTeamMember(row));
     },
     { useEdgeCacheApi: true, staleWhileRevalidateSeconds: 120 },
   );

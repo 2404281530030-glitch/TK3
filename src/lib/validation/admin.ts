@@ -98,15 +98,48 @@ export const softDeleteParticipantSchema = z
   })
   .strict();
 
+import { TEAM_MEMBER_CATEGORIES } from "@/lib/types/events";
+
+export { TEAM_MEMBER_CATEGORIES };
+
+const optionalEmail = z
+  .string()
+  .nullable()
+  .optional()
+  .transform((v) => {
+    const t = v?.trim() ?? "";
+    return t ? t : null;
+  })
+  .refine((v) => v === null || (v.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)), {
+    message: "Enter a valid email address.",
+  });
+
+const optionalPhone = z
+  .string()
+  .nullable()
+  .optional()
+  .transform((v) => {
+    const t = v?.trim() ?? "";
+    return t ? t : null;
+  })
+  .refine((v) => v === null || /^[+0-9][0-9\s-]{6,18}$/.test(v), {
+    message: "Enter a valid phone number (digits, +, spaces or dashes).",
+  });
+
 export const teamMemberSchema = z
   .object({
     id: z.string().uuid().optional(),
     name: safeSingleText(2, 80, "Member name"),
     designation: safeSingleText(2, 80, "Designation"),
     department: safeSingleText(0, 80, "Department").default(""),
+    category: z.enum(TEAM_MEMBER_CATEGORIES).default("organising_member"),
     bio: safeMultiText(0, 400, "Bio").default(""),
     photoUrl: optionalAssetUrl,
+    email: optionalEmail,
+    phone: optionalPhone,
     linkedinUrl: optionalHttpsUrl,
+    instagramUrl: optionalHttpsUrl,
+    websiteUrl: optionalHttpsUrl,
     sortOrder: z.number().int().min(0).max(10000).default(100),
     isActive: z.boolean().default(true),
   })
