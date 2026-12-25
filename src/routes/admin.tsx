@@ -25,6 +25,7 @@ import {
   Users,
   UsersRound,
   UserCog,
+  UserRound,
 } from "lucide-react";
 import { adminClient as supabase } from "@/lib/admin-client";
 import { privateNoStoreHeaders } from "@/lib/cache-headers";
@@ -123,6 +124,16 @@ const LazyAcademicScopeManager = lazy(() =>
 );
 const LazyVotingAdminPanel = lazy(() =>
   import("@/components/admin/VotingAdminPanel").then((m) => ({ default: m.VotingAdminPanel })),
+);
+const LazyUnifiedStaffDirectory = lazy(() =>
+  import("@/components/admin/UnifiedStaffDirectory").then((m) => ({
+    default: m.UnifiedStaffDirectory,
+  })),
+);
+const LazyCoordinatorProfileDashboard = lazy(() =>
+  import("@/components/admin/CoordinatorProfileDashboard").then((m) => ({
+    default: m.CoordinatorProfileDashboard,
+  })),
 );
 const LazyEventPortalView = lazy(() =>
   import("@/components/admin/EventPortalView").then((m) => ({ default: m.EventPortalView })),
@@ -685,6 +696,14 @@ function AdminConsole({
           permissions.includes(perm);
     const all: Array<AdminNavItem & { visible: boolean }> = [
       {
+        value: "my_profile",
+        label: "My Profile & Role",
+        description: "View your assigned role, committee, events, edit profile & change password",
+        group: "workspace",
+        icon: UserRound,
+        visible: true,
+      },
+      {
         value: "overview",
         label: "Overview",
         description: "Live sign-ups, revenue trends, and event performance",
@@ -805,6 +824,14 @@ function AdminConsole({
         group: "cms",
         icon: Bell,
         visible: can("announcements.manage"),
+      },
+      {
+        value: "staff_directory",
+        label: "Staff & Coordinators",
+        description: "Unified directory of all non-participant staff, leadership & coordinators",
+        group: "cms",
+        icon: Users,
+        visible: roles.includes("super_admin") || roles.includes("admin"),
       },
       {
         value: "team_sponsors",
@@ -954,6 +981,7 @@ function AdminConsole({
           )}
           {effectiveTab === "scan" && <LazyEntryScanView />}
           {effectiveTab === "duty_attendance" && <LazyDutyAttendanceView />}
+          {effectiveTab === "my_profile" && <LazyCoordinatorProfileDashboard />}
           {effectiveTab === "admin_duty_attendance" && !isCoordinatorOnly && (
             <LazyAdminDutyAttendanceManager eventsMeta={eventsMeta} />
           )}
@@ -1007,6 +1035,9 @@ function AdminConsole({
           {tab === "coupons" && <LazyCouponsManager />}
           {tab === "certificates" && <LazyCertificatesManager events={eventsMeta} />}
           {tab === "notifications" && <LazyNotificationsManager />}
+          {tab === "staff_directory" && (
+            <LazyUnifiedStaffDirectory isSuperAdmin={roles.includes("super_admin")} />
+          )}
           {tab === "team_sponsors" && (
             <LazyTeamSponsorsManager isSuperAdmin={roles.includes("super_admin")} />
           )}

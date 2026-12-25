@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router";
+import { motion } from "framer-motion";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
+import { ScrollProgressBar } from "@/components/ScrollProgressBar";
 import { Hero3 } from "@/components/Hero3";
 import { openCampusEntrance } from "@/lib/campus-entrance";
 import { EventTile } from "@/components/EventTile";
@@ -56,7 +58,8 @@ function HomePage() {
   };
 
   return (
-    <div>
+    <div className="relative">
+      <ScrollProgressBar />
       <Hero3 settings={settings} events={events} />
       <AnnouncementBanner text={settings?.announcement} />
       <IncompleteProfileBanner />
@@ -65,18 +68,26 @@ function HomePage() {
         aria-label="Festival highlights"
         className="relative z-10 mx-auto mt-6 grid max-w-5xl grid-cols-2 gap-3 px-5 md:grid-cols-4"
       >
-        {displayStats.map((s, idx) => (
+          {displayStats.map((s, idx) => (
           <Reveal3D key={`${s.label}-${idx}`} preset="rise" index={idx}>
-            <div className="group glass relative overflow-hidden rounded-2xl border border-primary/20 p-5 text-center transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/45">
+            <motion.div
+              whileHover={{ y: -5, scale: 1.03 }}
+              transition={{ type: "spring", stiffness: 260, damping: 18 }}
+              className="group glass relative overflow-hidden rounded-2xl border border-primary/25 p-5 text-center shadow-sm transition-colors duration-300 hover:border-primary/60 hover:shadow-primary/20"
+            >
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/50 to-transparent opacity-60 transition-opacity group-hover:opacity-100"
+                className="pointer-events-none absolute -inset-y-full -left-1/2 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/10 to-transparent opacity-0 transition-all duration-700 group-hover:left-[120%] group-hover:opacity-100"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/60 to-transparent opacity-60 transition-opacity group-hover:opacity-100"
               />
               <div className="font-display text-gradient text-3xl font-black">{s.value}</div>
               <div className="mt-1 text-xs uppercase tracking-widest text-muted-foreground">
                 {s.label}
               </div>
-            </div>
+            </motion.div>
           </Reveal3D>
         ))}
       </section>

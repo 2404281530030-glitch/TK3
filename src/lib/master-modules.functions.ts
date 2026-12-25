@@ -7,8 +7,14 @@ import { AppError } from "@/lib/errors";
 import { getSupabaseAdminSafe } from "@/lib/server-env";
 import { isAllowedPublicAssetUrl } from "@/lib/validation/event";
 
+import { TEAM_MEMBER_CATEGORIES, type TeamMemberCategory } from "@/lib/types/events";
+
 type DynRow = Record<string, unknown>;
 type DynClient = {
+  rpc: (
+    fn: string,
+    args?: Record<string, unknown>,
+  ) => Promise<{ data: unknown; error: { message: string; code?: string } | null }>;
   from: (t: string) => {
     select: (cols: string) => {
       eq: (
@@ -42,7 +48,7 @@ type DynClient = {
       };
       limit: (n: number) => Promise<{ data: DynRow[] | null; error: { message: string } | null }>;
     };
-    insert: (vals: Record<string, unknown>) => {
+    insert: (vals: Record<string, unknown> | Record<string, unknown>[]) => {
       select: (cols: string) => {
         single: () => Promise<{
           data: DynRow | null;
@@ -58,6 +64,14 @@ type DynClient = {
         select: (cols: string) => {
           single: () => Promise<{ data: DynRow | null; error: { message: string } | null }>;
         };
+      };
+    };
+    upsert: (
+      vals: Record<string, unknown> | Record<string, unknown>[],
+      opts?: { onConflict?: string },
+    ) => {
+      select: (cols: string) => {
+        single: () => Promise<{ data: DynRow | null; error: { message: string } | null }>;
       };
     };
     delete: () => {
@@ -1088,4 +1102,794 @@ export const moderateVoteAdmin = createServerFn({ method: "POST" })
       // Non-fatal
     }
     return { ok: true as const, message: `Vote marked as ${data.data.status}.` };
+  });
+
+// ===========================================================================
+// 5. UNIFIED STAFF & COORDINATORS DIRECTORY + COORDINATOR SELF-DASHBOARD
+// ===========================================================================
+
+export interface UnifiedStaffDirectoryEntry {
+  key: string;
+  teamMemberId: string | null;
+  coordinatorId: string | null;
+  userId: string | null;
+  name: string;
+  email: string;
+  phone: string;
+  photoUrl: string | null;
+  category: TeamMemberCategory;
+  designation: string;
+  department: string;
+  bio: string;
+  linkedinUrl: string;
+  instagramUrl: string;
+  websiteUrl: string;
+  sortOrder: number;
+  isActive: boolean;
+  hasLogin: boolean;
+  rbacRoles: string[];
+  coordinatorStatus: string | null;
+  assignedEventIds: string[];
+  mustChangePassword: boolean;
+  lastSignInAt: string | null;
+}
+
+function normalizeNameKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function extractSocialField(social: unknown, key: string): string {
+  if (!social || typeof social !== "object" || Array.isArray(social)) return "";
+  const val = (social as Record<string, unknown>)[key];
+  return typeof val === "string" ? val : "";
+}
+
+export const listUnifiedDirectoryAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    if (!isAdminOrSuperAdminRole(context.roles)) {
+      throw new AppError("UNAUTHENTICATED", "Admin access required.", 403);
+    }
+    const db = asDyn(context.supabaseAdmin);
+    const [teamRes, coordRes, coordEventsRes, rolesRes, eventsRes, authUsersRes] =
+      await Promise.all([
+        db
+          .from("team_members")
+          .select(
+            "id, name, designation, department, category, bio, photo_url, email, phone, social, sort_order, is_active",
+          )
+          .order("sort_order", { ascending: true })
+          .limit(400),
+        db
+          .from("coordinators")
+          .select("id, email, full_name, phone, status, user_id, notes, activated_at")
+          .order("created_at", { ascending: false })
+          .limit(400),
+        db.from("coordinator_events").select("coordinator_id, event_id").limit(2000),
+        context.supabaseAdmin.from("user_roles").select("user_id, role").limit(500),
+        db
+          .from("events")
+          .select("id, slug, title, department")
+          .order("sort_order", { ascending: true })
+          .limit(100),
+        context.supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 500 }),
+      ]);
+
+    const authUsers = authUsersRes.data?.users ?? [];
+    const authById = new Map(authUsers.map((u) => [u.id, u]));
+    const authByEmail = new Map(
+      authUsers
+        .filter((u) => Boolean(u.email))
+        .map((u) => [String(u.email).trim().toLowerCase(), u]),
+    );
+
+    const rolesByUser = new Map<string, string[]>();
+    for (const r of rolesRes.data ?? []) {
+      const uid = String(r.user_id);
+      const role = String(r.role);
+      if (role === "user") continue; // Exclude pure participants
+      const list = rolesByUser.get(uid) ?? [];
+      list.push(role);
+      rolesByUser.set(uid, list);
+    }
+
+    const eventsByCoord = new Map<string, string[]>();
+    for (const ce of coordEventsRes.data ?? []) {
+      const cid = String(ce["coordinator_id"] ?? "");
+      const eid = String(ce["event_id"] ?? "");
+      if (!cid || !eid) continue;
+      const list = eventsByCoord.get(cid) ?? [];
+      list.push(eid);
+      eventsByCoord.set(cid, list);
+    }
+
+    const coords = coordRes.data ?? [];
+    const coordByEmail = new Map<string, DynRow>();
+    const coordByName = new Map<string, DynRow>();
+    for (const c of coords) {
+      const em = String(c["email"] ?? "")
+        .trim()
+        .toLowerCase();
+      const nm = normalizeNameKey(String(c["full_name"] ?? ""));
+      if (em) coordByEmail.set(em, c);
+      if (nm && !coordByName.has(nm)) coordByName.set(nm, c);
+    }
+
+    const usedCoordIds = new Set<string>();
+    const usedUserIds = new Set<string>();
+    const entries: UnifiedStaffDirectoryEntry[] = [];
+
+    for (const tm of teamRes.data ?? []) {
+      const tmId = String(tm["id"] ?? "");
+      const tmEmail = String(tm["email"] ?? "")
+        .trim()
+        .toLowerCase();
+      const tmName = String(tm["name"] ?? "").trim();
+      const matchedCoord =
+        (tmEmail ? coordByEmail.get(tmEmail) : undefined) ??
+        coordByName.get(normalizeNameKey(tmName));
+      const coordId = matchedCoord ? String(matchedCoord["id"] ?? "") : null;
+      if (coordId) usedCoordIds.add(coordId);
+
+      const coordEmail = matchedCoord
+        ? String(matchedCoord["email"] ?? "")
+            .trim()
+            .toLowerCase()
+        : "";
+      const effectiveEmail = tmEmail || coordEmail;
+      const authUser =
+        (matchedCoord?.["user_id"] ? authById.get(String(matchedCoord["user_id"])) : undefined) ??
+        (effectiveEmail ? authByEmail.get(effectiveEmail) : undefined);
+
+      const uid =
+        authUser?.id ?? (matchedCoord?.["user_id"] ? String(matchedCoord["user_id"]) : null);
+      if (uid) usedUserIds.add(uid);
+
+      const rawCat = String(tm["category"] ?? "organising_member");
+      const category: TeamMemberCategory = (TEAM_MEMBER_CATEGORIES as readonly string[]).includes(
+        rawCat,
+      )
+        ? (rawCat as TeamMemberCategory)
+        : "organising_member";
+
+      const appMeta = (authUser?.app_metadata ?? {}) as Record<string, unknown>;
+      entries.push({
+        key: `tm:${tmId}`,
+        teamMemberId: tmId,
+        coordinatorId: coordId,
+        userId: uid,
+        name: tmName,
+        email: effectiveEmail,
+        phone: String(tm["phone"] ?? matchedCoord?.["phone"] ?? ""),
+        photoUrl: typeof tm["photo_url"] === "string" ? tm["photo_url"] : null,
+        category,
+        designation: String(tm["designation"] ?? ""),
+        department: String(tm["department"] ?? ""),
+        bio: String(tm["bio"] ?? ""),
+        linkedinUrl: extractSocialField(tm["social"], "linkedin"),
+        instagramUrl: extractSocialField(tm["social"], "instagram"),
+        websiteUrl: extractSocialField(tm["social"], "website"),
+        sortOrder: Number(tm["sort_order"] ?? 100),
+        isActive: Boolean(tm["is_active"]),
+        hasLogin: Boolean(authUser),
+        rbacRoles: uid ? (rolesByUser.get(uid) ?? []) : [],
+        coordinatorStatus: matchedCoord ? String(matchedCoord["status"] ?? "invited") : null,
+        assignedEventIds: coordId ? (eventsByCoord.get(coordId) ?? []) : [],
+        mustChangePassword: Boolean(appMeta["must_change_password"]),
+        lastSignInAt: authUser?.last_sign_in_at ?? null,
+      });
+    }
+
+    for (const c of coords) {
+      const cid = String(c["id"] ?? "");
+      if (usedCoordIds.has(cid)) continue;
+      const email = String(c["email"] ?? "")
+        .trim()
+        .toLowerCase();
+      const authUser =
+        (c["user_id"] ? authById.get(String(c["user_id"])) : undefined) ??
+        (email ? authByEmail.get(email) : undefined);
+      const uid = authUser?.id ?? (c["user_id"] ? String(c["user_id"]) : null);
+      if (uid) usedUserIds.add(uid);
+      const appMeta = (authUser?.app_metadata ?? {}) as Record<string, unknown>;
+      entries.push({
+        key: `coord:${cid}`,
+        teamMemberId: null,
+        coordinatorId: cid,
+        userId: uid,
+        name: String(c["full_name"] ?? ""),
+        email,
+        phone: String(c["phone"] ?? ""),
+        photoUrl: null,
+        category: "coordinator",
+        designation: "Coordinator",
+        department: "",
+        bio: String(c["notes"] ?? ""),
+        linkedinUrl: "",
+        instagramUrl: "",
+        websiteUrl: "",
+        sortOrder: 500,
+        isActive: String(c["status"] ?? "") === "active",
+        hasLogin: Boolean(authUser),
+        rbacRoles: uid ? (rolesByUser.get(uid) ?? []) : [],
+        coordinatorStatus: String(c["status"] ?? "invited"),
+        assignedEventIds: eventsByCoord.get(cid) ?? [],
+        mustChangePassword: Boolean(appMeta["must_change_password"]),
+        lastSignInAt: authUser?.last_sign_in_at ?? null,
+      });
+    }
+
+    for (const [uid, roles] of rolesByUser.entries()) {
+      if (usedUserIds.has(uid) || roles.length === 0) continue;
+      const authUser = authById.get(uid);
+      if (!authUser) continue;
+      const userMeta = (authUser.user_metadata ?? {}) as Record<string, unknown>;
+      const appMeta = (authUser.app_metadata ?? {}) as Record<string, unknown>;
+      entries.push({
+        key: `staff:${uid}`,
+        teamMemberId: null,
+        coordinatorId: null,
+        userId: uid,
+        name: String(userMeta["full_name"] ?? authUser.email ?? "Staff User"),
+        email: String(authUser.email ?? "").toLowerCase(),
+        phone: String(userMeta["staff_phone"] ?? ""),
+        photoUrl: null,
+        category: "organising_member",
+        designation: roles[0] ?? "Staff",
+        department: "Administration",
+        bio: String(userMeta["staff_note"] ?? ""),
+        linkedinUrl: "",
+        instagramUrl: "",
+        websiteUrl: "",
+        sortOrder: 900,
+        isActive: true,
+        hasLogin: true,
+        rbacRoles: roles,
+        coordinatorStatus: null,
+        assignedEventIds: [],
+        mustChangePassword: Boolean(appMeta["must_change_password"]),
+        lastSignInAt: authUser.last_sign_in_at ?? null,
+      });
+    }
+
+    return {
+      ok: true as const,
+      isSuperAdmin: isSuperAdminRole(context.roles),
+      entries,
+      events: (eventsRes.data ?? []).map((e) => ({
+        id: String(e["id"] ?? ""),
+        slug: String(e["slug"] ?? ""),
+        title: String(e["title"] ?? ""),
+        department: String(e["department"] ?? ""),
+      })),
+    };
+  });
+
+const saveUnifiedMemberSchema = z.object({
+  teamMemberId: z.string().uuid().nullable().optional(),
+  coordinatorId: z.string().uuid().nullable().optional(),
+  userId: z.string().uuid().nullable().optional(),
+  name: z.string().trim().min(2).max(80),
+  email: z
+    .string()
+    .trim()
+    .max(160)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v.toLowerCase() : null))
+    .refine((v) => v === null || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), {
+      message: "Enter a valid email address.",
+    }),
+  phone: z
+    .string()
+    .trim()
+    .max(20)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  photoUrl: z
+    .string()
+    .nullable()
+    .optional()
+    .refine((v) => !v || isAllowedPublicAssetUrl(v), { message: "Invalid image URL." }),
+  category: z.enum(TEAM_MEMBER_CATEGORIES).default("coordinator"),
+  designation: z.string().trim().min(2).max(80),
+  department: z.string().trim().max(80).default(""),
+  bio: z.string().trim().max(400).default(""),
+  linkedinUrl: z.string().trim().max(300).optional().nullable(),
+  instagramUrl: z.string().trim().max(300).optional().nullable(),
+  websiteUrl: z.string().trim().max(300).optional().nullable(),
+  sortOrder: z.number().int().min(0).max(10000).default(100),
+  isActive: z.boolean().default(true),
+  assignedEventIds: z.array(z.string().uuid()).default([]),
+  syncCoordinator: z.boolean().default(true),
+});
+
+export const saveUnifiedMemberAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => saveUnifiedMemberSchema.safeParse(raw))
+  .handler(async ({ data, context }) => {
+    if (!isSuperAdminRole(context.roles)) {
+      throw new AppError(
+        "UNAUTHENTICATED",
+        "Only Super Admin can edit the unified Staff & Coordinators directory.",
+        403,
+      );
+    }
+    if (!data.success) {
+      return {
+        ok: false as const,
+        message: data.error.issues[0]?.message ?? "Invalid member data.",
+      };
+    }
+    const v = data.data;
+    const db = asDyn(context.supabaseAdmin);
+
+    const socialPayload: Record<string, string> = {};
+    const cleanUrl = (u?: string | null) => {
+      const t = u?.trim() ?? "";
+      return /^https:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/.test(t) ? t : "";
+    };
+    if (cleanUrl(v.linkedinUrl)) socialPayload["linkedin"] = cleanUrl(v.linkedinUrl);
+    if (cleanUrl(v.instagramUrl)) socialPayload["instagram"] = cleanUrl(v.instagramUrl);
+    if (cleanUrl(v.websiteUrl)) socialPayload["website"] = cleanUrl(v.websiteUrl);
+
+    const teamPayload = {
+      name: v.name,
+      designation: v.designation,
+      department: v.department,
+      category: v.category,
+      bio: v.bio,
+      photo_url: v.photoUrl ?? null,
+      email: v.email,
+      phone: v.phone,
+      social: socialPayload,
+      sort_order: v.sortOrder,
+      is_active: v.isActive,
+    };
+
+    const tmRes = v.teamMemberId
+      ? await db
+          .from("team_members")
+          .update(teamPayload)
+          .eq("id", v.teamMemberId)
+          .select("id")
+          .single()
+      : await db.from("team_members").insert(teamPayload).select("id").single();
+
+    if (tmRes.error) {
+      return { ok: false as const, message: tmRes.error.message };
+    }
+
+    let coordId = v.coordinatorId ?? null;
+    if (v.syncCoordinator && (coordId || v.email)) {
+      const digitsPhone = v.phone ? v.phone.replace(/\D/g, "").slice(-10) : "";
+      const validCoordPhone = /^[6-9][0-9]{9}$/.test(digitsPhone) ? digitsPhone : null;
+      const coordNotes = [v.department ? `Committee: ${v.department}` : "", v.designation]
+        .filter(Boolean)
+        .join(" · ");
+
+      if (coordId) {
+        await db
+          .from("coordinators")
+          .update({
+            full_name: v.name,
+            ...(v.email ? { email: v.email } : {}),
+            ...(validCoordPhone ? { phone: validCoordPhone } : {}),
+            notes: coordNotes,
+            status: v.isActive ? "active" : "disabled",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", coordId)
+          .select("id")
+          .single();
+      } else if (v.email) {
+        const upRes = await db
+          .from("coordinators")
+          .upsert(
+            {
+              email: v.email,
+              full_name: v.name,
+              phone: validCoordPhone,
+              user_id: v.userId ?? null,
+              status: v.userId ? (v.isActive ? "active" : "disabled") : "invited",
+              notes: coordNotes,
+              invited_by: context.adminUserId,
+            },
+            { onConflict: "email" },
+          )
+          .select("id")
+          .single();
+        if (upRes.data?.["id"]) {
+          coordId = String(upRes.data["id"]);
+        }
+      }
+
+      if (coordId) {
+        await db.from("coordinator_events").delete().eq("coordinator_id", coordId);
+        if (v.assignedEventIds.length > 0) {
+          await db
+            .from("coordinator_events")
+            .insert(
+              v.assignedEventIds.map((eid) => ({
+                coordinator_id: coordId,
+                event_id: eid,
+                can_scan_entry: true,
+                can_see_contact: false,
+              })),
+            )
+            .select("coordinator_id")
+            .single()
+            .catch(() => null);
+        }
+      }
+    }
+
+    const { invalidatePublicCatalogCache } = await import("@/lib/supabase-public.server");
+    await invalidatePublicCatalogCache("team_sponsors");
+
+    try {
+      await context.supabaseAdmin.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: v.teamMemberId ? "directory.member_updated" : "directory.member_created",
+        table_name: "team_members",
+        record_id: String(tmRes.data?.["id"] ?? v.teamMemberId ?? ""),
+        changes: { name: v.name, category: v.category, department: v.department },
+      });
+    } catch {
+      // Non-fatal
+    }
+
+    return {
+      ok: true as const,
+      message: v.teamMemberId
+        ? `${v.name} updated across website and coordinator records.`
+        : `${v.name} added to directory & website.`,
+    };
+  });
+
+export const setStaffTempPasswordAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) =>
+    z
+      .object({
+        email: z.string().trim().email().max(160),
+        fullName: z.string().trim().min(2).max(80),
+        password: z.string().min(12).max(72),
+        role: z.enum(["coordinator", "admin", "super_admin"]).default("coordinator"),
+        teamMemberId: z.string().uuid().nullable().optional(),
+      })
+      .safeParse(raw),
+  )
+  .handler(async ({ data, context }) => {
+    if (!isSuperAdminRole(context.roles)) {
+      throw new AppError("UNAUTHENTICATED", "Only Super Admin can set staff passwords.", 403);
+    }
+    if (!data.success) {
+      return { ok: false as const, message: data.error.issues[0]?.message ?? "Invalid password." };
+    }
+    const v = data.data;
+    const email = v.email.toLowerCase();
+    const db = asDyn(context.supabaseAdmin);
+
+    await db
+      .from("signup_allowlist")
+      .upsert({ email, note: `Super Admin provisioned (${v.role})` }, { onConflict: "email" })
+      .select("email")
+      .single();
+
+    const { data: usersPage } = await context.supabaseAdmin.auth.admin.listUsers({
+      page: 1,
+      perPage: 500,
+    });
+    const existingAuth = (usersPage?.users ?? []).find(
+      (u) => (u.email ?? "").trim().toLowerCase() === email,
+    );
+
+    let uid = existingAuth?.id ?? "";
+    if (existingAuth) {
+      const upd = await context.supabaseAdmin.auth.admin.updateUserById(existingAuth.id, {
+        password: v.password,
+        email_confirm: true,
+        app_metadata: {
+          ...((existingAuth.app_metadata ?? {}) as Record<string, unknown>),
+          must_change_password: true,
+        },
+        user_metadata: {
+          ...(existingAuth.user_metadata ?? {}),
+          full_name: v.fullName,
+        },
+      });
+      if (upd.error || !upd.data.user) {
+        return { ok: false as const, message: upd.error?.message ?? "Password update failed." };
+      }
+      uid = upd.data.user.id;
+    } else {
+      const crt = await context.supabaseAdmin.auth.admin.createUser({
+        email,
+        password: v.password,
+        email_confirm: true,
+        app_metadata: { must_change_password: true },
+        user_metadata: { full_name: v.fullName },
+      });
+      if (crt.error || !crt.data.user) {
+        return { ok: false as const, message: crt.error?.message ?? "Account creation failed." };
+      }
+      uid = crt.data.user.id;
+    }
+
+    await db.rpc("ensure_staff_email_identity", { _user_id: uid, _email: email });
+    await context.supabaseAdmin
+      .from("user_roles")
+      .upsert(
+        { user_id: uid, role: v.role as "coordinator" | "admin" | "super_admin" },
+        { onConflict: "user_id,role" },
+      );
+
+    await db
+      .from("coordinators")
+      .upsert(
+        {
+          email,
+          full_name: v.fullName,
+          user_id: uid,
+          status: "active",
+          activated_at: new Date().toISOString(),
+          invited_by: context.adminUserId,
+        },
+        { onConflict: "email" },
+      )
+      .select("id")
+      .single();
+
+    if (v.teamMemberId) {
+      await db
+        .from("team_members")
+        .update({ email })
+        .eq("id", v.teamMemberId)
+        .select("id")
+        .single();
+    }
+
+    try {
+      await context.supabaseAdmin.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: "staff.temp_password_set",
+        table_name: "user_roles",
+        record_id: uid,
+        changes: { email, role: v.role },
+      });
+    } catch {
+      // Non-fatal
+    }
+
+    return {
+      ok: true as const,
+      userId: uid,
+      message: `Temporary password set for ${v.fullName} (${email}).`,
+    };
+  });
+
+export const getMyCoordinatorDashboard = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .handler(async ({ context }) => {
+    const db = asDyn(context.supabaseAdmin);
+    const { data: authRes } = await context.supabaseAdmin.auth.admin.getUserById(
+      context.adminUserId,
+    );
+    const authUser = authRes?.user;
+    const email = (authUser?.email ?? "").trim().toLowerCase();
+    const userMeta = (authUser?.user_metadata ?? {}) as Record<string, unknown>;
+    const appMeta = (authUser?.app_metadata ?? {}) as Record<string, unknown>;
+
+    const [coordRes, teamByEmailRes] = await Promise.all([
+      db
+        .from("coordinators")
+        .select("id, email, full_name, phone, status, notes, activated_at")
+        .eq("user_id", context.adminUserId)
+        .maybeSingle(),
+      email
+        ? db
+            .from("team_members")
+            .select(
+              "id, name, designation, department, category, bio, photo_url, email, phone, social",
+            )
+            .ilike("email", email)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+
+    const coord = coordRes.data;
+    const fullName = String(
+      teamByEmailRes.data?.["name"] ?? coord?.["full_name"] ?? userMeta["full_name"] ?? email,
+    );
+
+    let teamRow = teamByEmailRes.data;
+    if (!teamRow && fullName) {
+      const { data: byName } = await db
+        .from("team_members")
+        .select("id, name, designation, department, category, bio, photo_url, email, phone, social")
+        .ilike("name", fullName)
+        .maybeSingle();
+      teamRow = byName;
+    }
+
+    let assignedEvents: Array<{ id: string; title: string; slug: string }> = [];
+    if (coord?.["id"]) {
+      const { data: ceRows } = await db
+        .from("coordinator_events")
+        .select("event_id")
+        .eq("coordinator_id", String(coord["id"]))
+        .limit(100);
+      const eventIds = new Set((ceRows ?? []).map((r) => String(r["event_id"] ?? "")));
+      if (eventIds.size > 0) {
+        const { data: evRows } = await db
+          .from("events")
+          .select("id, title, slug")
+          .order("sort_order", { ascending: true })
+          .limit(100);
+        assignedEvents = (evRows ?? [])
+          .filter((e) => eventIds.has(String(e["id"] ?? "")))
+          .map((e) => ({
+            id: String(e["id"] ?? ""),
+            title: String(e["title"] ?? ""),
+            slug: String(e["slug"] ?? ""),
+          }));
+      }
+    }
+
+    return {
+      ok: true as const,
+      profile: {
+        userId: context.adminUserId,
+        email,
+        fullName,
+        phone: String(teamRow?.["phone"] ?? coord?.["phone"] ?? userMeta["staff_phone"] ?? ""),
+        photoUrl: typeof teamRow?.["photo_url"] === "string" ? teamRow["photo_url"] : null,
+        designation: String(teamRow?.["designation"] ?? "Coordinator"),
+        department: String(teamRow?.["department"] ?? ""),
+        category: String(teamRow?.["category"] ?? "coordinator"),
+        bio: String(teamRow?.["bio"] ?? coord?.["notes"] ?? ""),
+        linkedinUrl: extractSocialField(teamRow?.["social"], "linkedin"),
+        instagramUrl: extractSocialField(teamRow?.["social"], "instagram"),
+        websiteUrl: extractSocialField(teamRow?.["social"], "website"),
+        roles: context.roles,
+        coordinatorStatus: coord ? String(coord["status"] ?? "active") : null,
+        assignedEvents,
+        mustChangePassword: Boolean(appMeta["must_change_password"]),
+      },
+    };
+  });
+
+export const updateMyCoordinatorProfile = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) =>
+    z
+      .object({
+        fullName: z.string().trim().min(2).max(80),
+        phone: z.string().trim().max(20).optional().nullable(),
+        bio: z.string().trim().max(400).default(""),
+        linkedinUrl: z.string().trim().max(300).optional().nullable(),
+        instagramUrl: z.string().trim().max(300).optional().nullable(),
+        websiteUrl: z.string().trim().max(300).optional().nullable(),
+        photoDataUrl: z.string().max(2_200_000).optional().nullable(),
+      })
+      .safeParse(raw),
+  )
+  .handler(async ({ data, context }) => {
+    if (!data.success) {
+      return {
+        ok: false as const,
+        message: data.error.issues[0]?.message ?? "Invalid profile data.",
+      };
+    }
+    const v = data.data;
+    const db = asDyn(context.supabaseAdmin);
+    const { data: authRes } = await context.supabaseAdmin.auth.admin.getUserById(
+      context.adminUserId,
+    );
+    const email = (authRes?.user?.email ?? "").trim().toLowerCase();
+
+    let nextPhotoUrl: string | undefined;
+    if (v.photoDataUrl) {
+      const match = /^data:(image\/(webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(v.photoDataUrl);
+      if (!match) {
+        return { ok: false as const, message: "Upload a valid PNG, JPEG, or WebP photo." };
+      }
+      const mimeType = match[1] ?? "image/webp";
+      const ext = match[2] === "jpeg" ? "jpg" : (match[2] ?? "webp");
+      const binary = Buffer.from(match[3] ?? "", "base64");
+      if (binary.byteLength > 1_572_864) {
+        return { ok: false as const, message: "Photo must be under 1.5 MB." };
+      }
+      const objectPath = `site/${crypto.randomUUID()}.${ext}`;
+      const { error: upErr } = await context.supabaseAdmin.storage
+        .from("public-assets")
+        .upload(objectPath, binary, { contentType: mimeType, cacheControl: "3600", upsert: false });
+      if (upErr) {
+        return { ok: false as const, message: upErr.message || "Could not upload profile photo." };
+      }
+      const { data: pub } = context.supabaseAdmin.storage
+        .from("public-assets")
+        .getPublicUrl(objectPath);
+      nextPhotoUrl = pub.publicUrl;
+    }
+
+    const cleanUrl = (u?: string | null) => {
+      const t = u?.trim() ?? "";
+      return /^https:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/.test(t) ? t : "";
+    };
+    const socialPayload: Record<string, string> = {};
+    if (cleanUrl(v.linkedinUrl)) socialPayload["linkedin"] = cleanUrl(v.linkedinUrl);
+    if (cleanUrl(v.instagramUrl)) socialPayload["instagram"] = cleanUrl(v.instagramUrl);
+    if (cleanUrl(v.websiteUrl)) socialPayload["website"] = cleanUrl(v.websiteUrl);
+
+    const digitsPhone = v.phone ? v.phone.replace(/\D/g, "").slice(-10) : "";
+    const validCoordPhone = /^[6-9][0-9]{9}$/.test(digitsPhone) ? digitsPhone : null;
+
+    await context.supabaseAdmin.auth.admin.updateUserById(context.adminUserId, {
+      user_metadata: {
+        ...(authRes?.user?.user_metadata ?? {}),
+        full_name: v.fullName,
+        staff_phone: v.phone?.trim() || null,
+      },
+    });
+
+    const { data: coordRow } = await db
+      .from("coordinators")
+      .select("id")
+      .eq("user_id", context.adminUserId)
+      .maybeSingle();
+    if (coordRow?.["id"]) {
+      await db
+        .from("coordinators")
+        .update({
+          full_name: v.fullName,
+          ...(validCoordPhone ? { phone: validCoordPhone } : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", String(coordRow["id"]))
+        .select("id")
+        .single();
+    }
+
+    let matchedTeamId: string | null = null;
+    if (email) {
+      const { data: tmByEmail } = await db
+        .from("team_members")
+        .select("id")
+        .ilike("email", email)
+        .maybeSingle();
+      if (tmByEmail?.["id"]) matchedTeamId = String(tmByEmail["id"]);
+    }
+    if (!matchedTeamId) {
+      const { data: tmByName } = await db
+        .from("team_members")
+        .select("id")
+        .ilike("name", v.fullName)
+        .maybeSingle();
+      if (tmByName?.["id"]) matchedTeamId = String(tmByName["id"]);
+    }
+
+    if (matchedTeamId) {
+      await db
+        .from("team_members")
+        .update({
+          name: v.fullName,
+          phone: v.phone?.trim() || null,
+          email: email || null,
+          bio: v.bio,
+          social: socialPayload,
+          ...(nextPhotoUrl ? { photo_url: nextPhotoUrl } : {}),
+        })
+        .eq("id", matchedTeamId)
+        .select("id")
+        .single();
+      const { invalidatePublicCatalogCache } = await import("@/lib/supabase-public.server");
+      await invalidatePublicCatalogCache("team_sponsors");
+    }
+
+    return {
+      ok: true as const,
+      photoUrl: nextPhotoUrl ?? null,
+      message: "Your profile and public website card have been updated!",
+    };
   });
