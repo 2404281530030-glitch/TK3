@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, Search, X } from "lucide-react";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { ScrollProgressBar } from "@/components/ScrollProgressBar";
 import { Hero3 } from "@/components/Hero3";
@@ -11,6 +11,7 @@ import AboutSection from "@/components/AboutSection.jsx";
 import ScheduleTimeline from "@/components/ScheduleTimeline";
 import GallerySection from "@/components/GallerySection.jsx";
 import { LeadershipCoordinatorsSection } from "@/components/LeadershipCoordinatorsSection";
+import { InteractivePassPlanner } from "@/components/InteractivePassPlanner";
 import { FaqSection } from "@/components/FaqSection";
 import { CatalogErrorState, CatalogLoadingGrid } from "@/components/QueryStatePanel";
 import { Reveal3D } from "@/components/motion/Reveal3D";
@@ -31,6 +32,9 @@ function HomePage() {
   const faqsQuery = useFaqs();
   const teamQuery = useTeamMembers();
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const [eventQuery, setEventQuery] = useState("");
+  const [eventDept, setEventDept] = useState("ALL");
+  const [eventFormat, setEventFormat] = useState("ALL");
 
   useEffect(() => {
     const onScroll = () => setShowBackToTop(window.scrollY > 520);
@@ -43,6 +47,31 @@ function HomePage() {
   const events = eventsQuery.data ?? [];
   const faqs = faqsQuery.data ?? [];
   const teamMembers = teamQuery.data ?? [];
+
+  const departments = useMemo(() => {
+    const set = new Set();
+    for (const ev of events) {
+      if (ev.department) set.add(ev.department);
+    }
+    return ["ALL", ...Array.from(set)];
+  }, [events]);
+
+  const hasActiveFilter =
+    eventQuery.trim().length > 0 || eventDept !== "ALL" || eventFormat !== "ALL";
+
+  const filteredEvents = useMemo(() => {
+    const q = eventQuery.trim().toLowerCase();
+    return events.filter((ev) => {
+      if (eventDept !== "ALL" && ev.department !== eventDept) return false;
+      if (eventFormat === "SOLO" && ev.isTeam) return false;
+      if (eventFormat === "TEAM" && !ev.isTeam) return false;
+      if (q) {
+        const hay = `${ev.title} ${ev.department} ${ev.brief} ${ev.venue ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [events, eventDept, eventFormat, eventQuery]);
 
   const flagship = events.filter((e) => e.flagship);
   const more = events.filter((e) => !e.flagship).slice(0, 6);
@@ -135,35 +164,142 @@ function HomePage() {
           </div>
         ) : (
           <>
-            {flagship.length > 0 && (
-              <FlipGroupProvider>
-                <div className="mt-10 grid gap-6 md:grid-cols-3">
-                  {flagship.map((e, idx) => (
-                    <Reveal3D key={e.slug} preset="foldDown" index={idx} className="h-full">
-                      <EventTile event={e} />
-                    </Reveal3D>
+            {/* Interactive Live Event Finder & Filter Bar */}
+            <div className="glass mt-8 rounded-2xl border border-primary/25 p-4">
+              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={eventQuery}
+                    onChange={(e) => setEventQuery(e.target.value)}
+                    placeholder="Search events by name, department, or keyword..."
+                    className="w-full rounded-xl border border-border bg-background/70 py-2 pl-10 pr-9 text-sm text-foreground outline-none transition focus:border-primary"
+                  />
+                  {eventQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setEventQuery("")}
+                      aria-label="Clear event search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { key: "ALL", label: "All Formats" },
+                    { key: "SOLO", label: "Solo" },
+                    { key: "TEAM", label: "Team" },
+                  ].map((fmt) => (
+                    <button
+                      key={fmt.key}
+                      type="button"
+                      onClick={() => setEventFormat(fmt.key)}
+                      className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                        eventFormat === fmt.key
+                          ? "bg-primary text-primary-foreground shadow-sm"
+                          : "border border-border bg-background/60 text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {fmt.label}
+                    </button>
                   ))}
                 </div>
-              </FlipGroupProvider>
-            )}
+              </div>
 
-            {more.length > 0 && (
-              <>
-                <Reveal3D preset="rise">
-                  <h3 className="font-display mt-16 text-center text-2xl font-bold">
-                    <LetterGridText text="More challenges" />
-                  </h3>
-                </Reveal3D>
+              {departments.length > 2 && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
+                  {departments.map((dept) => (
+                    <button
+                      key={dept}
+                      type="button"
+                      onClick={() => setEventDept(dept)}
+                      className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                        eventDept === dept
+                          ? "bg-primary/15 text-primary ring-1 ring-primary/40"
+                          : "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      }`}
+                    >
+                      {dept === "ALL" ? "All Departments" : dept}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
-                <FlipGroupProvider>
-                  <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-                    {more.map((e, idx) => (
-                      <Reveal3D key={e.slug} preset="foldDown" index={idx} className="h-full">
-                        <EventTile event={e} />
-                      </Reveal3D>
-                    ))}
+            {hasActiveFilter ? (
+              <div className="mt-8">
+                <div className="mb-4 flex items-center justify-between text-xs text-muted-foreground">
+                  <span>
+                    Showing <strong className="text-foreground">{filteredEvents.length}</strong>{" "}
+                    matching event{filteredEvents.length === 1 ? "" : "s"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEventQuery("");
+                      setEventDept("ALL");
+                      setEventFormat("ALL");
+                    }}
+                    className="font-medium text-primary hover:underline"
+                  >
+                    Clear filters
+                  </button>
+                </div>
+                {filteredEvents.length === 0 ? (
+                  <div className="glass rounded-2xl border border-border p-8 text-center">
+                    <p className="text-sm text-muted-foreground">
+                      No events matched your filters.
+                    </p>
                   </div>
-                </FlipGroupProvider>
+                ) : (
+                  <FlipGroupProvider>
+                    <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                      {filteredEvents.map((e, idx) => (
+                        <Reveal3D key={e.slug} preset="foldDown" index={idx} className="h-full">
+                          <EventTile event={e} />
+                        </Reveal3D>
+                      ))}
+                    </div>
+                  </FlipGroupProvider>
+                )}
+              </div>
+            ) : (
+              <>
+                {flagship.length > 0 && (
+                  <FlipGroupProvider>
+                    <div className="mt-10 grid gap-6 md:grid-cols-3">
+                      {flagship.map((e, idx) => (
+                        <Reveal3D key={e.slug} preset="foldDown" index={idx} className="h-full">
+                          <EventTile event={e} />
+                        </Reveal3D>
+                      ))}
+                    </div>
+                  </FlipGroupProvider>
+                )}
+
+                {more.length > 0 && (
+                  <>
+                    <Reveal3D preset="rise">
+                      <h3 className="font-display mt-16 text-center text-2xl font-bold">
+                        <LetterGridText text="More challenges" />
+                      </h3>
+                    </Reveal3D>
+
+                    <FlipGroupProvider>
+                      <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                        {more.map((e, idx) => (
+                          <Reveal3D key={e.slug} preset="foldDown" index={idx} className="h-full">
+                            <EventTile event={e} />
+                          </Reveal3D>
+                        ))}
+                      </div>
+                    </FlipGroupProvider>
+                  </>
+                )}
               </>
             )}
 
@@ -190,6 +326,8 @@ function HomePage() {
       />
 
       <GallerySection />
+
+      <InteractivePassPlanner events={events} settings={settings} />
 
       <FaqSection faqs={faqs} />
 
