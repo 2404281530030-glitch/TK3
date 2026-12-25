@@ -169,7 +169,7 @@ export const EventTile = memo(function EventTile({ event }: { event: PublicEvent
       className="h-full"
       renderFront={(controls) => (
         <TiltCard disabled={controls.isFlipped} className="h-full">
-          <article className="group glass flex h-full flex-col overflow-hidden rounded-2xl border border-primary/20 transition-colors hover:border-primary/60">
+          <article className="group glass flex h-full flex-col overflow-hidden rounded-2xl border border-primary/20 transition-all duration-300 hover:-translate-y-1 hover:border-primary/65 hover:shadow-[0_14px_38px_-14px_hsl(var(--primary)/0.38)]">
             <div className="relative h-44 overflow-hidden bg-secondary/40">
               <ResponsiveImage
                 mediaKey={event.mediaKey}

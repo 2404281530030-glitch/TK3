@@ -113,6 +113,11 @@ const LazyBackupManager = lazy(() =>
 const LazyAuditTrailPanel = lazy(() =>
   import("@/components/admin/AuditTrailPanel").then((m) => ({ default: m.AuditTrailPanel })),
 );
+const LazyAdminCommandPalette = lazy(() =>
+  import("@/components/admin/AdminCommandPalette").then((m) => ({
+    default: m.AdminCommandPalette,
+  })),
+);
 const LazyGateIdAnalyticsPanel = lazy(() =>
   import("@/components/admin/GateIdAnalyticsPanel").then((m) => ({
     default: m.GateIdAnalyticsPanel,
@@ -1000,6 +1005,19 @@ function AdminConsole({
     }
   };
 
+  const [cmdOpen, setCmdOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
     <AdminShell
       navItems={navItems}
@@ -1011,9 +1029,24 @@ function AdminConsole({
       onToggleTheme={onToggleTheme}
       busy={busy}
       enterAnimated={enterAnimated}
+      onOpenCommandPalette={() => setCmdOpen(true)}
       onRefresh={() => void load(true)}
       onSignOut={onSignOut}
     >
+      <Suspense fallback={null}>
+        <LazyAdminCommandPalette
+          open={cmdOpen}
+          onOpenChange={setCmdOpen}
+          navItems={navItems}
+          activeTab={activeTab}
+          onSelectTab={handleTabChange}
+          people={people}
+          onSelectParticipant={() => handleTabChange("users")}
+          onRefresh={() => void load(true)}
+          onToggleTheme={onToggleTheme}
+          theme={theme}
+        />
+      </Suspense>
       {isChildRoute ? (
         <Outlet />
       ) : (

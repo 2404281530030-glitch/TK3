@@ -1,7 +1,17 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { motion } from "framer-motion";
-import { ExternalLink, LogOut, Menu, Moon, RefreshCw, ShieldCheck, Sun } from "lucide-react";
+import {
+  Clock,
+  ExternalLink,
+  LogOut,
+  Menu,
+  Moon,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sun,
+} from "lucide-react";
 import type { AdminTheme } from "@/lib/admin-theme";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -45,6 +55,7 @@ export function AdminShell({
   onSignOut,
   roleLabel = "Organiser",
   enterAnimated = false,
+  onOpenCommandPalette,
   children,
 }: {
   navItems: readonly AdminNavItem[];
@@ -58,11 +69,36 @@ export function AdminShell({
   onSignOut: () => Promise<void> | void;
   roleLabel?: string;
   enterAnimated?: boolean;
+  onOpenCommandPalette?: () => void;
   children: ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [istTime, setIstTime] = useState(() =>
+    new Date().toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }),
+  );
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setIstTime(
+        new Date().toLocaleTimeString("en-IN", {
+          timeZone: "Asia/Kolkata",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }),
+      );
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const toggleNavigation = () => {
     if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) {
@@ -314,6 +350,31 @@ export function AdminShell({
             </div>
 
             <div className="flex items-center gap-2">
+              <div
+                className="hidden items-center gap-1.5 rounded-xl border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] font-medium tabular-nums text-muted-foreground lg:inline-flex"
+                title="Indian Standard Time (Asia/Kolkata)"
+              >
+                <Clock className="h-3.5 w-3.5 text-primary" />
+                <span>{istTime} IST</span>
+              </div>
+
+              {onOpenCommandPalette && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onOpenCommandPalette}
+                  aria-label="Open quick jump and search (Ctrl+K)"
+                  className="h-9 gap-2 rounded-xl px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Quick Jump</span>
+                  <kbd className="hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground md:inline-block">
+                    ⌘K
+                  </kbd>
+                </Button>
+              )}
+
               <Button
                 type="button"
                 variant="outline"

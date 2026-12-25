@@ -1,6 +1,7 @@
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type MouseEvent } from "react";
+import { motion } from "framer-motion";
 import {
   ChevronDown,
   LayoutDashboard,
@@ -159,18 +160,28 @@ export function SiteNav() {
             </span>
           </Link>
 
-          <div className="ml-auto hidden items-center gap-6 md:flex">
-            {links.map((l) => (
-              <Link
-                key={l.to}
-                to={l.to}
-                activeOptions={{ exact: l.to === "/" }}
-                onClick={l.to === "/" ? handleHomeClick : undefined}
-                className="rounded px-1 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground data-[status=active]:text-primary"
-              >
-                {l.label}
-              </Link>
-            ))}
+          <div className="ml-auto hidden items-center gap-5 md:flex">
+            {links.map((l) => {
+              const isActive = l.to === "/" ? pathname === "/" : pathname.startsWith(l.to);
+              return (
+                <Link
+                  key={l.to}
+                  to={l.to}
+                  activeOptions={{ exact: l.to === "/" }}
+                  onClick={l.to === "/" ? handleHomeClick : undefined}
+                  className="relative rounded px-1.5 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground data-[status=active]:font-medium data-[status=active]:text-primary"
+                >
+                  {l.label}
+                  {isActive && (
+                    <motion.span
+                      layoutId="sitenav-active-underline"
+                      transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                      className="bg-gradient-brand absolute inset-x-1 bottom-0.5 h-0.5 rounded-full"
+                    />
+                  )}
+                </Link>
+              );
+            })}
 
             <div className="flex min-w-[168px] items-center justify-end gap-2">
               <Button
