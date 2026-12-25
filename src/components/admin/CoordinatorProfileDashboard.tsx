@@ -39,7 +39,7 @@ interface MyCoordinatorProfile {
   websiteUrl: string;
   roles: string[];
   coordinatorStatus: string | null;
-  assignedEvents: Array<{ id: string; title: string; slug: string }>;
+  assignedEvents: Array<{ id: string; title: string; slug: string; mode?: "read" | "write" }>;
   mustChangePassword: boolean;
 }
 
@@ -247,7 +247,7 @@ export function CoordinatorProfileDashboard() {
                 <div className="flex flex-wrap gap-1">
                   {profile.assignedEvents.map((ev) => (
                     <Badge key={ev.id} variant="outline" className="text-[11px]">
-                      {ev.title}
+                      {ev.title} · {ev.mode === "write" ? "Read & Write" : "Read Only"}
                     </Badge>
                   ))}
                 </div>

@@ -1,9 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { attachAdminAuth, requireAdminAuth } from "@/lib/admin-auth-middleware";
+import {
+  attachAdminAuth,
+  invalidateStaffAuthCache,
+  requireAdminAuth,
+} from "@/lib/admin-auth-middleware";
 import { isAdminOrSuperAdminRole, isSuperAdminRole } from "@/lib/admin-setup-status";
 import { AppError } from "@/lib/errors";
+import { ALL_GRANULAR_PERMISSION_KEYS, expandRolesForPermissionLookup } from "@/lib/rbac";
 import { getSupabaseAdminSafe } from "@/lib/server-env";
 import { isAllowedPublicAssetUrl } from "@/lib/validation/event";
 
@@ -1712,14 +1717,19 @@ export const getMyCoordinatorDashboard = createServerFn({ method: "POST" })
       teamRow = byName;
     }
 
-    let assignedEvents: Array<{ id: string; title: string; slug: string }> = [];
+    let assignedEvents: Array<{ id: string; title: string; slug: string; mode: "read" | "write" }> =
+      [];
+    const rawEventAccess = (appMeta["event_access"] ?? {}) as Record<string, unknown>;
     if (coord?.["id"]) {
       const { data: ceRows } = await db
         .from("coordinator_events")
-        .select("event_id")
+        .select("event_id, can_scan_entry")
         .eq("coordinator_id", String(coord["id"]))
         .limit(100);
       const eventIds = new Set((ceRows ?? []).map((r) => String(r["event_id"] ?? "")));
+      const scanByEvent = new Map(
+        (ceRows ?? []).map((r) => [String(r["event_id"] ?? ""), Boolean(r["can_scan_entry"])]),
+      );
       if (eventIds.size > 0) {
         const { data: evRows } = await db
           .from("events")
@@ -1728,11 +1738,22 @@ export const getMyCoordinatorDashboard = createServerFn({ method: "POST" })
           .limit(100);
         assignedEvents = (evRows ?? [])
           .filter((e) => eventIds.has(String(e["id"] ?? "")))
-          .map((e) => ({
-            id: String(e["id"] ?? ""),
-            title: String(e["title"] ?? ""),
-            slug: String(e["slug"] ?? ""),
-          }));
+          .map((e) => {
+            const eid = String(e["id"] ?? "");
+            const explicit = rawEventAccess[eid];
+            const mode: "read" | "write" =
+              explicit === "write" || explicit === "read"
+                ? explicit
+                : scanByEvent.get(eid)
+                  ? "write"
+                  : "read";
+            return {
+              id: eid,
+              title: String(e["title"] ?? ""),
+              slug: String(e["slug"] ?? ""),
+              mode,
+            };
+          });
       }
     }
 
@@ -1891,5 +1912,201 @@ export const updateMyCoordinatorProfile = createServerFn({ method: "POST" })
       ok: true as const,
       photoUrl: nextPhotoUrl ?? null,
       message: "Your profile and public website card have been updated!",
+    };
+  });
+
+export const getCoordinatorAccessAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) => z.object({ userId: z.string().uuid() }).safeParse(raw))
+  .handler(async ({ data, context }) => {
+    if (!isSuperAdminRole(context.roles)) {
+      throw new AppError("UNAUTHENTICATED", "Only Super Admin can inspect granular access.", 403);
+    }
+    if (!data.success) return { ok: false as const, message: "Invalid user ID." };
+
+    const uid = data.data.userId;
+    const db = asDyn(context.supabaseAdmin);
+    const [authRes, rolesRes, coordRes] = await Promise.all([
+      context.supabaseAdmin.auth.admin.getUserById(uid),
+      context.supabaseAdmin.from("user_roles").select("role").eq("user_id", uid),
+      db.from("coordinators").select("id").eq("user_id", uid).maybeSingle(),
+    ]);
+
+    const roles = (rolesRes.data ?? []).map((r) => String(r.role)).filter((r) => r !== "user");
+    const lookupRoles = expandRolesForPermissionLookup(roles);
+    let basePermissions: string[] = [];
+    if (lookupRoles.length > 0) {
+      const { data: permRows } = await (
+        context.supabaseAdmin as unknown as {
+          from: (t: string) => {
+            select: (cols: string) => {
+              in: (
+                col: string,
+                vals: string[],
+              ) => Promise<{ data: Array<{ permission: string }> | null }>;
+            };
+          };
+        }
+      )
+        .from("role_permissions")
+        .select("permission")
+        .in("role", lookupRoles);
+      basePermissions = [...new Set((permRows ?? []).map((r) => String(r.permission)))];
+    }
+
+    const appMeta = (authRes.data?.user?.app_metadata ?? {}) as Record<string, unknown>;
+    const permGrants = Array.isArray(appMeta["perm_grants"])
+      ? (appMeta["perm_grants"] as unknown[]).map((x) => String(x))
+      : [];
+    const permRevokes = Array.isArray(appMeta["perm_revokes"])
+      ? (appMeta["perm_revokes"] as unknown[]).map((x) => String(x))
+      : [];
+
+    const eventAccess: Record<string, "read" | "write"> = {};
+    const rawEv = appMeta["event_access"];
+    if (rawEv && typeof rawEv === "object" && !Array.isArray(rawEv)) {
+      for (const [k, v] of Object.entries(rawEv as Record<string, unknown>)) {
+        if (v === "read" || v === "write") eventAccess[k] = v;
+      }
+    }
+
+    if (coordRes.data?.["id"]) {
+      const { data: ceRows } = await db
+        .from("coordinator_events")
+        .select("event_id, can_scan_entry")
+        .eq("coordinator_id", String(coordRes.data["id"]))
+        .limit(200);
+      for (const row of ceRows ?? []) {
+        const eid = String(row["event_id"] ?? "");
+        if (eid && !eventAccess[eid]) {
+          eventAccess[eid] = row["can_scan_entry"] ? "write" : "read";
+        }
+      }
+    }
+
+    return {
+      ok: true as const,
+      roles,
+      basePermissions,
+      permGrants,
+      permRevokes,
+      eventAccess,
+    };
+  });
+
+export const saveCoordinatorAccessAdmin = createServerFn({ method: "POST" })
+  .middleware([attachAdminAuth, requireAdminAuth])
+  .inputValidator((raw: unknown) =>
+    z
+      .object({
+        userId: z.string().uuid(),
+        coordinatorId: z.string().uuid().nullable().optional(),
+        permGrants: z.array(z.string()).default([]),
+        permRevokes: z.array(z.string()).default([]),
+        eventAccess: z.record(z.string().uuid(), z.enum(["read", "write"])).default({}),
+      })
+      .safeParse(raw),
+  )
+  .handler(async ({ data, context }) => {
+    if (!isSuperAdminRole(context.roles)) {
+      throw new AppError("UNAUTHENTICATED", "Only Super Admin can change coordinator access.", 403);
+    }
+    if (!data.success) return { ok: false as const, message: "Invalid access configuration." };
+    const v = data.data;
+    const validSet = new Set(ALL_GRANULAR_PERMISSION_KEYS);
+    const grants = [...new Set(v.permGrants.filter((p) => validSet.has(p)))];
+    const revokes = [...new Set(v.permRevokes.filter((p) => validSet.has(p)))];
+
+    const { data: authRes, error: getErr } = await context.supabaseAdmin.auth.admin.getUserById(
+      v.userId,
+    );
+    if (getErr || !authRes?.user) {
+      return { ok: false as const, message: "User account not found." };
+    }
+
+    const existingMeta = (authRes.user.app_metadata ?? {}) as Record<string, unknown>;
+    const { error: updErr } = await context.supabaseAdmin.auth.admin.updateUserById(v.userId, {
+      app_metadata: {
+        ...existingMeta,
+        perm_grants: grants,
+        perm_revokes: revokes,
+        event_access: v.eventAccess,
+      },
+    });
+    if (updErr) return { ok: false as const, message: updErr.message };
+
+    // Sync coordinator_events table for all assigned Read/Write events
+    const db = asDyn(context.supabaseAdmin);
+    let coordId = v.coordinatorId ?? null;
+    if (!coordId) {
+      const { data: coordRow } = await db
+        .from("coordinators")
+        .select("id")
+        .eq("user_id", v.userId)
+        .maybeSingle();
+      if (coordRow?.["id"]) coordId = String(coordRow["id"]);
+    }
+    if (coordId) {
+      await db.from("coordinator_events").delete().eq("coordinator_id", coordId);
+      const entries = Object.entries(v.eventAccess);
+      if (entries.length > 0) {
+        await db
+          .from("coordinator_events")
+          .insert(
+            entries.map(([eventId, mode]) => ({
+              coordinator_id: coordId,
+              event_id: eventId,
+              can_scan_entry: mode === "write",
+              can_see_contact: mode === "write",
+            })),
+          )
+          .select("coordinator_id")
+          .single()
+          .catch(() => null);
+      }
+    }
+
+    // Mirror into staff_permission_overrides if migration 0042 is applied
+    try {
+      await db
+        .from("staff_permission_overrides")
+        .upsert(
+          {
+            user_id: v.userId,
+            granted_permissions: grants,
+            revoked_permissions: revokes,
+            event_access: v.eventAccess,
+            updated_by: context.adminUserId,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id" },
+        )
+        .select("user_id")
+        .single();
+    } catch {
+      // Optional table before migration 0042
+    }
+
+    await invalidateStaffAuthCache(v.userId);
+
+    try {
+      await context.supabaseAdmin.from("audit_logs").insert({
+        actor_id: context.adminUserId,
+        action: "staff.granular_access_updated",
+        table_name: "user_roles",
+        record_id: v.userId,
+        changes: {
+          grants_count: grants.length,
+          revokes_count: revokes.length,
+          events_count: Object.keys(v.eventAccess).length,
+        },
+      });
+    } catch {
+      // Non-fatal
+    }
+
+    return {
+      ok: true as const,
+      message: "Coordinator powers and per-event Read/Write access updated.",
     };
   });

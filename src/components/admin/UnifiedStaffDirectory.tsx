@@ -9,6 +9,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Shield,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -17,12 +18,19 @@ import {
 import { toast } from "sonner";
 import { deleteTeamMemberAdmin } from "@/lib/admin-ops.functions";
 import {
+  getCoordinatorAccessAdmin,
   listUnifiedDirectoryAdmin,
+  saveCoordinatorAccessAdmin,
   saveUnifiedMemberAdmin,
   setStaffTempPasswordAdmin,
   type UnifiedStaffDirectoryEntry,
 } from "@/lib/master-modules.functions";
-import { evaluatePasswordStrength, ROLE_LABELS } from "@/lib/rbac";
+import {
+  ALL_GRANULAR_PERMISSION_KEYS,
+  evaluatePasswordStrength,
+  GRANULAR_PERMISSION_GROUPS,
+  ROLE_LABELS,
+} from "@/lib/rbac";
 import { TEAM_MEMBER_SECTIONS, type TeamMemberCategory } from "@/lib/types/events";
 import { PublicAssetUploader } from "@/components/admin/PublicAssetUploader";
 import { Badge } from "@/components/ui/badge";
@@ -92,6 +100,8 @@ export function UnifiedStaffDirectory({ isSuperAdmin = false }: { isSuperAdmin?:
   const saveFn = useServerFn(saveUnifiedMemberAdmin);
   const setPwdFn = useServerFn(setStaffTempPasswordAdmin);
   const deleteTmFn = useServerFn(deleteTeamMemberAdmin);
+  const getAccessFn = useServerFn(getCoordinatorAccessAdmin);
+  const saveAccessFn = useServerFn(saveCoordinatorAccessAdmin);
 
   const [entries, setEntries] = useState<UnifiedStaffDirectoryEntry[]>([]);
   const [events, setEvents] = useState<Array<{ id: string; slug: string; title: string }>>([]);
@@ -133,6 +143,15 @@ export function UnifiedStaffDirectory({ isSuperAdmin = false }: { isSuperAdmin?:
 
   // Delete confirmation
   const [deleteTarget, setDeleteTarget] = useState<UnifiedStaffDirectoryEntry | null>(null);
+
+  // Granular Access & Event Read/Write modal
+  const [accessTarget, setAccessTarget] = useState<UnifiedStaffDirectoryEntry | null>(null);
+  const [accessLoading, setAccessLoading] = useState(false);
+  const [accessSaving, setAccessSaving] = useState(false);
+  const [basePerms, setBasePerms] = useState<string[]>([]);
+  const [permGrants, setPermGrants] = useState<string[]>([]);
+  const [permRevokes, setPermRevokes] = useState<string[]>([]);
+  const [eventAccess, setEventAccess] = useState<Record<string, "read" | "write">>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -314,6 +333,82 @@ export function UnifiedStaffDirectory({ isSuperAdmin = false }: { isSuperAdmin?:
       toast.error("Could not set temporary password.");
     } finally {
       setPwdBusy(false);
+    }
+  };
+
+  const openAccessModal = async (row: UnifiedStaffDirectoryEntry) => {
+    if (!row.userId) {
+      toast.error("Create a login account for this coordinator first (click Create Login).");
+      return;
+    }
+    setAccessTarget(row);
+    setAccessLoading(true);
+    try {
+      const res = await getAccessFn({ data: { userId: row.userId } });
+      if (!res.ok) {
+        toast.error(res.message);
+        setAccessTarget(null);
+        return;
+      }
+      setBasePerms(res.basePermissions);
+      setPermGrants(res.permGrants);
+      setPermRevokes(res.permRevokes);
+      setEventAccess(res.eventAccess);
+    } catch {
+      toast.error("Could not load coordinator permissions.");
+      setAccessTarget(null);
+    } finally {
+      setAccessLoading(false);
+    }
+  };
+
+  const isPermEffective = (key: string) => {
+    if (permRevokes.includes(key)) return false;
+    return basePerms.includes(key) || permGrants.includes(key);
+  };
+
+  const toggleGranularPerm = (key: string) => {
+    const currentlyOn = isPermEffective(key);
+    const inBase = basePerms.includes(key);
+    if (currentlyOn) {
+      // Turn OFF
+      setPermGrants((g) => g.filter((x) => x !== key));
+      if (inBase) {
+        setPermRevokes((r) => (r.includes(key) ? r : [...r, key]));
+      }
+    } else {
+      // Turn ON
+      setPermRevokes((r) => r.filter((x) => x !== key));
+      if (!inBase) {
+        setPermGrants((g) => (g.includes(key) ? g : [...g, key]));
+      }
+    }
+  };
+
+  const handleSaveAccess = async () => {
+    if (!accessTarget?.userId) return;
+    setAccessSaving(true);
+    try {
+      const res = await saveAccessFn({
+        data: {
+          userId: accessTarget.userId,
+          coordinatorId: accessTarget.coordinatorId,
+          permGrants,
+          permRevokes,
+          eventAccess,
+        },
+      });
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      toast.success(res.message);
+      setAccessTarget(null);
+      await load();
+    } catch {
+      toast.error("Could not save coordinator permissions.");
+    } finally {
+      setAccessSaving(false);
     }
   };
 
@@ -542,6 +637,16 @@ export function UnifiedStaffDirectory({ isSuperAdmin = false }: { isSuperAdmin?:
                             >
                               <Pencil className="mr-1 h-3 w-3" />
                               Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2 text-[11px]"
+                              onClick={() => void openAccessModal(row)}
+                              title="Grant/revoke Super Admin powers and per-event Read/Write access"
+                            >
+                              <Shield className="mr-1 h-3 w-3 text-primary" />
+                              Powers
                             </Button>
                             <Button
                               size="sm"
@@ -807,6 +912,195 @@ export function UnifiedStaffDirectory({ isSuperAdmin = false }: { isSuperAdmin?:
                 {pwdBusy ? "Setting…" : "Set Password"}
               </Button>
             )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Granular Powers & Per-Event Read/Write Modal */}
+      <Dialog open={Boolean(accessTarget)} onOpenChange={(o) => !o && setAccessTarget(null)}>
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Shield className="h-5 w-5 text-primary" />
+              Powers &amp; Event Access — {accessTarget?.name}
+            </DialogTitle>
+            <DialogDescription>
+              Grant or revoke any individual Super Admin power and assign per-event Read or Read
+              &amp; Write access. Takes effect immediately.
+            </DialogDescription>
+          </DialogHeader>
+
+          {accessLoading ? (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              Loading current powers…
+            </p>
+          ) : (
+            <div className="space-y-6">
+              {/* Quick Power Presets */}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setPermRevokes([]);
+                    setPermGrants(
+                      ALL_GRANULAR_PERMISSION_KEYS.filter((k) => !basePerms.includes(k)),
+                    );
+                  }}
+                >
+                  Grant All Super Admin Powers
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setPermGrants([]);
+                    setPermRevokes([]);
+                  }}
+                >
+                  Reset to Role Defaults
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-destructive"
+                  onClick={() => {
+                    setPermGrants([]);
+                    setPermRevokes([...basePerms]);
+                  }}
+                >
+                  Revoke All Powers
+                </Button>
+              </div>
+
+              {/* Per-Event Read / Write Table */}
+              {events.length > 0 && (
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Per-Event Access (None / Read Only / Read &amp; Write)
+                  </Label>
+                  <div className="max-h-56 overflow-y-auto rounded-xl border border-border">
+                    <table className="w-full text-xs">
+                      <thead className="sticky top-0 bg-muted/90 text-left uppercase tracking-wider text-muted-foreground">
+                        <tr className="border-b border-border">
+                          <th className="p-2.5">Event</th>
+                          <th className="p-2.5 text-right">Access Mode</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {events.map((ev) => {
+                          const mode = eventAccess[ev.id] ?? "none";
+                          return (
+                            <tr key={ev.id} className="border-b border-border/50 last:border-b-0">
+                              <td className="p-2.5 font-medium">{ev.title}</td>
+                              <td className="p-2.5 text-right">
+                                <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5">
+                                  {(
+                                    [
+                                      { k: "none", label: "None" },
+                                      { k: "read", label: "Read" },
+                                      { k: "write", label: "Read & Write" },
+                                    ] as const
+                                  ).map((opt) => (
+                                    <button
+                                      key={opt.k}
+                                      type="button"
+                                      onClick={() => {
+                                        setEventAccess((prev) => {
+                                          const next = { ...prev };
+                                          if (opt.k === "none") delete next[ev.id];
+                                          else next[ev.id] = opt.k;
+                                          return next;
+                                        });
+                                      }}
+                                      className={cn(
+                                        "cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                                        mode === opt.k
+                                          ? opt.k === "write"
+                                            ? "bg-primary text-primary-foreground"
+                                            : opt.k === "read"
+                                              ? "bg-amber-500 text-slate-950"
+                                              : "bg-background text-foreground shadow-xs"
+                                          : "text-muted-foreground hover:text-foreground",
+                                      )}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Grouped Super Admin Powers */}
+              <div className="space-y-4">
+                {GRANULAR_PERMISSION_GROUPS.map((grp) => (
+                  <div key={grp.group} className="rounded-xl border border-border p-3.5">
+                    <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-primary">
+                      {grp.group}
+                    </p>
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      {grp.items.map((item) => {
+                        const effective = isPermEffective(item.key);
+                        const isCustomGranted = !basePerms.includes(item.key) && effective;
+                        const isCustomRevoked = basePerms.includes(item.key) && !effective;
+                        return (
+                          <div
+                            key={item.key}
+                            className="flex items-start justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 p-2.5"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-semibold">{item.label}</span>
+                                {isCustomGranted && (
+                                  <Badge variant="default" className="text-[9px]">
+                                    +Granted
+                                  </Badge>
+                                )}
+                                {isCustomRevoked && (
+                                  <Badge variant="destructive" className="text-[9px]">
+                                    -Revoked
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="mb-0 mt-0.5 text-[11px] text-muted-foreground">
+                                {item.description}
+                              </p>
+                            </div>
+                            <Switch
+                              checked={effective}
+                              onCheckedChange={() => toggleGranularPerm(item.key)}
+                              aria-label={item.label}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setAccessTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void handleSaveAccess()}
+              disabled={accessLoading || accessSaving}
+            >
+              {accessSaving ? "Saving…" : "Save Powers & Event Access"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

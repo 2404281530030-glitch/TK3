@@ -13,11 +13,37 @@ export const STAFF_AUTH_CACHE_TTL_MS = 30_000;
 export interface StaffAuthContextPayload {
   roles: string[];
   permissions: string[];
+  eventAccess?: Record<string, "read" | "write">;
   hasVerifiedMfa: boolean;
   mustChangePassword: boolean;
   sessionRevokedAfter?: number;
   activeSessionIds?: string[];
   hasSessionList?: boolean;
+}
+
+function mergePerUserPermissionOverrides(
+  basePermissions: string[],
+  appMeta: Record<string, unknown> | undefined,
+): { permissions: string[]; eventAccess: Record<string, "read" | "write"> } {
+  const grants = Array.isArray(appMeta?.["perm_grants"])
+    ? (appMeta?.["perm_grants"] as unknown[]).map((x) => String(x))
+    : [];
+  const revokes = new Set(
+    Array.isArray(appMeta?.["perm_revokes"])
+      ? (appMeta?.["perm_revokes"] as unknown[]).map((x) => String(x))
+      : [],
+  );
+  const rawEv = appMeta?.["event_access"];
+  const eventAccess: Record<string, "read" | "write"> = {};
+  if (rawEv && typeof rawEv === "object" && !Array.isArray(rawEv)) {
+    for (const [k, v] of Object.entries(rawEv as Record<string, unknown>)) {
+      if (v === "read" || v === "write") eventAccess[k] = v;
+    }
+  }
+  const merged = new Set<string>(basePermissions);
+  for (const g of grants) if (g) merged.add(g);
+  for (const r of revokes) merged.delete(r);
+  return { permissions: Array.from(merged), eventAccess };
 }
 
 /** Pre-warms short-lived per-user isolate staff auth cache right after server login. */
@@ -248,18 +274,12 @@ function createAdminAuthMiddleware(options?: { allowPendingPasswordChange?: bool
             hasVerifiedMfa: boolean;
             mustChangePassword: boolean;
             sessionRevokedAfter: number;
+            appMeta?: Record<string, unknown>;
           }> => {
             const parsedRevoked =
               typeof existingRevokedAfter === "number" && Number.isFinite(existingRevokedAfter)
                 ? existingRevokedAfter
                 : Number(existingRevokedAfter ?? 0) || 0;
-            if (typeof existingMfa === "boolean" && typeof existingMustChange === "boolean") {
-              return {
-                hasVerifiedMfa: existingMfa,
-                mustChangePassword: existingMustChange,
-                sessionRevokedAfter: parsedRevoked,
-              };
-            }
             try {
               const { data: userLookup } = await supabaseAdmin.auth.admin.getUserById(adminUserId);
               const user = userLookup?.user as
@@ -269,24 +289,34 @@ function createAdminAuthMiddleware(options?: { allowPendingPasswordChange?: bool
                   }
                 | null
                 | undefined;
-              const hasVerifiedMfa = Array.isArray(user?.factors)
-                ? user.factors.some((f) => f.status === "verified")
-                : false;
+              const hasVerifiedMfa =
+                typeof existingMfa === "boolean"
+                  ? existingMfa
+                  : Array.isArray(user?.factors)
+                    ? user.factors.some((f) => f.status === "verified")
+                    : false;
               const mustChangePassword =
-                user?.app_metadata?.["must_change_password"] === true ||
-                claimsAppMeta["must_change_password"] === true;
+                typeof existingMustChange === "boolean"
+                  ? existingMustChange
+                  : user?.app_metadata?.["must_change_password"] === true ||
+                    claimsAppMeta["must_change_password"] === true;
               const metaRevoked =
                 Number(user?.app_metadata?.["session_revoked_after"] ?? 0) || parsedRevoked;
               return {
                 hasVerifiedMfa,
                 mustChangePassword,
                 sessionRevokedAfter: metaRevoked,
+                appMeta: user?.app_metadata ?? claimsAppMeta,
               };
             } catch {
               return {
-                hasVerifiedMfa: false,
-                mustChangePassword: claimsAppMeta["must_change_password"] === true,
+                hasVerifiedMfa: typeof existingMfa === "boolean" ? existingMfa : false,
+                mustChangePassword:
+                  typeof existingMustChange === "boolean"
+                    ? existingMustChange
+                    : claimsAppMeta["must_change_password"] === true,
                 sessionRevokedAfter: parsedRevoked,
+                appMeta: claimsAppMeta,
               };
             }
           };
@@ -334,13 +364,17 @@ function createAdminAuthMiddleware(options?: { allowPendingPasswordChange?: bool
               ctxRpc.data.mustChangePassword,
               ctxRpc.data.sessionRevokedAfter,
             );
+            const liveAppMeta =
+              (flags as { appMeta?: Record<string, unknown> }).appMeta ?? claimsAppMeta;
+            const overridden = mergePerUserPermissionOverrides(permissions, liveAppMeta);
             const hasSessionList = Array.isArray(ctxRpc.data.activeSessionIds);
             const activeSessionIds = hasSessionList
               ? (ctxRpc.data.activeSessionIds as unknown[]).map((id) => String(id))
               : [];
             return {
               roles: staffRoles,
-              permissions,
+              permissions: overridden.permissions,
+              eventAccess: overridden.eventAccess,
               ...flags,
               hasSessionList,
               activeSessionIds,
@@ -433,7 +467,16 @@ function createAdminAuthMiddleware(options?: { allowPendingPasswordChange?: bool
           }
 
           const flags = await resolveLiveAuthFlags();
-          return { roles: staffRoles, permissions, ...flags, hasSessionList: false };
+          const liveAppMeta =
+            (flags as { appMeta?: Record<string, unknown> }).appMeta ?? claimsAppMeta;
+          const overridden = mergePerUserPermissionOverrides(permissions, liveAppMeta);
+          return {
+            roles: staffRoles,
+            permissions: overridden.permissions,
+            eventAccess: overridden.eventAccess,
+            ...flags,
+            hasSessionList: false,
+          };
         },
         { requireUserScope: true, scopeUserId: adminUserId, useEdgeCacheApi: false, bypass },
       );

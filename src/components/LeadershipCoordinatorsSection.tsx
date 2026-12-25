@@ -89,12 +89,12 @@ function CoinFlipMedallion({
 
   const circleDim =
     size === "xl"
-      ? "h-44 w-44 sm:h-52 sm:w-52"
+      ? "h-48 w-48 sm:h-56 sm:w-56"
       : size === "lg"
-        ? "h-36 w-36 sm:h-40 sm:w-40"
+        ? "h-38 w-38 sm:h-44 sm:w-44"
         : size === "sm"
-          ? "h-28 w-28 sm:h-32 sm:w-32"
-          : "h-32 w-32 sm:h-36 sm:w-36";
+          ? "h-32 w-32 sm:h-36 sm:w-36"
+          : "h-36 w-36 sm:h-40 sm:w-40";
 
   const initialsClass =
     size === "xl"
@@ -263,14 +263,14 @@ function CoinFlipMedallion({
           {/* FRONT: Pure Circular Photo */}
           <div
             style={{ backfaceVisibility: "hidden", WebkitBackfaceVisibility: "hidden" }}
-            className="absolute inset-0 overflow-hidden rounded-full border-2 border-background/90 bg-secondary shadow-2xl"
+            className="absolute inset-0 overflow-hidden rounded-full border-2 border-white/25 bg-secondary shadow-[0_14px_35px_rgba(2,132,199,0.28)] ring-4 ring-background/80"
           >
             {member.photoUrl ? (
               <img
                 src={member.photoUrl}
                 alt={member.name}
                 loading="lazy"
-                className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
+                className="h-full w-full object-cover object-top transition-transform duration-700 group-hover:scale-110"
               />
             ) : (
               <div
