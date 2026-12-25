@@ -258,9 +258,7 @@ export async function fetchPublicTeamMembersCached(): Promise<PublicTeamMember[]
       const supabase = getPublicAnonSupabase();
       const { data, error } = await supabase
         .from("team_members")
-        .select(
-          "id, name, designation, department, bio, photo_url, email, phone, social, category, sort_order",
-        )
+        .select("id, name, designation, department, bio, photo_url, social, category, sort_order")
         .eq("is_active", true)
         .order("sort_order", { ascending: true })
         .order("created_at", { ascending: true })
