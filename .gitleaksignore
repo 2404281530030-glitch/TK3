@@ -1,0 +1,4 @@
+# Historical tests assert public Razorpay key-ID prefixes, not merchant API secrets.
+# Scope exclusions to these two exact commit/path/rule/line fingerprints only.
+1c7a01b99012b6bed72f2ed8f397243549cf1d43:tests/security-integrity.test.ts:generic-api-key:110
+1c7a01b99012b6bed72f2ed8f397243549cf1d43:tests/security-integrity.test.ts:generic-api-key:122
