@@ -52,12 +52,16 @@ export function UsersManager({
   teams,
   eventsMeta,
   onChange,
+  initialCollegeFilter = "all",
+  initialEventFilter = "all",
 }: {
   people: readonly AdminParticipantRecord[];
   regs: readonly AdminRegistrationRecord[];
   teams: readonly AdminTeamRecord[];
   eventsMeta: readonly AdminEventMetaRecord[];
   onChange: () => void;
+  initialCollegeFilter?: string;
+  initialEventFilter?: string;
 }) {
   const removeRegFn = useServerFn(removeEventRegistrationAdmin);
   const blockFn = useServerFn(setParticipantBlockedAdmin);
@@ -68,8 +72,16 @@ export function UsersManager({
 
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("all");
-  const [eventFilter, setEventFilter] = useState("all");
-  const [collegeFilter, setCollegeFilter] = useState("all");
+  const [eventFilter, setEventFilter] = useState(initialEventFilter);
+  const [collegeFilter, setCollegeFilter] = useState(initialCollegeFilter);
+
+  useEffect(() => {
+    setCollegeFilter(initialCollegeFilter);
+  }, [initialCollegeFilter]);
+
+  useEffect(() => {
+    setEventFilter(initialEventFilter);
+  }, [initialEventFilter]);
   const [courseFilter, setCourseFilter] = useState("all");
   const [branchFilter, setBranchFilter] = useState("all");
   const [yearFilter, setYearFilter] = useState("all");
@@ -764,6 +776,7 @@ export function UsersManager({
       {editingUser && (
         <EditParticipantDialog
           p={editingUser}
+          colleges={distinctColleges}
           onClose={() => setEditingUser(null)}
           onSaved={() => {
             setEditingUser(null);
@@ -877,10 +890,12 @@ export function UsersManager({
 
 function EditParticipantDialog({
   p,
+  colleges,
   onClose,
   onSaved,
 }: {
   p: AdminParticipantRecord;
+  colleges: readonly string[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -936,38 +951,83 @@ function EditParticipantDialog({
     }
   };
 
+  const standardizedColleges = useMemo(() => {
+    const set = new Set<string>(["Kashi Institute of Technology, Varanasi", ...colleges]);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [colleges]);
+
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Edit {p.participant_code}</DialogTitle>
-          <DialogDescription>{p.email}</DialogDescription>
+          <DialogTitle className="flex items-center gap-2">
+            Edit {p.participant_code}
+            <Badge variant="secondary" className="text-[10px]">
+              Audit logged
+            </Badge>
+          </DialogTitle>
+          <DialogDescription>{p.email} — Super Admin participant editor</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-3">
-          {(
-            [
-              "full_name",
-              "phone",
-              "college",
-              "course",
-              "branch",
-              "roll_no",
-              "year",
-              "semester",
-            ] as const
-          ).map((k) => (
-            <div key={k} className={k === "full_name" || k === "college" ? "col-span-2" : ""}>
-              <Label className="capitalize">{k.replace("_", " ")}</Label>
-              <Input value={f[k]} onChange={set(k)} />
-            </div>
-          ))}
+          <div className="col-span-2">
+            <Label>Full Name</Label>
+            <Input value={f.full_name} onChange={set("full_name")} />
+          </div>
+          <div>
+            <Label>Mobile Number</Label>
+            <Input value={f.phone} onChange={set("phone")} placeholder="+91 9876543210" />
+          </div>
+          <div>
+            <Label>ERP / Roll No</Label>
+            <Input value={f.roll_no} onChange={set("roll_no")} placeholder="e.g. 2404281530030" />
+          </div>
+          <div className="col-span-2">
+            <Label>College / School (standardized list or custom)</Label>
+            <Input list="tk-edit-colleges" value={f.college} onChange={set("college")} />
+            <datalist id="tk-edit-colleges">
+              {standardizedColleges.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </div>
+          <div>
+            <Label>Course / Department</Label>
+            <Input list="tk-edit-courses" value={f.course} onChange={set("course")} />
+            <datalist id="tk-edit-courses">
+              {COURSE_OPTIONS.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </div>
+          <div>
+            <Label>Branch</Label>
+            <Input value={f.branch} onChange={set("branch")} />
+          </div>
+          <div>
+            <Label>Year</Label>
+            <Input list="tk-edit-years" value={f.year} onChange={set("year")} />
+            <datalist id="tk-edit-years">
+              {YEAR_OPTIONS.map((y) => (
+                <option key={y} value={y} />
+              ))}
+            </datalist>
+          </div>
+          <div>
+            <Label>Semester</Label>
+            <Input list="tk-edit-sems" value={f.semester} onChange={set("semester")} />
+            <datalist id="tk-edit-sems">
+              {SEMESTER_OPTIONS.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          </div>
           <div className="col-span-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-            Payment status ({p.payment_status}, ₹{p.amount_paid}) is read-only and derived strictly
+            Payment status ({p.payment_status}, ₹{p.amount_paid}) is immutable and derived strictly
             from verified live Razorpay ledger entries. Use Payments → Verify Razorpay to reconcile
             gateway payments.
           </div>
           <div className="col-span-2">
-            <Label>Internal notes</Label>
+            <Label>Internal Admin Notes</Label>
             <Textarea value={f.notes} onChange={set("notes")} />
           </div>
         </div>
@@ -976,7 +1036,7 @@ function EditParticipantDialog({
             Cancel
           </Button>
           <Button onClick={() => void handleSaveClick()} disabled={saving}>
-            {saving ? "Saving…" : "Save profile"}
+            {saving ? "Saving…" : "Save changes"}
           </Button>
         </DialogFooter>
       </DialogContent>

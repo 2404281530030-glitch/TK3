@@ -39,6 +39,83 @@ export interface PublicDepartment {
   isActive: boolean;
 }
 
+export const TEAM_MEMBER_CATEGORIES = [
+  "director",
+  "dean",
+  "faculty_head",
+  "event_head",
+  "organising_member",
+  "coordinator",
+] as const;
+
+export type TeamMemberCategory = (typeof TEAM_MEMBER_CATEGORIES)[number];
+
+export interface TeamMemberSectionMeta {
+  key: TeamMemberCategory;
+  number: string;
+  title: string;
+  subtitle: string;
+  singleton?: boolean;
+}
+
+export const TEAM_MEMBER_SECTIONS: readonly TeamMemberSectionMeta[] = [
+  {
+    key: "director",
+    number: "01",
+    title: "Director",
+    subtitle: "Institutional Leadership",
+    singleton: true,
+  },
+  {
+    key: "dean",
+    number: "02",
+    title: "Dean",
+    subtitle: "Academic Leadership",
+    singleton: true,
+  },
+  {
+    key: "faculty_head",
+    number: "03",
+    title: "Faculty Head",
+    subtitle: "Faculty Leadership",
+    singleton: true,
+  },
+  {
+    key: "event_head",
+    number: "04",
+    title: "Event Heads",
+    subtitle: "Event Management & Execution",
+  },
+  {
+    key: "organising_member",
+    number: "05",
+    title: "Organising Members",
+    subtitle: "Core Organising Committee",
+  },
+  {
+    key: "coordinator",
+    number: "06",
+    title: "Department-wise Coordinators",
+    subtitle: "Coordinating Techकृति 3.0 across departments & events",
+  },
+] as const;
+
+export interface PublicTeamMember {
+  id: string;
+  name: string;
+  designation: string;
+  department: string;
+  bio: string;
+  photoUrl: string | null;
+  category: TeamMemberCategory;
+  email: string | null;
+  phone: string | null;
+  linkedinUrl: string | null;
+  instagramUrl: string | null;
+  websiteUrl: string | null;
+  sortOrder: number;
+}
+
 export interface PublicFaq {
   id: string;
   question: string;
@@ -200,6 +277,38 @@ export function normalizePublicFaq(raw: unknown): PublicFaq {
     id: asString(row["id"]),
     question: asString(row["question"]),
     answer: asString(row["answer"]),
+    sortOrder: asInt(row["sort_order"], 100),
+  };
+}
+
+const teamMemberCategorySet = new Set<string>(TEAM_MEMBER_CATEGORIES);
+
+function sanitizeHttpsUrl(raw: unknown): string | null {
+  const s = asNullableString(raw);
+  return s && /^https:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/.test(s) ? s : null;
+}
+
+export function normalizePublicTeamMember(raw: unknown): PublicTeamMember {
+  const row = asRecord(raw);
+  const socialObj = asRecord(row["social"]);
+  const rawCategory = asString(row["category"]).trim();
+  const category: TeamMemberCategory = teamMemberCategorySet.has(rawCategory)
+    ? (rawCategory as TeamMemberCategory)
+    : "organising_member";
+
+  return {
+    id: asString(row["id"]),
+    name: asString(row["name"]).trim(),
+    designation: asString(row["designation"]).trim(),
+    department: asString(row["department"]).trim(),
+    bio: asString(row["bio"]).trim(),
+    photoUrl: asNullableString(row["photo_url"]),
+    category,
+    email: asNullableString(row["email"]),
+    phone: asNullableString(row["phone"]),
+    linkedinUrl: sanitizeHttpsUrl(socialObj["linkedin"]),
+    instagramUrl: sanitizeHttpsUrl(socialObj["instagram"]),
+    websiteUrl: sanitizeHttpsUrl(socialObj["website"]),
     sortOrder: asInt(row["sort_order"], 100),
   };
 }

@@ -6,23 +6,31 @@ import { EventTile } from "@/components/EventTile";
 import AboutSection from "@/components/AboutSection.jsx";
 import ScheduleTimeline from "@/components/ScheduleTimeline";
 import GallerySection from "@/components/GallerySection.jsx";
+import { LeadershipCoordinatorsSection } from "@/components/LeadershipCoordinatorsSection";
 import { FaqSection } from "@/components/FaqSection";
 import { CatalogErrorState, CatalogLoadingGrid } from "@/components/QueryStatePanel";
 import { Reveal3D } from "@/components/motion/Reveal3D";
 import { LetterGridText } from "@/components/motion/LetterGridText";
 import { FlipGroupProvider } from "@/components/motion/FlipCard";
 import { IncompleteProfileBanner } from "@/components/IncompleteProfileBanner";
-import { useFaqs, usePublishedEvents, useSiteSettings } from "@/hooks/usePublicCatalog";
+import {
+  useFaqs,
+  usePublishedEvents,
+  useSiteSettings,
+  useTeamMembers,
+} from "@/hooks/usePublicCatalog";
 import { Button } from "@/components/ui/button";
 
 function HomePage() {
   const settingsQuery = useSiteSettings();
   const eventsQuery = usePublishedEvents();
   const faqsQuery = useFaqs();
+  const teamQuery = useTeamMembers();
 
   const settings = settingsQuery.data ?? null;
   const events = eventsQuery.data ?? [];
   const faqs = faqsQuery.data ?? [];
+  const teamMembers = teamQuery.data ?? [];
 
   const flagship = events.filter((e) => e.flagship);
   const more = events.filter((e) => !e.flagship).slice(0, 6);
@@ -153,6 +161,11 @@ function HomePage() {
         loading={isCatalogLoading}
         error={isCatalogError}
         onRetry={retryAll}
+      />
+
+      <LeadershipCoordinatorsSection
+        members={teamMembers}
+        loading={teamQuery.isLoading && teamMembers.length === 0}
       />
 
       <GallerySection />

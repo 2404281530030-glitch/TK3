@@ -9,7 +9,9 @@ import {
   CreditCard,
   Database,
   FileSpreadsheet,
+  GraduationCap,
   Headphones,
+  IdCard,
   KeyRound,
   LayoutDashboard,
   LifeBuoy,
@@ -17,6 +19,7 @@ import {
   QrCode,
   Settings2,
   ShieldCheck,
+  Sliders,
   TicketPercent,
   UserCheck,
   Users,
@@ -107,6 +110,19 @@ const LazyBackupManager = lazy(() =>
 );
 const LazyAuditTrailPanel = lazy(() =>
   import("@/components/admin/AuditTrailPanel").then((m) => ({ default: m.AuditTrailPanel })),
+);
+const LazyGateIdAnalyticsPanel = lazy(() =>
+  import("@/components/admin/GateIdAnalyticsPanel").then((m) => ({
+    default: m.GateIdAnalyticsPanel,
+  })),
+);
+const LazyAcademicScopeManager = lazy(() =>
+  import("@/components/admin/AcademicScopeManager").then((m) => ({
+    default: m.AcademicScopeManager,
+  })),
+);
+const LazyVotingAdminPanel = lazy(() =>
+  import("@/components/admin/VotingAdminPanel").then((m) => ({ default: m.VotingAdminPanel })),
 );
 const LazyEventPortalView = lazy(() =>
   import("@/components/admin/EventPortalView").then((m) => ({ default: m.EventPortalView })),
@@ -530,6 +546,8 @@ function AdminConsole({
   const [busy, setBusy] = useState(true);
   const [auditRefreshToken, setAuditRefreshToken] = useState(0);
   const [supportUnassignedCount, setSupportUnassignedCount] = useState(0);
+  const [usersCollegeFilter, setUsersCollegeFilter] = useState("all");
+  const [usersEventFilter, setUsersEventFilter] = useState("all");
 
   const isCoordinatorOnly =
     roles.includes("coordinator") &&
@@ -837,6 +855,30 @@ function AdminConsole({
         visible: can("backups.view"),
       },
       {
+        value: "gate_analytics",
+        label: "Gate & ID Cards",
+        description: "Live arrivals, Physical ID issuance desk, and gate/college scan analytics",
+        group: "workspace",
+        icon: IdCard,
+        visible: !isCoordinatorOnly && (can("dashboard.view") || can("students.view")),
+      },
+      {
+        value: "academic_scopes",
+        label: "Academic Panel",
+        description: "Manage read-only scoped academic user access (/academic)",
+        group: "cms",
+        icon: GraduationCap,
+        visible: roles.includes("super_admin"),
+      },
+      {
+        value: "voting_toggles",
+        label: "Voting & Toggles",
+        description: "Master feature toggles and coordinator team voting moderation (/vote)",
+        group: "cms",
+        icon: Sliders,
+        visible: roles.includes("super_admin"),
+      },
+      {
         value: "audit",
         label: "Audit Log",
         description: "Immutable log of database and CMS mutations",
@@ -931,6 +973,11 @@ function AdminConsole({
               snapshot={analyticsSnapshot}
               loading={busy}
               onNavigate={setTab}
+              onOpenParticipants={({ college, eventSlug }) => {
+                setUsersCollegeFilter(college ?? "all");
+                setUsersEventFilter(eventSlug ?? "all");
+                setTab("participants");
+              }}
             />
           )}
           {tab === "participants" && (
@@ -939,6 +986,8 @@ function AdminConsole({
               regs={regs}
               teams={teams}
               eventsMeta={eventsMeta}
+              initialCollegeFilter={usersCollegeFilter}
+              initialEventFilter={usersEventFilter}
               onChange={() => void load()}
             />
           )}
@@ -958,7 +1007,9 @@ function AdminConsole({
           {tab === "coupons" && <LazyCouponsManager />}
           {tab === "certificates" && <LazyCertificatesManager events={eventsMeta} />}
           {tab === "notifications" && <LazyNotificationsManager />}
-          {tab === "team_sponsors" && <LazyTeamSponsorsManager />}
+          {tab === "team_sponsors" && (
+            <LazyTeamSponsorsManager isSuperAdmin={roles.includes("super_admin")} />
+          )}
           {tab === "reports" && (
             <LazyReportsManager people={people} regs={regs} teams={teams} eventsMeta={eventsMeta} />
           )}
@@ -980,6 +1031,13 @@ function AdminConsole({
             />
           )}
           {tab === "backups" && <LazyBackupManager />}
+          {tab === "gate_analytics" && !isCoordinatorOnly && <LazyGateIdAnalyticsPanel />}
+          {tab === "academic_scopes" && (
+            <LazyAcademicScopeManager isSuperAdmin={roles.includes("super_admin")} />
+          )}
+          {tab === "voting_toggles" && (
+            <LazyVotingAdminPanel isSuperAdmin={roles.includes("super_admin")} />
+          )}
           {tab === "audit" && <LazyAuditTrailPanel refreshToken={auditRefreshToken} />}
         </Suspense>
       )}

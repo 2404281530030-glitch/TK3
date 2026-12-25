@@ -6,6 +6,7 @@ import type {
   PublicEvent,
   PublicFaq,
   PublicSiteSettings,
+  PublicTeamMember,
 } from "@/lib/types/events";
 
 export const PUBLIC_CATALOG_CACHE_CONTROL = buildPublicEdgeCacheControl(60, 300);
@@ -82,3 +83,11 @@ export const getFaqs = createServerFn({ method: "GET" }).handler(async (): Promi
   const { fetchFaqsCached } = await import("@/lib/supabase-public.server");
   return await fetchFaqsCached();
 });
+
+export const getPublicTeamMembers = createServerFn({ method: "GET" }).handler(
+  async (): Promise<PublicTeamMember[]> => {
+    await applyPublicCacheControlHeaderIfServerFn(60, 300);
+    const { fetchPublicTeamMembersCached } = await import("@/lib/supabase-public.server");
+    return await fetchPublicTeamMembersCached();
+  },
+);
